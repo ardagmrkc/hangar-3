@@ -1,5 +1,7 @@
 # HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" (NUCLEO-H753ZI, IAR EWARM)
 
+[![CI](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml)
+
 HANGAR-3 sistem tasarım dokümanının ilk iki fazı:
 
 - **F0 Ağ temeli:** bellek haritası, MPU ve önbellek, Ethernet DMA tampon yerleşimi, **statik IP**,
@@ -18,7 +20,7 @@ F0 donanımı:
 | Faz | Kabul kapısı (yol haritası) | Durum |
 |---|---|---|
 | F0 | 1000 ping kayıpsız, UDP echo çalışıyor | **Geçti** (11.12.2026, kartta): `ping_test.py` 1000/1000; `udp_echo_test.py -n 1000 -s 1472` 1000/1000, RTT 0,5–1,0 ms |
-| F1 | CI yeşil, CRC test vektörü geçiyor | CRC vektörü ve tüm host testleri yerelde geçiyor; CI'ın yeşil yanması için depo GitHub'a gönderilmeli |
+| F1 | CI yeşil, CRC test vektörü geçiyor | **Geçti** (11.12.2026): GitHub Actions'taki ilk çalışmada üç iş de başarılı (host testleri ASan + UBSan ile, kapsama, cppcheck); `0x29B1` vektörü ve dokümandaki E-STOP çerçevesi testlerde |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -170,6 +172,8 @@ Her push ve pull request'te Ubuntu 24.04 üzerinde üç iş:
 | Kapsama | gcovr raporu (HTML, artifact olarak saklanır) | `firmware/App` satır kapsaması %85'in altına inerse |
 | Statik analiz | cppcheck; stil + MISRA C:2012 eklentisi raporu artifact olarak saklanır | cppcheck hata/uyarı sınıfı bulgu verirse |
 
+- Sonuçlar depo sayfasındaki **Actions** sekmesinde; kapsama ve statik analiz raporları her çalışmanın
+  **Artifacts** bölümünden indirilir (GitHub'a giriş yapmış olmak gerekir).
 - MISRA raporu şimdilik **engellemez**: sapmalar `docs/misra-deviations.md`'ye gerekçeleriyle yazıldıktan
   sonra engelleyici yapılacak (dokümandaki kural).
 - Firmware CI'da derlenmez: IAR GitHub sunucularında yok. Karta giden donanımdan bağımsız kod
