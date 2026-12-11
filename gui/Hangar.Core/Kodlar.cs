@@ -38,6 +38,29 @@ public enum RobotDurumu : byte
     Stopped = 5,
 }
 
+/// <summary>Cerceve tipleri (hangar_types.h HNG_TIP_*).</summary>
+public enum MesajTipi : byte
+{
+    Heartbeat = 0x01,
+    Telemetry = 0x02,
+    OrderNew = 0x10,
+    OrderStatus = 0x11,
+    TaskAssign = 0x20,
+    TaskAck = 0x21,
+    TaskDone = 0x22,
+    Progress = 0x23,
+    MovePkg = 0x30,
+    ModeSet = 0x40,
+    CapsOverride = 0x41,
+    HazardReport = 0x50,
+    FaultReport = 0x51,
+    Inventory = 0x60,
+    Estop = 0x7F,
+    Ack = 0x80,
+    LogRecord = 0x90,
+    Stats = 0xF0,
+}
+
 public enum SistemDurumu : ushort
 {
     Init = 0,

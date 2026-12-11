@@ -16,6 +16,7 @@
 #include "ag.h"
 #include "udp_echo.h"
 #include "modbus_srv.h"
+#include "net_tx.h"
 #include <string.h>
 
 /* STM32 NetworkInterface.c icinde tanimli; Plus-TCP basliklarinda bildirimi yok. */
@@ -207,6 +208,7 @@ void vApplicationIPNetworkEventHook_Multi(eIPCallbackEvent_t eNetworkEvent,
 
         udp_echo_ag_hazir();
         modbus_srv_ag_hazir();
+        net_tx_ag_hazir();
     }
     else
     {

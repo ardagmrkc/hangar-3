@@ -1,5 +1,6 @@
 # HANGAR-3 CI: her push ve pull request'te host birim testleri, kapsama,
-# statik analiz ve (F2) Modbus simulatoru + GUI testleri. Firmware IAR ile
+# statik analiz, (F2) Modbus simulatoru + GUI testleri ve (F3) telemetri
+# kabul testi + Wireshark Lua dissector testi. Firmware IAR ile
 # derlendigi icin burada derlenmez (IAR GitHub sunucularinda yok); karta
 # giden donanimdan bagimsiz kod (firmware/App) burada GCC ile derlenip test
 # edilir.
@@ -77,15 +78,21 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cppcheck
 
       # Hata ve uyari sinifi bulgular CI'i kirmizi yapar.
-      # modbus_srv.c ve filo.c FreeRTOS / Plus-TCP'ye baglidir (basliklari
-      # burada yok); onlar disarida birakilir, IAR derlemesi denetler.
+      # FreeRTOS / Plus-TCP'ye bagli dosyalar (basliklari burada yok; IAR'a
+      # ozgu __no_init ... @ ".axi_sram" yerlesimi de var) disarida birakilir,
+      # onlari IAR derlemesi denetler: modbus_srv, filo, robot_gorevi,
+      # bus_router, net_tx, sys_olaylar. Saf C moduller (kinematik, yol,
+      # davranis, telemetri, bus) burada denetlenir.
       - name: cppcheck (engelleyici)
         run: |
           cppcheck --version
           cppcheck --std=c11 --enable=warning,portability --error-exitcode=1 \
                    --inline-suppr --suppress=missingIncludeSystem \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
+                   -I firmware/App/safety \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
+                   -i firmware/App/fleet/robot_gorevi.c -i firmware/App/net/bus_router.c \
+                   -i firmware/App/net/net_tx.c -i firmware/App/safety/sys_olaylar.c \
                    firmware/App
 
       # MISRA C:2012 eklentisi su an yalnizca rapor uretir. Sapmalar
@@ -97,7 +104,10 @@ jobs:
           cppcheck --std=c11 --enable=style,performance --addon=misra \
                    --inline-suppr --suppress=missingIncludeSystem \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
+                   -I firmware/App/safety \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
+                   -i firmware/App/fleet/robot_gorevi.c -i firmware/App/net/bus_router.c \
+                   -i firmware/App/net/net_tx.c -i firmware/App/safety/sys_olaylar.c \
                    firmware/App 2> build/rapor/cppcheck-misra.txt || true
           echo "Bulgu sayisi: $(grep -c '\]$' build/rapor/cppcheck-misra.txt || true)"
           cat build/rapor/cppcheck-misra.txt
@@ -123,8 +133,9 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      # Firmware'in Modbus kodu (regmap, modbus_pdu, policer, fleet_gen) PC'de
-      # bir TCP sunucusunun arkasinda; ASan + UBSan ile gercek trafik altinda.
+      # Firmware'in Modbus kodu (regmap, modbus_pdu, policer, fleet_gen) ve F3
+      # filo kodu (davranis, kinematik, yol, telemetri, bus) PC'de bir TCP / UDP
+      # sunucusunun arkasinda; ASan + UBSan ile gercek trafik altinda.
       - name: Modbus simulatorunu derle (ASan + UBSan)
         run: |
           cmake -S tests/host -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug -DHNG_SANITIZE=ON
@@ -137,6 +148,18 @@ jobs:
           for i in $(seq 1 50); do grep -q hazir build/sim.log && break; sleep 0.1; done
           cat build/sim.log
           python3 tools/modbus_test.py --ip 127.0.0.1 --port 1502 --hiz --estop
+          kill "$SIM"
+
+      # F3 kabul olcutu PC'de: tohum 73 -> 16 robot; 10 Hz telemetri (UDP
+      # 5001), robot basina 10 Hz heartbeat (5002), periyot / ac-kapa, E-STOP.
+      # E-STOP kalici oldugu icin ayri bir simulator.
+      - name: Telemetri kabul testi (tools/telemetri_test.py, simulatore karsi)
+        run: |
+          build/host/modbus_sim 1503 73 > build/sim_tlm.log 2>&1 &
+          SIM=$!
+          for i in $(seq 1 50); do grep -q hazir build/sim_tlm.log && break; sleep 0.1; done
+          cat build/sim_tlm.log
+          python3 tools/telemetri_test.py --ip 127.0.0.1 --port 1503 --tohum 73 --estop
           kill "$SIM"
 
       # packages.lock.json disinda bir paket / surum / icerik gelirse durur.
@@ -161,3 +184,24 @@ jobs:
           name: gui-test-raporu
           path: build/rapor/
           if-no-files-found: ignore
+
+  lua-dissector:
+    name: Wireshark Lua dissector (tshark)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # wireshark-common kurulumda "root olmayan yakalasin mi" diye sorar;
+      # yakalama gerekmiyor (pcap dosyadan okunur), soru kapatilir.
+      - name: tshark kur
+        run: |
+          sudo apt-get update
+          echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+          tshark -v | head -1
+
+      # Bilinen cercevelerden (dokumandaki E-STOP, test_telemetri.c'deki robot
+      # kaydi) pcap uretir; alanlari, CRC / LEN uzman uyarilarini ve
+      # filtreleri denetler.
+      - name: Dissector testi (wireshark/test_dissector.py)
+        run: python3 wireshark/test_dissector.py

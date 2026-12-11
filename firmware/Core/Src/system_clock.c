@@ -1,26 +1,62 @@
 #include "system_clock.h"
 #include "stm32h7xx.h"
 
-/* NUCLEO-H753ZI (MB1364): HSE, ST-LINK'in MCO cikisindan gelen 8 MHz saattir
- * (kart uzerinde kristal degil, hazir saat sinyali) -> HSE "bypass" modunda.
+/* NUCLEO-H753ZI (MB1364): HSE, ST-LINK'in (STLINK-V3E) MCO cikisindan gelen
+ * hazir saat sinyalidir (kartta HSE kristali yok) -> HSE "bypass" modunda.
  *
- * PLL1 (HSE ile):
- *   ref    = HSE / M  = 8 MHz / 1     =   8 MHz  (PLL1RGE: 8..16 MHz araligi)
- *   VCO    = ref * N  = 8 MHz * 120   = 960 MHz  (genis VCO: 192..960 MHz)
+ * ST-LINK'in fabrika ayari HSI/2 = 8 MHz'dir ve ST-LINK MCU'sunun ic RC
+ * osilatorunden uretilir: bu kartta %0,84 hizli olculdu (~8,067 MHz; SYSCLK
+ * ~484 MHz, 480 MHz sinirinin ustu). Bu yuzden ST-LINK MCO'su HSE/5 = 5 MHz'e
+ * alinir: ST-LINK'in 25 MHz kristalinden, kristal dogrulugunda (ST-LINK
+ * yazilimi V3J7M2 ve sonrasi; STM32CubeProgrammer -> Firmware upgrade ->
+ * MCO Output; README "Saat").
+ *
+ * Acilista HSE frekansi olculur (hse_olc). Yalnizca 4,5..5,5 MHz ise HSE
+ * kullanilir; baska bir deger (ST-LINK hala 8 MHz'de ya da 6,25 / 8,33 MHz
+ * secilmis) bu PLL ayariyla islemciyi sinirin cok ustune (8 MHz -> 768 MHz)
+ * cikaracagi icin HSI yedegine gecilir. g_saat_kaynagi ve g_hse_olculen_hz
+ * Live Watch'ta hangisinin secildigini gosterir.
+ *
+ * PLL1 (HSE 5 MHz ile):
+ *   ref    = HSE / M  = 5 MHz / 1     =   5 MHz  (PLL1RGE: 4..8 MHz araligi)
+ *   VCO    = ref * N  = 5 MHz * 192   = 960 MHz  (genis VCO: 192..960 MHz)
  *   pll1_p = VCO / P  = 960 MHz / 2   = 480 MHz  -> SYSCLK
  *   pll1_q = VCO / Q  = 960 MHz / 4   = 240 MHz  (SPI/SDMMC vb. icin hazir)
  *   pll1_r = VCO / R  = 960 MHz / 2   = 480 MHz
  *
- * HSI yedegi: 64 MHz / 4 = 16 MHz, 16 MHz * 60 = 960 MHz -> ayni cikislar.
+ * HSI yedegi: 64 MHz / 4 = 16 MHz (PLL1RGE: 8..16 MHz), 16 MHz * 60 = 960 MHz
+ * -> ayni cikislar (HSI'nin kendi dogrulugunda).
  */
 #define PLL1_HSE_M          1U
-#define PLL1_HSE_N          120U
+#define PLL1_HSE_N          192U
 #define PLL1_HSI_M          4U
 #define PLL1_HSI_N          60U
 #define PLL1_P              2U
 #define PLL1_Q              4U
 #define PLL1_R              2U
+#define PLL1_RGE_4_8MHZ     2U      /* PLL1 giris (ref) frekans araligi: 4..8 MHz  */
 #define PLL1_RGE_8_16MHZ    3U      /* PLL1 giris (ref) frekans araligi: 8..16 MHz */
+
+/* HSE olcumu (hse_olc). HSI'ya karsi olculur: HSI'nin ~%1'lik dogrulugu 5 MHz'i
+ * 6,25 / 8 / 8,33 MHz'den ayirmaya fazlasiyla yeter. Bu bir emniyet
+ * denetimidir; HSE'nin ppm duzeyindeki dogrulugunu olcmez. */
+#define HSE_BEKLENEN_HZ     5000000UL
+#define HSE_ALT_HZ          4500000UL
+#define HSE_UST_HZ          5500000UL
+#define HSE_OLCUM_DARBE     20000U      /* 5 MHz'de 4 ms                      */
+#define HSI_HZ              64000000UL
+#define OLCUM_ZAMAN_ASIMI   (HSI_HZ / 50U)  /* 20 ms (SysTick sayisi, HSI'da) */
+#define SYSTICK_MASKE       0x00FFFFFFUL
+#define LPTIM_MASKE         0x0000FFFFUL
+#define CKPERSEL_HSE        2U          /* per_ck = hse_ck                    */
+#define LPTIM1SEL_PER_CK    5U          /* LPTIM1 cekirdek saati = per_ck      */
+
+/* SystemCoreClockUpdate() HSE_VALUE ile hesaplar: olcum penceresiyle ayni olmali. */
+#if !defined(HSE_VALUE) || (HSE_VALUE != HSE_BEKLENEN_HZ)
+#error "HSE_VALUE (IAR proje ayari) HSE_BEKLENEN_HZ ile ayni olmali"
+#endif
+
+volatile uint32_t g_hse_olculen_hz;
 
 /* RM0433 FLASH bekleme tablosu, VOS0, HCLK 225..240 MHz:
  * LATENCY = 4 WS, WRHIGHFREQ = 2. */
@@ -34,11 +70,97 @@
  * yalnizca ST-LINK MCO'su yoksa HSI yedegine gecmek icindir (~birkac ms). */
 #define HSE_ZAMAN_ASIMI     200000UL
 
+/* LPTIM sayaci kendi (HSE) saatiyle calisir: guvenilir okuma icin ardisik iki
+ * okuma ayni olmali (RM0433, LPTIM_CNT). */
+static uint32_t lptim_oku(void)
+{
+    uint32_t a;
+    uint32_t b;
+
+    do
+    {
+        a = LPTIM1->CNT;
+        b = LPTIM1->CNT;
+    } while (a != b);
+    return a & LPTIM_MASKE;
+}
+
+/* HSE frekansini Hz olarak olcer; HSE sayilamazsa 0.
+ * LPTIM1 cekirdek saati per_ck = HSE ile HSE darbelerini sayar; ayni sure
+ * SysTick ile olculur (islemci henuz HSI'da: SystemInit D1CFGR'yi sifirlar,
+ * D1CPRE = /1). f_hse = darbe * f_hsi / systick. Bitince LPTIM1, SysTick ve
+ * saat secimleri acilis degerlerine doner. */
+static uint32_t hse_olc(void)
+{
+    uint32_t const hsi_hz = HSI_HZ >> ((RCC->CR & RCC_CR_HSIDIV) >> RCC_CR_HSIDIV_Pos);
+    uint32_t hz = 0U;
+    uint32_t c0;
+    uint32_t c1;
+    uint32_t t0;
+    uint32_t t1;
+    uint32_t gecen = 0U;
+
+    RCC->D1CCIPR = (RCC->D1CCIPR & ~RCC_D1CCIPR_CKPERSEL) | (CKPERSEL_HSE << RCC_D1CCIPR_CKPERSEL_Pos);
+    RCC->D2CCIP2R = (RCC->D2CCIP2R & ~RCC_D2CCIP2R_LPTIM1SEL) |
+                    (LPTIM1SEL_PER_CK << RCC_D2CCIP2R_LPTIM1SEL_Pos);
+    RCC->APB1LENR |= RCC_APB1LENR_LPTIM1EN;
+    (void)RCC->APB1LENR;                        /* saat etkinlesme gecikmesi */
+
+    SysTick->LOAD = SYSTICK_MASKE;
+    SysTick->VAL = 0U;
+    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;
+    t0 = SysTick->VAL;
+
+    /* CFGR yalnizca kapaliyken, ARR yalnizca acikken yazilir. */
+    LPTIM1->CFGR = 0U;                          /* ic saat, bolen /1        */
+    LPTIM1->CR = LPTIM_CR_ENABLE;
+    LPTIM1->ARR = LPTIM_MASKE;
+    while (((LPTIM1->ISR & LPTIM_ISR_ARROK) == 0U) && (gecen < OLCUM_ZAMAN_ASIMI))
+    {
+        gecen = (t0 - SysTick->VAL) & SYSTICK_MASKE;
+    }
+    LPTIM1->ICR = LPTIM_ICR_ARROKCF;
+    LPTIM1->CR = LPTIM_CR_ENABLE | LPTIM_CR_CNTSTRT;
+
+    /* Sayac kipirdayinca olcume basla (baslatma gecikmesi olcume girmesin). */
+    c0 = lptim_oku();
+    while ((lptim_oku() == c0) && (gecen < OLCUM_ZAMAN_ASIMI))
+    {
+        gecen = (t0 - SysTick->VAL) & SYSTICK_MASKE;
+    }
+    c0 = lptim_oku();
+    t0 = SysTick->VAL;
+    c1 = c0;
+    t1 = t0;
+    while ((((c1 - c0) & LPTIM_MASKE) < HSE_OLCUM_DARBE) && (gecen < OLCUM_ZAMAN_ASIMI))
+    {
+        t1 = SysTick->VAL;
+        c1 = lptim_oku();
+        gecen = (t0 - t1) & SYSTICK_MASKE;
+    }
+
+    if ((gecen > 0U) && (gecen < OLCUM_ZAMAN_ASIMI))
+    {
+        hz = (uint32_t)(((uint64_t)((c1 - c0) & LPTIM_MASKE) * hsi_hz) / gecen);
+    }
+
+    SysTick->CTRL = 0U;
+    SysTick->VAL = 0U;
+    LPTIM1->CR = 0U;
+    RCC->APB1LRSTR |= RCC_APB1LRSTR_LPTIM1RST;
+    RCC->APB1LRSTR &= ~RCC_APB1LRSTR_LPTIM1RST;
+    RCC->APB1LENR &= ~RCC_APB1LENR_LPTIM1EN;
+    RCC->D2CCIP2R &= ~RCC_D2CCIP2R_LPTIM1SEL;
+    RCC->D1CCIPR &= ~RCC_D1CCIPR_CKPERSEL;
+    return hz;
+}
+
 saat_kaynagi_t system_clock_config(void)
 {
     saat_kaynagi_t kaynak = SAAT_KAYNAGI_HSE;
     uint32_t pll_m = PLL1_HSE_M;
     uint32_t pll_n = PLL1_HSE_N;
+    uint32_t pll_rge = PLL1_RGE_4_8MHZ;
     uint32_t sayac = 0U;
 
     /* 1) Besleme: STM32H753'te SMPS yok, cekirdek dahili LDO'dan beslenir.
@@ -77,15 +199,23 @@ saat_kaynagi_t system_clock_config(void)
         sayac++;
     }
 
-    if ((RCC->CR & RCC_CR_HSERDY) == 0U)
+    g_hse_olculen_hz = 0U;
+    if ((RCC->CR & RCC_CR_HSERDY) != 0U)
     {
-        /* ST-LINK MCO saati gelmiyor (kopru ayari degismis, harici besleme vb.):
-         * HSE'yi kapat, PLL1'i HSI 64 MHz ile besle. */
+        g_hse_olculen_hz = hse_olc();
+    }
+
+    if ((g_hse_olculen_hz < HSE_ALT_HZ) || (g_hse_olculen_hz > HSE_UST_HZ))
+    {
+        /* ST-LINK MCO saati gelmiyor (kopru ayari, harici besleme) ya da
+         * 5 MHz degil (ST-LINK MCO ayari degistirilmemis): HSE'yi kapat,
+         * PLL1'i HSI 64 MHz ile besle. */
         RCC->CR &= ~RCC_CR_HSEON;
         RCC->CR &= ~RCC_CR_HSEBYP;
         kaynak = SAAT_KAYNAGI_HSI;
         pll_m = PLL1_HSI_M;
         pll_n = PLL1_HSI_N;
+        pll_rge = PLL1_RGE_8_16MHZ;
     }
 
     /* 4) PLL1 yapilandirmasi (PLL kapaliyken yazilmali; reset sonrasi kapali). */
@@ -97,7 +227,7 @@ saat_kaynagi_t system_clock_config(void)
     /* PLL1VCOSEL = 0 -> genis VCO araligi; FRACEN = 0 -> tam sayi mod. */
     RCC->PLLCFGR = (RCC->PLLCFGR & ~(RCC_PLLCFGR_PLL1RGE | RCC_PLLCFGR_PLL1VCOSEL |
                                      RCC_PLLCFGR_PLL1FRACEN)) |
-                   (PLL1_RGE_8_16MHZ << RCC_PLLCFGR_PLL1RGE_Pos) |
+                   (pll_rge << RCC_PLLCFGR_PLL1RGE_Pos) |
                    RCC_PLLCFGR_DIVP1EN | RCC_PLLCFGR_DIVQ1EN | RCC_PLLCFGR_DIVR1EN;
 
     RCC->PLL1DIVR = ((pll_n  - 1U) << RCC_PLL1DIVR_N1_Pos) |
@@ -137,7 +267,7 @@ saat_kaynagi_t system_clock_config(void)
     }
 
     /* CMSIS SystemCoreClock degiskenini guncelle (480000000 olmali).
-     * HSE_VALUE=8000000 proje ayarlarinda tanimli. */
+     * HSE_VALUE=5000000 proje ayarlarinda tanimli (HSE_BEKLENEN_HZ ile ayni). */
     SystemCoreClockUpdate();
 
     return kaynak;

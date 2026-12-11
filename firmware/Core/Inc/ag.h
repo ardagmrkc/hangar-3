@@ -12,6 +12,8 @@
 #define AG_MASKE        255U, 255U, 255U, 0U
 #define AG_GECIT        192U, 168U, 10U, 1U     /* PC; tek alt ag, yonlendirme yok */
 #define AG_DNS          0U, 0U, 0U, 0U          /* DNS kullanilmiyor               */
+#define AG_PC           192U, 168U, 10U, 1U     /* telemetri (5001) ve log (5003)  */
+#define AG_YAYIN        192U, 168U, 10U, 255U   /* otobus aynasi (5002)            */
 
 /* Sabit MAC 02:48:4E:47:00:01. 0x02 = yerel yonetilen + tekil (unicast)
  * adres; 48 4E 47 = "HNG". Ayni aga ikinci kart baglanirsa son bayt

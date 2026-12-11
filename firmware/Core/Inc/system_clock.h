@@ -1,6 +1,8 @@
 #ifndef SYSTEM_CLOCK_H
 #define SYSTEM_CLOCK_H
 
+#include <stdint.h>
+
 /* Saat agaci (system_clock_config() sonrasi):
  *   SYSCLK / CPU (Cortex-M7)        = 480 MHz
  *   HCLK (AXI / AHB1..4)            = 240 MHz
@@ -21,6 +23,10 @@ typedef enum
 } saat_kaynagi_t;
 
 /* LDO + VOS0 + PLL1 ile cekirdegi 480 MHz'e cikarir. Kullanilan kaynagi dondurur. */
+/* Acilista olculen HSE frekansi (Hz, HSI'ya karsi ~%1 dogrulukla); HSE hic
+ * gelmediyse 0. 4,5..5,5 MHz disindaysa HSI kullanilir (system_clock.c). */
+extern volatile uint32_t g_hse_olculen_hz;
+
 saat_kaynagi_t system_clock_config(void);
 
 /* PC9 (MCO2) pininden SYSCLK / 15 = 32 MHz cikarir: osiloskopla 32 MHz

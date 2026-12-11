@@ -73,6 +73,32 @@ public partial class IcdUyumTestleri
         ["MB_HATA_MESGUL"] = Icd.HataMesgul,
         ["MB_HATA_HEDEF_YOK"] = Icd.HataHedefYok,
         ["HNG_AZAMI_ROBOT"] = Icd.AzamiRobot,
+        // F3: cerceve, UDP ve dunya
+        ["HNG_SYNC0"] = Icd.Sync0,
+        ["HNG_SYNC1"] = Icd.Sync1,
+        ["HNG_SURUM"] = Icd.CerceveSurumu,
+        ["HNG_BASLIK_BOYU"] = Icd.BaslikBoyu,
+        ["HNG_CRC_BOYU"] = Icd.CrcBoyu,
+        ["HNG_ETIKET_BOYU"] = Icd.EtiketBoyu,
+        ["HNG_UDP_AZAMI"] = Icd.UdpAzami,
+        ["HNG_BAYRAK_AUTH"] = Icd.BayrakAuth,
+        ["HNG_BAYRAK_ACK_REQ"] = Icd.BayrakAckReq,
+        ["HNG_DUGUM_PC"] = Icd.DugumPc,
+        ["HNG_DUGUM_STM32"] = Icd.DugumStm32,
+        ["HNG_DUGUM_ROBOT_ILK"] = Icd.DugumRobotIlk,
+        ["HNG_DUGUM_ROBOT_SON"] = Icd.DugumRobotSon,
+        ["HNG_HEDEF_DEPO_A"] = Icd.HedefDepoA,
+        ["HNG_HEDEF_DEPO_B"] = Icd.HedefDepoB,
+        ["HNG_HEDEF_DEPO_C"] = Icd.HedefDepoC,
+        ["HNG_HEDEF_HERKES"] = Icd.HedefHerkes,
+        ["TLM_ROBOT_BOYU"] = Icd.TelemetriKaydiBoyu,
+        ["NET_TX_PORT_TELEMETRI"] = Icd.UdpTelemetriPortu,
+        ["NET_TX_PORT_BUS"] = Icd.UdpBusPortu,
+        ["NET_TX_PORT_LOG"] = Icd.UdpLogPortu,
+        ["HNG_IZGARA_KENAR"] = Icd.IzgaraKenar,
+        ["HNG_HUCRE_MM"] = Icd.HucreMm,
+        ["HNG_DEPO_ARALIGI_MM"] = Icd.DepoAraligiMm,
+        ["HNG_DEPO_SAYISI"] = Icd.DepoSayisi,
     };
 
     /// <summary>C enum onekleri ile C# enum'lari: HNG_ROBOT_GEZGIN = RobotTipi.Gezgin ...</summary>
@@ -85,6 +111,7 @@ public partial class IcdUyumTestleri
         ("HNG_MOD_", typeof(DepoModu), []),
         ("HNG_RESET_", typeof(ResetNedeni), []),
         ("HNG_LOG_", typeof(LogSeviyesi), []),
+        ("HNG_TIP_", typeof(MesajTipi), []),
     ];
 
     private static Dictionary<string, long> cTanimlari = [];
@@ -102,6 +129,8 @@ public partial class IcdUyumTestleri
             "firmware/App/net/modbus_pdu.h",
             "firmware/App/proto/hangar_types.h",
             "firmware/App/fleet/robot.h",
+            "firmware/App/net/telemetri.h",
+            "firmware/App/net/net_tx.h",
         ];
         cTanimlari = [];
         foreach (string b in basliklar)
@@ -141,7 +170,7 @@ public partial class IcdUyumTestleri
             Assert.That(cAdlari, Has.Count.EqualTo(csAdlari.Length), $"{onek}* sayisi");
             foreach (string cAdi in cAdlari)
             {
-                string kisa = cAdi[onek.Length..];
+                string kisa = cAdi[onek.Length..].Replace("_", "", StringComparison.Ordinal);   // ORDER_NEW -> OrderNew
                 string? csAdi = csAdlari.FirstOrDefault(n => string.Equals(n, kisa, StringComparison.OrdinalIgnoreCase));
                 Assert.That(csAdi, Is.Not.Null, $"{cAdi} icin {tur.Name} uyesi yok");
                 long csDeger = Convert.ToInt64(Enum.Parse(tur, csAdi!), CultureInfo.InvariantCulture);

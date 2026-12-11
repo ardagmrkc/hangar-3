@@ -60,7 +60,7 @@ void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a)
         a->log_seviyesi = HNG_LOG_INFO;
         a->rng_tohumu = 0U;
         a->estop_istendi = 0U;
-        a->telemetri_acik = 0U;
+        a->telemetri_acik = 1U;     /* F3: acilista yayin (dokuman deney 5) */
         a->log_akisi_acik = 0U;
     }
 }

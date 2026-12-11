@@ -7,15 +7,24 @@
 #include "filo.h"
 #include "fleet_gen.h"
 
+#include <string.h>
+
 #define RNG_DENEME_AZAMI    16U
+#define HB_YASI_AZAMI       0xFFFFU
+#define TUR_AZAMI           4U      /* filo_kopyala: nesil degisirse tekrar */
 
-/* Robot tablosu AXI SRAM'de durabilir; dokumandaki yerlesim: "AXI SRAM:
- * FreeRTOS heap, robot ve is tablolari". F2'de kucuk oldugu icin DTCM'de. */
-static robot_t  robotlar[HNG_AZAMI_ROBOT];
-static uint8_t  robot_sayisi;
-static uint32_t kullanilan_tohum;
+/* Robot tablosu kucuk (16 x 40 bayt); DTCM'de. */
+static robot_t      robotlar[HNG_AZAMI_ROBOT];
+static uint8_t      robot_sayisi;
+static uint32_t     kullanilan_tohum;
+static uint32_t     nesil;
+static TickType_t   son_hb[HNG_AZAMI_ROBOT];
 
-void filo_baslat(uint32_t tohum)
+/* Yeni filo burada uretilir, sonra tek kritik bolumde tabloya kopyalanir
+ * (uretim kritik bolumun disinda kalsin). Yalnizca ModbusSrv kullanir. */
+static robot_t      uretim[HNG_AZAMI_ROBOT];
+
+static uint32_t tohum_coz(uint32_t tohum)
 {
     uint32_t t = tohum;
     uint32_t deneme;
@@ -28,25 +37,151 @@ void filo_baslat(uint32_t tohum)
         }
     }
     configASSERT(t != 0U);
+    return t;
+}
 
+void filo_baslat(uint32_t tohum)
+{
+    uint32_t const t = tohum_coz(tohum);
+    uint8_t k;
+
+    /* Zamanlayicidan once: baska gorev yok, kritik bolum gerekmez. */
     kullanilan_tohum = t;
     robot_sayisi = filo_uret(t, robotlar);
+    nesil = 1U;
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        son_hb[k] = 0U;
+    }
+}
+
+void filo_yeniden_uret(uint32_t tohum)
+{
+    uint32_t const t = tohum_coz(tohum);
+    uint8_t const adet = filo_uret(t, uretim);
+    TickType_t const simdi = xTaskGetTickCount();
+    uint8_t k;
+
+    taskENTER_CRITICAL();
+    (void)memcpy(robotlar, uretim, sizeof(robotlar));
+    robot_sayisi = adet;
+    kullanilan_tohum = t;
+    nesil++;
+    if (nesil == 0U)
+    {
+        nesil = 1U;             /* 0: robot gorevinin "baslamadi" degeri */
+    }
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        son_hb[k] = simdi;
+    }
+    taskEXIT_CRITICAL();
 }
 
 uint8_t filo_kopyala(robot_t hedef[HNG_AZAMI_ROBOT])
 {
-    uint8_t k;
+    uint8_t adet = 0U;
+    uint32_t tur;
 
-    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    /* Her robot ayri kisa kritik bolumde kopyalanir; arada filo yeniden
+     * uretildiyse kopya iki nesli karistirmasin diye tekrarlanir. */
+    for (tur = 0U; tur < TUR_AZAMI; tur++)
     {
+        uint32_t bas_nesli;
+        uint8_t k;
+
         taskENTER_CRITICAL();
-        hedef[k] = robotlar[k];
+        bas_nesli = nesil;
+        adet = robot_sayisi;
         taskEXIT_CRITICAL();
+
+        for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+        {
+            taskENTER_CRITICAL();
+            hedef[k] = robotlar[k];
+            taskEXIT_CRITICAL();
+        }
+
+        if (bas_nesli == nesil)
+        {
+            break;
+        }
     }
-    return robot_sayisi;
+    return adet;
 }
 
 uint32_t filo_tohumu(void)
 {
     return kullanilan_tohum;
+}
+
+uint32_t filo_nesli(void)
+{
+    return nesil;
+}
+
+uint32_t filo_robot_al(uint8_t k, robot_t *r, uint32_t *n, uint32_t *tohum)
+{
+    uint32_t aktif = 0U;
+
+    if ((k < HNG_AZAMI_ROBOT) && (r != NULL) && (n != NULL) && (tohum != NULL))
+    {
+        taskENTER_CRITICAL();
+        *r = robotlar[k];
+        *n = nesil;
+        *tohum = kullanilan_tohum;
+        aktif = (k < robot_sayisi) ? 1U : 0U;
+        taskEXIT_CRITICAL();
+    }
+    return aktif;
+}
+
+void filo_robot_yaz(uint8_t k, const robot_t *r, uint32_t n)
+{
+    if ((k < HNG_AZAMI_ROBOT) && (r != NULL))
+    {
+        taskENTER_CRITICAL();
+        if ((n == nesil) && (k < robot_sayisi))
+        {
+            robotlar[k] = *r;
+        }
+        taskEXIT_CRITICAL();
+    }
+}
+
+uint8_t filo_depolari(uint8_t depolar[HNG_AZAMI_ROBOT])
+{
+    uint8_t adet;
+    uint8_t k;
+
+    taskENTER_CRITICAL();
+    adet = robot_sayisi;
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        depolar[k] = robotlar[k].depot;
+    }
+    taskEXIT_CRITICAL();
+    return adet;
+}
+
+void filo_hb_kaydet(uint8_t k)
+{
+    if (k < HNG_AZAMI_ROBOT)
+    {
+        son_hb[k] = xTaskGetTickCount();    /* 32 bit yazma: tek komut */
+    }
+}
+
+uint16_t filo_hb_yasi(uint8_t k)
+{
+    uint16_t yas = 0U;
+
+    if (k < robot_sayisi)
+    {
+        TickType_t const gecen = xTaskGetTickCount() - son_hb[k];
+        uint32_t const ms = (uint32_t)(((uint64_t)gecen * 1000U) / configTICK_RATE_HZ);
+
+        yas = (ms > HB_YASI_AZAMI) ? (uint16_t)HB_YASI_AZAMI : (uint16_t)ms;
+    }
+    return yas;
 }

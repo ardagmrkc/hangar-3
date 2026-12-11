@@ -1,4 +1,4 @@
-/* HANGAR-3 firmware - F0 "Ag temeli" + F2 "Modbus sunucusu" (NUCLEO-H753ZI)
+/* HANGAR-3 firmware - F0 "Ag temeli" .. F3 "Filo cekirdegi" (NUCLEO-H753ZI)
  *
  * - Cekirdek 480 MHz (LDO, VOS0, PLL1 <- HSE 8 MHz bypass), bkz. system_clock.c
  * - Bellek haritasi + MPU (NULL korumasi, arka plan korumasi, SRAM1 DMA
@@ -13,6 +13,10 @@
  * - F2: Modbus TCP sunucusu (port 502, Unit ID 1, en fazla 2 istemci) ve
  *   register haritasi (ICD); acilista 12-16 robotluk filo uretilir.
  *   bkz. App/net/modbus_srv.c, App/net/regmap.h, App/fleet/fleet_gen.c
+ * - F3: 16 robot gorevi (50 ms kinematik, devriye), BusRouter (robot
+ *   otobusu, UDP 5002 aynasi), NetTx (UDP 5001 telemetri, 10 Hz), SysEvents
+ *   (E-STOP biti). bkz. App/fleet/robot_gorevi.c, App/net/bus_router.c,
+ *   App/net/net_tx.c, App/safety/sys_olaylar.c
  *
  * F0 kabul kapisi: "ping -n 1000 192.168.10.2" kayipsiz ve
  * tools/udp_echo_test.py basarili (bkz. README).
@@ -29,6 +33,10 @@
 #include "udp_echo.h"
 #include "modbus_srv.h"
 #include "filo.h"
+#include "robot_gorevi.h"
+#include "bus_router.h"
+#include "net_tx.h"
+#include "sys_olaylar.h"
 #include "reset_nedeni.h"
 
 /* 1: PC9 pininden SYSCLK / 15 = 32 MHz cikar (480 MHz'i osiloskopla dogrulamak icin).
@@ -96,8 +104,12 @@ int main(void)
      * IP ve EMAC gorevlerini Plus-TCP olusturur. */
     nefes_led_init();
     ag_init();                      /* donanim RNG de burada acilir */
+    sys_olaylar_init();
     filo_baslat(0U);                /* tohum: donanim RNG (HNG-F-01) */
     udp_echo_init();
+    net_tx_init();                  /* TxQueue: BusRouter'dan once */
+    bus_router_init();              /* BusQueue: robotlardan ve ModbusSrv'den once */
+    robot_gorevleri_init();
     modbus_srv_init(son_reset);
 
     /* Zamanlayiciyi baslat: SysTick 1 kHz, SVC/PendSV FreeRTOS'a gecer.

@@ -1,0 +1,199 @@
+/*
+ * robot_gorevi.c - Robot x16 gorevleri
+ *
+ * HNG-R-01: sonsuz bekleme yok (inbox en fazla bir sonraki 50 ms sinirina
+ * kadar beklenir; BusQueue'ya yazma beklemez). HNG-R-02: gorevler ve
+ * kuyruklar statik.
+ */
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+#include "gorev_tablosu.h"
+#include "robot_gorevi.h"
+#include "filo.h"
+#include "davranis.h"
+#include "bus_router.h"
+#include "sys_olaylar.h"
+
+#include <string.h>
+
+#define HB_ADIM_SAYISI      (BUS_HB_PERIYOT_MS / KIN_ADIM_MS)  /* 2 adimda bir */
+/* Robot k ilk adimini k * 3 ms sonra atar: 16 gorev ayni tick'te
+ * uyanmasin (16 x 3 = 48 ms < 50 ms). */
+#define FAZ_KAYMASI_MS      3U
+#define YIGIN_OLCUM_ADIMI   20U     /* her 1 s'de bir yigin dip olcumu */
+
+typedef struct
+{
+    davranis_t  d;
+    robot_t     r;
+    uint32_t    nesil;      /* 0: henuz baslamadi */
+    uint32_t    aktif;      /* robot filoda mi    */
+    uint16_t    hb_sira;
+    uint8_t     hb_sayac;
+    uint8_t     k;
+} robot_baglam_t;
+
+robot_sayac_t g_robot_sayac[HNG_AZAMI_ROBOT];
+
+static StackType_t   yiginlar[HNG_AZAMI_ROBOT][YIGIN_ROBOT];
+static StaticTask_t  tcb[HNG_AZAMI_ROBOT];
+
+/* Inbox alanlari ve robot baglamlari (davranis + yol, ~350 bayt) AXI
+ * SRAM'de; DTCM yiginlara kalir. */
+static StaticQueue_t inbox_tcb[HNG_AZAMI_ROBOT];
+static __no_init uint8_t inbox_alani[HNG_AZAMI_ROBOT][ROBOT_INBOX_DERINLIGI * sizeof(bus_mesaj_t)] @ ".axi_sram";
+static QueueHandle_t inbox[HNG_AZAMI_ROBOT];
+static __no_init robot_baglam_t baglam[HNG_AZAMI_ROBOT] @ ".axi_sram";
+
+static const char gorev_adi[HNG_AZAMI_ROBOT][8] =
+{
+    "Robot10", "Robot11", "Robot12", "Robot13", "Robot14", "Robot15", "Robot16", "Robot17",
+    "Robot18", "Robot19", "Robot1A", "Robot1B", "Robot1C", "Robot1D", "Robot1E", "Robot1F"
+};
+
+static uint32_t hareket_izni(void)
+{
+    return ((sys_olaylar_oku() & SYS_OLAY_ESTOP) == 0U) ? 1U : 0U;
+}
+
+static uint16_t etkin_yetenek(const robot_t *r)
+{
+    /* F5: depo modu maskesi (YANGIN/SIZINTI/BAKIM) de eklenecek. */
+    return (uint16_t)(r->caps & r->caps_override);
+}
+
+/* Filo yeniden uretildiyse yeni kaydi al, davranisi bastan kur. */
+static void nesli_denetle(robot_baglam_t *b)
+{
+    if (filo_nesli() != b->nesil)
+    {
+        uint32_t tohum = 0U;
+
+        b->aktif = filo_robot_al(b->k, &b->r, &b->nesil, &tohum);
+        b->hb_sayac = 0U;
+        if (b->aktif != 0U)
+        {
+            davranis_baslat(&b->d, &b->r, tohum);
+        }
+    }
+}
+
+static void heartbeat_gonder(robot_baglam_t *b)
+{
+    bus_mesaj_t m;
+
+    bus_hb_hazirla(&m, &b->r, b->hb_sira);
+    b->hb_sira++;
+    if (bus_gonder(&m) == 0U)
+    {
+        g_robot_sayac[b->k].hb_dusen++;
+    }
+}
+
+static void adim_at(robot_baglam_t *b)
+{
+    davranis_adim(&b->d, &b->r, etkin_yetenek(&b->r), hareket_izni(), KIN_ADIM_MS);
+    filo_robot_yaz(b->k, &b->r, b->nesil);
+
+    b->hb_sayac++;
+    if (b->hb_sayac >= HB_ADIM_SAYISI)
+    {
+        b->hb_sayac = 0U;
+        heartbeat_gonder(b);
+    }
+}
+
+static void mesaj_isle(robot_baglam_t *b, const bus_mesaj_t *m)
+{
+    g_robot_sayac[b->k].mesaj++;
+
+    if ((m->tip == HNG_TIP_ESTOP) && (b->aktif != 0U))
+    {
+        /* SysEvents biti zaten kurulu; mesaj robotu sinir beklemeden
+         * uyandirdi: ilerleme olmadan (dt 0) hiz 0, durum STOPPED. */
+        davranis_adim(&b->d, &b->r, etkin_yetenek(&b->r), 0U, 0U);
+        filo_robot_yaz(b->k, &b->r, b->nesil);
+        g_robot_sayac[b->k].estop++;
+    }
+    /* F4: TASK_ASSIGN, MOVE_PKG; F5: MODE_SET, CAPS_OVERRIDE */
+}
+
+static void robot_gorevi(void *parametre)
+{
+    robot_baglam_t *const b = (robot_baglam_t *)parametre;
+    TickType_t const periyot = pdMS_TO_TICKS(KIN_ADIM_MS);
+    TickType_t sonraki = xTaskGetTickCount() +
+                         pdMS_TO_TICKS(FAZ_KAYMASI_MS * (uint32_t)b->k) + periyot;
+    uint32_t olcum = 0U;
+
+    for (;;)
+    {
+        bus_mesaj_t m;
+        int32_t const kalan = (int32_t)(sonraki - xTaskGetTickCount());
+        TickType_t const bekleme = (kalan > 0) ? (TickType_t)kalan : 0U;
+
+        if (xQueueReceive(inbox[b->k], &m, bekleme) == pdPASS)
+        {
+            nesli_denetle(b);
+            mesaj_isle(b, &m);
+        }
+        else
+        {
+            nesli_denetle(b);
+            if (b->aktif != 0U)
+            {
+                adim_at(b);
+            }
+            g_robot_sayac[b->k].adim++;
+
+            sonraki += periyot;
+            if ((int32_t)(xTaskGetTickCount() - sonraki) >= 0)
+            {
+                /* Bir periyottan fazla geride: kaymayi kabul et, yeniden hizala. */
+                g_robot_sayac[b->k].gecikme++;
+                sonraki = xTaskGetTickCount() + periyot;
+            }
+
+            olcum++;
+            if (olcum >= YIGIN_OLCUM_ADIMI)
+            {
+                olcum = 0U;
+                g_robot_sayac[b->k].en_az_yigin = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+            }
+        }
+    }
+}
+
+void robot_gorevleri_init(void)
+{
+    uint8_t k;
+
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        TaskHandle_t h;
+
+        (void)memset(&baglam[k], 0, sizeof(baglam[k]));
+        baglam[k].k = k;
+
+        inbox[k] = xQueueCreateStatic(ROBOT_INBOX_DERINLIGI, sizeof(bus_mesaj_t),
+                                      inbox_alani[k], &inbox_tcb[k]);
+        configASSERT(inbox[k] != NULL);
+
+        h = xTaskCreateStatic(robot_gorevi, gorev_adi[k], YIGIN_ROBOT, &baglam[k],
+                              ONCELIK_ROBOT, yiginlar[k], &tcb[k]);
+        configASSERT(h != NULL);
+    }
+}
+
+uint32_t robot_inbox_gonder(uint8_t k, const bus_mesaj_t *m)
+{
+    uint32_t kondu = 0U;
+
+    if ((k < HNG_AZAMI_ROBOT) && (m != NULL) && (inbox[k] != NULL) &&
+        (xQueueSend(inbox[k], m, 0U) == pdPASS))
+    {
+        kondu = 1U;
+    }
+    return kondu;
+}

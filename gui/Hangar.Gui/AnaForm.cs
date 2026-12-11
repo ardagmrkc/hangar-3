@@ -6,9 +6,10 @@ using Hangar.Core;
 namespace Hangar.Gui;
 
 /// <summary>
-/// HANGAR-3 GUI v0: baglanti, sistem bilgisi, robot tablosu, mod / guvenlik.
-/// Karta yalnizca ModbusWorker erisir; bu form goruntuleri (Anlik) IProgress
-/// ile UI thread'inde alir ve komutlari worker'a verir.
+/// HANGAR-3 GUI: baglanti, sistem bilgisi, robot tablosu, harita (F3), mod /
+/// guvenlik. Karta yalnizca ModbusWorker erisir; bu form goruntuleri (Anlik)
+/// IProgress ile UI thread'inde alir ve komutlari worker'a verir. Telemetri
+/// (UDP 5001) ve otobus aynasi (UDP 5002) UdpDinleyici'den 10 Hz okunur.
 /// </summary>
 internal sealed class AnaForm : Form
 {
@@ -41,6 +42,8 @@ internal sealed class AnaForm : Form
     private const string AlanGecikme = "Gecikme (FC04 0-21)";
     private const string AlanYeniden = "Yeniden bağlanma / oturum değişimi";
     private const string AlanHata = "Son hata";
+    private const int HaritaPeriyotMs = 100;
+    private const double TelemetriUyariMs = 3000;
 
     private readonly Font buyukYazi = new("Segoe UI", 18F, FontStyle.Bold);
     private readonly Font estopYazisi = new("Segoe UI", 16F, FontStyle.Bold);
@@ -88,6 +91,7 @@ internal sealed class AnaForm : Form
     private readonly TextBox tohumKutusu = new() { Text = "00000000", Width = 110 };
     private readonly Button ayarYazDugmesi = new() { Text = "Ayarları karta yaz (FC16)", AutoSize = true };
     private readonly Button ayarGetirDugmesi = new() { Text = "Karttaki değerleri getir", AutoSize = true };
+    private readonly Button filoUretDugmesi = new() { Text = "Filoyu bu tohumla yeniden üret", AutoSize = true };
     private readonly CheckBox telemetriKutusu = new() { Text = "TELEMETRY_ENABLE (coil 1)", AutoSize = true, AutoCheck = false };
     private readonly CheckBox logAkisiKutusu = new() { Text = "LOG_STREAM_ENABLE (coil 2)", AutoSize = true, AutoCheck = false };
 
@@ -101,6 +105,19 @@ internal sealed class AnaForm : Form
         BorderSides = ToolStripStatusLabelBorderSides.Right,
     };
 
+    private readonly HaritaPaneli harita = new() { Dock = DockStyle.Fill };
+    private readonly Label haritaDurumu = new() { AutoSize = true, Margin = new Padding(8, 6, 8, 2) };
+    private readonly Label telemetriUyarisi = new()
+    {
+        AutoSize = true,
+        Visible = false,
+        ForeColor = Color.FromArgb(0xC6, 0x28, 0x28),
+        Margin = new Padding(8, 2, 8, 8),
+    };
+    private readonly System.Windows.Forms.Timer haritaZamanlayici = new() { Interval = HaritaPeriyotMs };
+    private UdpDinleyici? udp;
+    private long udpBaslangic;
+
     private ModbusWorker? worker;
     private int nesil;
     private Anlik? son;
@@ -111,7 +128,7 @@ internal sealed class AnaForm : Form
 
     public AnaForm()
     {
-        Text = "HANGAR-3 Kontrol Paneli (GUI v0)";
+        Text = "HANGAR-3 Kontrol Paneli (GUI v1)";
         AutoScaleMode = AutoScaleMode.Dpi;
         // Olculer 96 DPI'a gore; ekran olcegine (125%, 150%) gore buyutulur.
         MinimumSize = LogicalToDeviceUnits(new Size(960, 600));
@@ -129,6 +146,7 @@ internal sealed class AnaForm : Form
 
         sekmeler.TabPages.Add(SistemSekmesi());
         sekmeler.TabPages.Add(RobotSekmesi());
+        sekmeler.TabPages.Add(HaritaSekmesi());
         sekmeler.TabPages.Add(GuvenlikSekmesi());
 
         // Boyut tutamagi kapali: 125% olcekte Spring etiketi tutamak payini
@@ -146,20 +164,34 @@ internal sealed class AnaForm : Form
         estopDugmesi.Click += EstopDugmesi_Click;
         ayarYazDugmesi.Click += AyarYazDugmesi_Click;
         ayarGetirDugmesi.Click += (_, _) => AyarlariDoldur(son?.Ayarlar);
+        filoUretDugmesi.Click += FiloUretDugmesi_Click;
+        haritaZamanlayici.Tick += (_, _) => HaritayiGoster();
         telemetriKutusu.Click += CoilKutusu_Click;
         logAkisiKutusu.Click += CoilKutusu_Click;
 
         ipucu.SetToolTip(estopDugmesi,
             "Coil 0 (ESTOP_ENGAGE) = 1 yazar. Şifresizdir ve tek tıkla gider (HNG-S-02).\n" +
-            "Modbus üzerinden kaldırılamaz: F2'de kart resetlenince kalkar.");
-        ipucu.SetToolTip(tohumKutusu, "Filo üretim tohumu, 8 haneli onaltılık. 0 = donanım RNG.");
+            "Modbus üzerinden kaldırılamaz: kart resetlenince kalkar (F7'de güvenli komutla).");
+        ipucu.SetToolTip(tohumKutusu, "Filo üretim tohumu, 8 haneli onaltılık. 0 = donanım RNG.\n" +
+            "Örnek: 00000049 (73) 16 robot, 00003039 (12345) 12 robot üretir.");
         ipucu.SetToolTip(telemKutusu, "Telemetri periyodu, ms (50-1000).");
 
         Goster(null);
     }
 
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        // Telemetri Modbus baglantisindan bagimsiz akar: form acilinca dinlenir.
+        udp = new UdpDinleyici();
+        udp.Baslat();
+        udpBaslangic = Environment.TickCount64;
+        haritaZamanlayici.Start();
+    }
+
     protected override async void OnFormClosing(FormClosingEventArgs e)
     {
+        haritaZamanlayici.Stop();
         if (worker is not null)
         {
             // Once baglantiyi duzgun kapat (FIN), sonra pencereyi kapat.
@@ -176,6 +208,8 @@ internal sealed class AnaForm : Form
         if (disposing)
         {
             ipucu.Dispose();
+            haritaZamanlayici.Dispose();
+            udp?.Dispose();
             buyukYazi.Dispose();
             estopYazisi.Dispose();
         }
@@ -251,6 +285,21 @@ internal sealed class AnaForm : Form
         return sayfa;
     }
 
+    private TabPage HaritaSekmesi()
+    {
+        TableLayoutPanel duzen = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        duzen.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        duzen.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        duzen.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        duzen.Controls.Add(harita, 0, 0);
+        duzen.Controls.Add(haritaDurumu, 0, 1);
+        duzen.Controls.Add(telemetriUyarisi, 0, 2);
+
+        TabPage sayfa = new("Harita");
+        sayfa.Controls.Add(duzen);
+        return sayfa;
+    }
+
     private TabPage GuvenlikSekmesi()
     {
         estopDugmesi.Font = estopYazisi;
@@ -265,9 +314,9 @@ internal sealed class AnaForm : Form
             Etiket("Sistem durumu (SYSTEM_STATE):"),
             sistemDurumuEtiketi,
             depoModlariEtiketi,
-            Not("E-STOP tek tıkla gider, onay sorulmaz. Modbus üzerinden\n" +
-                "kaldırılamaz: F2'de kart resetlenince, F7'de kimliği\n" +
-                "doğrulanmış güvenli komutla kalkar."),
+            Not("E-STOP tek tıkla gider, onay sorulmaz. Robotlar aynı anda\n" +
+                "durur (DURDU). Modbus üzerinden kaldırılamaz: kart\n" +
+                "resetlenince, F7'de kimliği doğrulanmış güvenli komutla kalkar."),
         ]);
 
         logKutusu.Items.AddRange(["ERROR", "WARN", "INFO", "DEBUG"]);
@@ -278,8 +327,6 @@ internal sealed class AnaForm : Form
         ayarTablosu.Controls.Add(telemKutusu, 1, 0);
         ayarTablosu.Controls.Add(Etiket("LOG_LEVEL:"), 0, 1);
         ayarTablosu.Controls.Add(logKutusu, 1, 1);
-        ayarTablosu.Controls.Add(Etiket("RNG_SEED (hex, 0 = donanım RNG):"), 0, 2);
-        ayarTablosu.Controls.Add(tohumKutusu, 1, 2);
 
         FlowLayoutPanel ayarDugmeleri = new() { AutoSize = true, WrapContents = false };
         ayarDugmeleri.Controls.AddRange([ayarYazDugmesi, ayarGetirDugmesi]);
@@ -289,9 +336,22 @@ internal sealed class AnaForm : Form
         [
             ayarTablosu,
             ayarDugmeleri,
-            Not("Holding register 0-3 tek istekte yazılır (FC16); kart biri\n" +
-                "geçersizse hiçbirini yazmaz (exception 03). Tohum F2'de\n" +
-                "yalnızca saklanır, filo açılışta üretilir."),
+            Not("Holding register 0-1 tek istekte yazılır (FC16); kart biri\n" +
+                "geçersizse hiçbirini yazmaz (exception 03)."),
+        ]);
+
+        TableLayoutPanel tohumTablosu = new() { AutoSize = true, ColumnCount = 2, Margin = new Padding(8) };
+        tohumTablosu.Controls.Add(Etiket("RNG_SEED (hex, 0 = donanım RNG):"), 0, 0);
+        tohumTablosu.Controls.Add(tohumKutusu, 1, 0);
+
+        FlowLayoutPanel filo = Dikey();
+        filo.Controls.AddRange(
+        [
+            tohumTablosu,
+            filoUretDugmesi,
+            Not("Holding 2-3'e yazılır (FC16). Tohum karttakinden farklıysa\n" +
+                "filo bu tohumla yeniden üretilir; register her zaman kullanılan\n" +
+                "tohumu gösterir (0 yazılırsa donanım RNG'nin seçtiği)."),
         ]);
 
         FlowLayoutPanel coilPaneli = Dikey();
@@ -302,15 +362,17 @@ internal sealed class AnaForm : Form
             Not("Tıklayınca karta yazılır (FC05); işaret karttaki\nson okunan değeri gösterir."),
         ]);
 
-        TableLayoutPanel duzen = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(8) };
+        TableLayoutPanel duzen = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(8) };
         duzen.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         duzen.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         duzen.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        duzen.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         duzen.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         duzen.Controls.Add(Grup("Güvenlik", guvenlik), 0, 0);
-        duzen.SetRowSpan(duzen.GetControlFromPosition(0, 0)!, 2);
-        duzen.Controls.Add(Grup("Ayarlar (holding register 0-3)", ayarlar), 1, 0);
-        duzen.Controls.Add(Grup("Coil'ler", coilPaneli), 1, 1);
+        duzen.SetRowSpan(duzen.GetControlFromPosition(0, 0)!, 3);
+        duzen.Controls.Add(Grup("Ayarlar (holding register 0-1)", ayarlar), 1, 0);
+        duzen.Controls.Add(Grup("Filo (RNG_SEED, holding register 2-3)", filo), 1, 1);
+        duzen.Controls.Add(Grup("Coil'ler", coilPaneli), 1, 2);
 
         TabPage sayfa = new("Mod / Güvenlik");
         sayfa.Controls.Add(duzen);
@@ -403,6 +465,33 @@ internal sealed class AnaForm : Form
             return;
         }
 
+        // Yalnizca 0-1: tohum (2-3) ayri dugmeyle yazilir, yoksa her kayitta
+        // filo yeniden uretilebilirdi.
+        ushort[] degerler =
+        [
+            (ushort)telemKutusu.Value,
+            (ushort)Math.Max(0, logKutusu.SelectedIndex),
+        ];
+        ayarYazDugmesi.Enabled = false;
+        string? hata = await worker.Calistir(new HoldingYazKomutu(Icd.HrTelemPeriodMs, degerler));
+        ayarYazDugmesi.Enabled = worker is not null;
+        if (hata is null)
+        {
+            Bildir("Ayarlar karta yazıldı (FC16, holding 0-1).");
+        }
+        else
+        {
+            MessageBox.Show(this, $"Ayarlar yazılamadı: {hata}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async void FiloUretDugmesi_Click(object? sender, EventArgs e)
+    {
+        if (worker is null)
+        {
+            return;
+        }
+
         string metin = tohumKutusu.Text.Trim();
         if (metin.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
         {
@@ -411,28 +500,24 @@ internal sealed class AnaForm : Form
         if ((metin.Length is 0 or > 8)
             || !uint.TryParse(metin, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint tohum))
         {
-            MessageBox.Show(this, "RNG_SEED en fazla 8 haneli onaltılık bir sayı olmalı (örnek: 0000BEEF).", Text,
+            MessageBox.Show(this, "RNG_SEED en fazla 8 haneli onaltılık bir sayı olmalı (örnek: 00000049).", Text,
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        ushort[] degerler =
-        [
-            (ushort)telemKutusu.Value,
-            (ushort)Math.Max(0, logKutusu.SelectedIndex),
-            (ushort)(tohum >> 16),
-            (ushort)(tohum & 0xFFFF),
-        ];
-        ayarYazDugmesi.Enabled = false;
-        string? hata = await worker.Calistir(new HoldingYazKomutu(Icd.HrTelemPeriodMs, degerler));
-        ayarYazDugmesi.Enabled = worker is not null;
+        filoUretDugmesi.Enabled = false;
+        string? hata = await worker.Calistir(
+            new HoldingYazKomutu(Icd.HrRngSeed, [(ushort)(tohum >> 16), (ushort)(tohum & 0xFFFF)]));
+        filoUretDugmesi.Enabled = worker is not null;
         if (hata is null)
         {
-            Bildir("Ayarlar karta yazıldı (FC16, holding 0-3).");
+            // Kart kullanilan tohumu geri okutur (0 yazildiysa RNG'nin sectigi): alanlari tazele.
+            ayarlarGeldi = false;
+            Bildir($"RNG_SEED 0x{tohum:X8} yazıldı: tohum farklıysa filo yeniden üretildi.");
         }
         else
         {
-            MessageBox.Show(this, $"Ayarlar yazılamadı: {hata}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, $"Tohum yazılamadı: {hata}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -553,9 +638,75 @@ internal sealed class AnaForm : Form
         bool bagli = a?.Durum == BaglantiDurumu.Bagli;
         ayarYazDugmesi.Enabled = bagli;
         ayarGetirDugmesi.Enabled = bagli;
+        filoUretDugmesi.Enabled = bagli;
         telemetriKutusu.Enabled = bagli;
         logAkisiKutusu.Enabled = bagli;
         // E-STOP dugmesi hicbir durumda gizlenmez / pasif olmaz.
+    }
+
+    private void HaritayiGoster()
+    {
+        if (udp is null)
+        {
+            return;
+        }
+        UdpAnlik u = udp.Anlik();
+        Dictionary<byte, RobotTipi> tipler = [];
+        foreach (RobotKaydi r in robotlar)
+        {
+            tipler[r.Id] = r.Tip;
+        }
+        harita.Guncelle(u.Robotlar, tipler);
+
+        string yas = double.IsPositiveInfinity(u.SonTelemetriYasiMs)
+            ? "hiç gelmedi"
+            : string.Format(Kultur, "{0:N0} ms önce", u.SonTelemetriYasiMs);
+        string metin = string.Format(Kultur,
+            "Telemetri (UDP {0}): {1:F1} Hz, {2:N0} çerçeve, {3} robot, SEQ boşluğu {4:N0}, CRC hatası {5:N0}, son paket {6}" +
+            "   |   Otobüs (UDP {7}): {8:N0} çerçeve, son 1 s'de {9} robottan heartbeat",
+            Icd.UdpTelemetriPortu, u.TelemetriHz, u.TelemetriSayisi, u.Robotlar.Count, u.SiraBoslugu, u.CrcHatasi, yas,
+            Icd.UdpBusPortu, u.BusSayisi, u.CanliRobotSayisi);
+        if (u.EstopSayisi > 0)
+        {
+            metin += string.Format(Kultur, "   |   E-STOP çerçevesi: {0}", u.EstopSayisi);
+        }
+        if (haritaDurumu.Text != metin)
+        {
+            haritaDurumu.Text = metin;
+        }
+
+        string? uyari = TelemetriUyarisi(u);
+        telemetriUyarisi.Visible = uyari is not null;
+        if ((uyari is not null) && (telemetriUyarisi.Text != uyari))
+        {
+            telemetriUyarisi.Text = uyari;
+        }
+    }
+
+    /// <summary>3 s telemetri gelmezse nedenini tahmin eder.</summary>
+    private string? TelemetriUyarisi(UdpAnlik u)
+    {
+        if (u.Hata is not null)
+        {
+            return u.Hata + " Başka bir program (ikinci GUI, telemetri_test.py) portu tutuyor olabilir.";
+        }
+        if ((u.SonTelemetriYasiMs < TelemetriUyariMs) || (Environment.TickCount64 - udpBaslangic < TelemetriUyariMs))
+        {
+            return null;
+        }
+        if (son?.Coiller is { } c && !c[Icd.CoilTelemetryEnable])
+        {
+            return "Telemetri gelmiyor: TELEMETRY_ENABLE (coil 1) kapalı. Mod / Güvenlik sekmesinden açın.";
+        }
+        if (son?.Durum == BaglantiDurumu.Bagli)
+        {
+            return "3 s'dir telemetri gelmiyor ama Modbus bağlı: büyük olasılıkla Windows güvenlik duvarı UDP'yi düşürüyor.\n" +
+                   "Yönetici PowerShell'de (arayüz adı: Get-NetIPAddress -IPAddress 192.168.10.1):\n" +
+                   "  Set-NetConnectionProfile -InterfaceAlias \"Ethernet 2\" -NetworkCategory Private\n" +
+                   "  New-NetFirewallRule -DisplayName \"HANGAR-3 UDP 5001-5003\" -Direction Inbound -Protocol UDP " +
+                   "-LocalPort 5001-5003 -Action Allow -Profile Private";
+        }
+        return "Telemetri gelmiyor: kart açık mı, kablo takılı mı? (Modbus bağlantısı da yok.)";
     }
 
     private void AyarlariDoldur(IReadOnlyList<ushort>? h)

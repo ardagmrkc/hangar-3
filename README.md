@@ -1,8 +1,8 @@
-# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" (NUCLEO-H753ZI, IAR EWARM)
+# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" (NUCLEO-H753ZI, IAR EWARM)
 
 [![CI](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml)
 
-HANGAR-3 sistem tasarım dokümanının ilk üç fazı:
+HANGAR-3 sistem tasarım dokümanının ilk dört fazı:
 
 - **F0 Ağ temeli:** bellek haritası, MPU ve önbellek, Ethernet DMA tampon yerleşimi, **statik IP**,
   **ping** cevabı ve **UDP echo**.
@@ -11,6 +11,9 @@ HANGAR-3 sistem tasarım dokümanının ilk üç fazı:
 - **F2 Modbus sunucusu ve GUI v0:** kartta Modbus TCP sunucusu (port 502) ve ICD register haritası,
   açılışta 12–16 robotluk filo; PC'de register'ları EasyModbus ile okuyan WinForms GUI (.NET 10),
   kartsız Modbus simülatörü ve kabul test betiği. Register haritası: [docs/icd.md](docs/icd.md).
+- **F3 Filo çekirdeği:** kartta 16 robot görevi (50 ms adımlı x-y-z kinematik, depo içinde devriye),
+  `BusRouter` otobüsü, `NetTx` ile UDP telemetri (10 Hz, port 5001) ve otobüs aynası (5002);
+  Wireshark Lua dissector'ı; GUI'de canlı **Harita** sekmesi.
 
 F0 donanımı:
 
@@ -25,6 +28,7 @@ F0 donanımı:
 | F0 | 1000 ping kayıpsız, UDP echo çalışıyor | **Geçti** (11.12.2026, kartta): `ping_test.py` 1000/1000; `udp_echo_test.py -n 1000 -s 1472` 1000/1000, RTT 0,5–1,0 ms |
 | F1 | CI yeşil, CRC test vektörü geçiyor | **Geçti** (11.12.2026): GitHub Actions'taki ilk çalışmada üç iş de başarılı (host testleri ASan + UBSan ile, kapsama, cppcheck); `0x29B1` vektörü ve dokümandaki E-STOP çerçevesi testlerde |
 | F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Geçti** (11.12.2026, kartta): `modbus_test.py` 36/36, `--hiz` 39/39; Wireshark'ta FC03/04/16 doğru ayrıştı, 12 bilinçli hatalı isteğin 12'si doğru exception koduyla döndü, hatalı paket yok; GUI v0 27 dakikada 43.359 isteği exception'sız okudu (ayrıntılar: "Kartta alınan sonuçlar") |
+| F3 | 16 robot 10 Hz konum yayınlıyor, harita canlı | **Geçti** (11.12.2026, kartta): 3 Wireshark yakalamasında 16 / 15 / 13 robotluk filolar (tohuma göre), telemetri 100,000 ms (Modbus'tan 250 / 500 ms'ye geçti), robot başına 10 Hz heartbeat, SEQ kaybı ve CRC/LEN hatası 0, Modbus'ta 0 exception; E-STOP 3–8 ms'de otobüste, bütün robotlar bir sonraki heartbeat'te STOPPED. Testte bulunan saat hatası (+%0,84, ST-LINK MCO) giderildi: −%0,001 (ayrıntılar: "Kartta alınan sonuçlar (F3)"). PC'de: simülatörde `telemetri_test.py` 27/27, NUnit 44/44, host 99 test, IAR Debug/Release 0 hata / 0 uyarı |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -36,34 +40,85 @@ sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) d
    Debug ve Release 0 hata / 0 uyarı ile derlenir.
 3. Kartı ST-LINK USB'sinden bağlayın, **Project → Download and Debug** (Ctrl+D), sonra **Go** (F5).
 4. Ethernet kablosunu karttaki RJ45'ten **doğrudan PC'ye** takın.
+5. Bir kez: ST-LINK'in saat çıkışını **5 MHz**'e alın (aşağıda "ST-LINK saat çıkışı"). Alınmazsa kart
+   yine çalışır, ama HSE yerine kendi HSI'sıyla.
 
 Proje ayarları: cihaz `STM32H753ZI` (Cortex-M7, FPU VFPv5 çift hassasiyet), tanımlar `STM32H753xx`,
-`HSE_VALUE=8000000`, `STM32H7` (Plus-TCP sürücüsü ailesini buradan seçer), `DATA_IN_D2_SRAM`
+`HSE_VALUE=5000000`, `STM32H7` (Plus-TCP sürücüsü ailesini buradan seçer), `DATA_IN_D2_SRAM`
 (`SystemInit` D2 SRAM saatlerini açar), Release'de ek olarak `NDEBUG`. Linker
 `firmware/EWARM/stm32h753zi_flash.icf`, debugger ST-LINK. C include yolları: `firmware/Core/Inc`, `firmware/App/proto`, `firmware/App/fleet`,
-`firmware/App/net`, `firmware/App/diag`, CMSIS, HAL `Inc`,
+`firmware/App/net`, `firmware/App/diag`, `firmware/App/safety`, CMSIS, HAL `Inc`,
 FreeRTOS-Kernel `include` + `portable/IAR/ARM_CM4F`, Plus-TCP `source/include`,
 `portable/Compiler/IAR`, `portable/NetworkInterface/include`, `portable/NetworkInterface/STM32/Drivers/H7`.
+
+### ST-LINK saat çıkışı (bir kez)
+
+NUCLEO-H753ZI'de HSE kristali yok; işlemcinin HSE'si karttaki ST-LINK'in (STLINK-V3E) MCO çıkışından
+gelir. ST-LINK'in fabrika ayarı **HSI/2 = 8 MHz**'dir ve ST-LINK'in kendi iç RC osilatöründen
+üretilir: bu kartta **%0,84 hızlı** ölçüldü (≈ 8,067 MHz; işlemci ≈ 484 MHz, 480 MHz sınırının
+üstü; kartın saati saatte ≈ 30 s önden gider). Kristalden üretilen **HSE/5 = 5 MHz** seçilir
+(ST-LINK'in 25 MHz kristali / 5; ST-LINK yazılımı V3J7M2 ve sonrası):
+
+1. IAR'da hata ayıklama oturumunu kapatın (ST-LINK boşta olmalı).
+2. STM32CubeProgrammer → **Firmware upgrade** (ST-LINK güncelleme penceresi) → **Refresh device list**
+   → **Open in update mode**.
+3. **MCO Output** menüsünden **HSE/5 (5 MHz)** seçin → **Upgrade**, %100'ü bekleyin.
+4. Kartın USB kablosunu çıkarıp takın (ayarın güç kesilince kaldığını da böylece görürsünüz).
+
+Firmware açılışta HSE frekansını işlemcinin HSI'sına karşı ölçer (`system_clock.c`, `hse_olc`;
+LPTIM1 HSE darbelerini sayar, SysTick süreyi tutar). Yalnızca **4,5–5,5 MHz** ise HSE kullanılır;
+başka bir değer (ST-LINK hâlâ 8 MHz'de, 6,25 / 8,33 MHz seçilmiş, saat yok) bu PLL ayarıyla işlemciyi
+sınırın çok üstüne çıkaracağından (8 MHz → 768 MHz) **HSI yedeğine** geçilir. Live Watch:
+
+| Değişken | ST-LINK 5 MHz | ST-LINK fabrika ayarı (8 MHz) |
+|---|---|---|
+| `g_saat_kaynagi` | 0 (HSE) | 1 (HSI) |
+| `g_hse_olculen_hz` | 4.994.941 (bu kartta okundu) | ≈ 8.049.000 |
+| `SystemCoreClock` | 480000000 | 480000000 |
+| Kart saatinin sapması (`saat_olcumu.py`) | **−%0,001** (kristal; bu kartta ölçüldü) | **+%0,226** (HSI yedeği; bu kartta ölçüldü) |
+
+`g_hse_olculen_hz` kartın HSI'sına karşı ölçülür, bu yüzden HSI'nın açılış anındaki hızı kadar sapar:
+4.994.941, HSI'nın açılışta ≈ %0,1 hızlı olduğunu gösterir (ısındıktan sonra %0,22 ölçüldü; RC
+osilatör sıcaklıkla kayar). Pencere ±%10 olduğundan bu fark önemsiz; işlemcinin saati bu ölçümden
+değil, doğrudan HSE'den gelir.
+
+Gerçek doğruluk PC'den ölçülür: robot heartbeat'lerinin SEQ'i (kart saatine göre sabit 100 ms'de bir,
+UDP 5002; telemetri periyodu Modbus'tan değişebildiği için o kullanılmaz) Wireshark yakalama zamanına
+ve bir NTP sunucusuna karşı sayılır (GUI açıkken de çalışır):
+
+```powershell
+python tools/saat_olcumu.py --arayuz "Ethernet 2" --sure 150
+```
+
+Eski firmware 8 MHz'i kabul ederken sonuç +%0,84'tü (saatte ≈ +30 s); yeni firmware 8 MHz'i reddedip
+HSI'ya geçince +%0,226 (saatte ≈ +8 s); ST-LINK HSE/5'e alınınca **−%0,001** (yakalama saatine göre;
+NTP'ye göre +%0,006 ± %0,054). Yani ≈ 8.400 ppm'lik hata, PC saatinin ölçebildiği ≈ 10 ppm düzeyine
+indi. NTP'ye karşı belirsizlik betiğin yazdığı "en kötü durum" değeridir (150 s'de ≈ ±%0,05).
 
 ## PC kurulumu (bir kez)
 
 Dokümandaki ağ: PC **192.168.10.1/24**, kart **192.168.10.2/24**, DHCP yok, ağ geçidi yok.
-Yönetici PowerShell'de (arayüz adını `Get-NetAdapter` ile bulun; örneklerde `Ethernet`):
+Yönetici PowerShell'de. Arayüz adı bilgisayara göre değişir (örneklerde `Ethernet 2`): kartın
+takılı olduğu adaptörü `Get-NetAdapter` ile bulun; IP verildikten sonra
+`(Get-NetIPAddress -IPAddress 192.168.10.1).InterfaceAlias` adı doğrudan verir. Sanal adaptörler
+(VirtualBox, Hyper-V, VPN) de `Ethernet` gibi adlar taşıyabilir; yanlış adaptörü değiştirmeyin.
 
 ```powershell
-Set-NetIPInterface -InterfaceAlias "Ethernet" -Dhcp Disabled
+Set-NetIPInterface -InterfaceAlias "Ethernet 2" -Dhcp Disabled
 ```
 
 ```powershell
-New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.10.1 -PrefixLength 24
+New-NetIPAddress -InterfaceAlias "Ethernet 2" -IPAddress 192.168.10.1 -PrefixLength 24
 ```
 
 ```powershell
-Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory Private
+Set-NetConnectionProfile -InterfaceAlias "Ethernet 2" -NetworkCategory Private
 ```
 
-F3'ten itibaren kart PC'ye UDP 5001–5003 gönderecek; Windows Güvenlik Duvarı bunları uygulamaya
-ulaştırmaz (Wireshark görür, uygulama görmez — dokümandaki deney 9). Kuralı şimdiden ekleyebilirsiniz:
+F3'ten itibaren kart PC'ye UDP 5001–5003 gönderir (telemetri, otobüs aynası, log). Windows Güvenlik
+Duvarı bunları kural olmadan uygulamaya ulaştırmaz (Wireshark görür, uygulama görmez — dokümandaki
+deney 9). Kural yalnızca **Özel** profilde geçerlidir: ağ profili Ortak kalırsa (yukarıdaki
+`Set-NetConnectionProfile`) telemetri yine gelmez; profili `Get-NetConnectionProfile` ile denetleyin.
 
 ```powershell
 New-NetFirewallRule -DisplayName "HANGAR-3 UDP 5001-5003" -Direction Inbound -Protocol UDP -LocalPort 5001-5003 -Action Allow -Profile Private
@@ -169,14 +224,15 @@ ctest --test-dir build/host --output-on-failure
 
 ### CI (`.github/workflows/ci.yml`)
 
-Her push ve pull request'te Ubuntu 24.04 üzerinde dört iş:
+Her push ve pull request'te Ubuntu 24.04 üzerinde beş iş:
 
 | İş | Ne yapar | Kırmızı olur, eğer |
 |---|---|---|
 | Host testleri | Testleri AddressSanitizer + UBSan ile derleyip çalıştırır | derleme uyarısı, test hatası, bellek hatası |
 | Kapsama | gcovr raporu (HTML, artifact olarak saklanır) | `firmware/App` satır kapsaması %85'in altına inerse |
 | Statik analiz | cppcheck; stil + MISRA C:2012 eklentisi raporu artifact olarak saklanır | cppcheck hata/uyarı sınıfı bulgu verirse |
-| Modbus simülatörü + GUI (F2) | Simülatörü ASan + UBSan ile derler, `modbus_test.py`'yi ona karşı çalıştırır; GUI çözümünü .NET 10 ile derler, NUnit testlerini (birim + simülatör) çalıştırır | Modbus denetimi, derleme uyarısı, test hatası, kilit dosyasına uymayan NuGet paketi |
+| Modbus simülatörü + GUI (F2, F3) | Simülatörü ASan + UBSan ile derler, `modbus_test.py`'yi ve (F3) `telemetri_test.py`'yi ona karşı çalıştırır; GUI çözümünü .NET 10 ile derler, NUnit testlerini (birim + simülatör) çalıştırır | Modbus / telemetri denetimi, derleme uyarısı, test hatası, kilit dosyasına uymayan NuGet paketi |
+| Lua dissector (F3) | tshark'ı kurar, `wireshark/test_dissector.py` ile `hangar.lua`'yı bilinen çerçevelere karşı dener | alan, filtre ya da uzman uyarısı yanlışsa, Lua hatası |
 
 - Sonuçlar depo sayfasındaki **Actions** sekmesinde; kapsama ve statik analiz raporları her çalışmanın
   **Artifacts** bölümünden indirilir (GitHub'a giriş yapmış olmak gerekir).
@@ -372,6 +428,202 @@ bozmanın 9'u test hatasına yol açtı (FC03/04 sınırı, exception biti, MBAP
 kelime sırası, atomik olmayan FC16, E-STOP'un Modbus'tan kalkması, kova karşılaştırması, batarya
 aralığı).
 
+## F3: Filo çekirdeği
+
+Kartta 16 robot görevi kendi depolarında devriye gezer; konumları 10 Hz UDP telemetriyle PC'ye,
+robotlar arası otobüs mesajları (heartbeat, E-STOP) yayınla Wireshark'a ve GUI'ye gider. Kabul
+ölçütü (yol haritası): **16 robot 10 Hz konum yayınlıyor, harita canlı.** UDP portları, 26 baytlık
+telemetri kaydı, otobüs mesajları ve yönlendirme kuralı: [docs/icd.md](docs/icd.md#udp-akışları-f3).
+
+```
+Robot10 .. Robot1F (öncelik 4)      bus_gonder (beklemesiz)
+  50 ms adım, 100 ms heartbeat  ───────────────────────────►  BusQueue (64 × 64 B)
+        ▲  inbox (8 × 64 B)                                           │
+        │                                                             ▼
+        └──────────── DST'ye göre kopya (FF, FA/FB/FC, 10–1F) ── BusRouter (7) ── heartbeat zamanı
+                                                                      │ ayna
+SysEvents (ESTOP biti) ◄── ModbusSrv (coil 0)                         ▼
+filo tablosu (kritik bölüm) ──── 10 Hz ──►  NetTx (6) ◄──── TxQueue (32 × 128 B)
+                                              │  tek UDP soketi, turda ≤ 8 çerçeve
+                                              ├─► 192.168.10.1:5001   TELEMETRY
+                                              └─► 192.168.10.255:5002 otobüs aynası
+```
+
+### Firmware (F3)
+
+| Dosya | İçerik |
+|---|---|
+| `App/fleet/kinematik.c/.h` | 50 ms adımlı x-y-z hareket: ivme 1000 mm/s², tipin v_max'ı; frenleme tam ayrık eğriyle (hedefi aşmaz, son adımda hız sıçraması yok) |
+| `App/fleet/yol.c/.h` | 3 depo × 36 hücre + 26 koridor düğümü = 134 düğüm; BFS en kısa yol, engel listesi |
+| `App/fleet/davranis.c/.h` | Devriye: kendi deposunda rastgele hücre; çatallılar raf seviyesine kalkar, drone 6000 mm'de uçar, KONTROL ve YÜKLEYİCİ yatayda yerinde; batarya 400 m'de %1 düşer, %20 altında yeni devriye başlamaz |
+| `App/fleet/robot_gorevi.c/.h` | 16 statik görev `Robot10`..`Robot1F`; inbox'ı bir sonraki 50 ms sınırına kadar bekler, 100 ms'de bir HEARTBEAT |
+| `App/fleet/filo.c/.h` | Filo tablosu; nesil sayacı (yeniden üretimde eski filonun geç kalan yazmaları atılır), heartbeat zamanları |
+| `App/net/bus.c/.h` | 64 baytlık otobüs mesajı, DST yönlendirme maskesi, HEARTBEAT / E-STOP hazırlama |
+| `App/net/bus_router.c/.h` | `BusRouter` görevi: DST'ye göre inbox'lara dağıtır, heartbeat'i kaydeder, her mesajı 5002'ye aynalar |
+| `App/net/telemetri.c/.h` | 26 baytlık robot kaydı, TELEMETRY çerçevesi (16 robot = 430 bayt) |
+| `App/net/net_tx.c/.h` | `NetTx` görevi: UDP soketinin tek sahibi; telemetri 5001, ayna 5002 |
+| `App/safety/sys_olaylar.c/.h` | `SysEvents` olay grubu: ESTOP biti (F4'te depo olayları) |
+
+Dokümandaki kurallar ve karşılıkları:
+
+- **Kuyruklar yayın yapmaz:** E-STOP hem `SysEvents`'teki ESTOP bitiyle hem FF hedefli otobüs
+  mesajıyla gider. Mesajı alan robot hemen durur; almasa da bir sonraki adımda biti görür.
+- **Robot döngüsü** `vTaskDelay` değil `xQueueReceive(inbox, kalan)` ile bir sonraki 50 ms sınırına
+  kadar bekler: mesaj gelirse beklemeden işlenir. Robotlar k × 3 ms kaydırılarak başlar (16 görev
+  aynı tick'te uyanmasın); sınırı kaçıran robot yeniden hizalanır ve `gecikme` sayacı artar.
+- **NetTx tek soket sahibidir;** diğer görevler `TxQueue`'ya beklemeden bırakır (dolarsa sayaç artar).
+  **Sınırlı iş:** NetTx bir turda (10 ms) en fazla 8 ayna çerçevesi gönderir.
+- **Robot kaydı kopyaları** kısa kritik bölümde (robot başına ayrı; yeniden üretim tek bölümde).
+- **Yönlendirme** dokümandan bilinçli sapma: mesajlar bütün inbox'lara değil DST'ye göre teslim
+  edilir (gerekçe `bus_router.h` ve `docs/icd.md`'de).
+- **`RNG_SEED`:** karttakinden farklı bir tohum yazılınca filo hemen yeniden üretilir; register her
+  zaman kullanılan tohumu gösterir. **Tohum 73 → 16 robot** (7 tipin hepsi, depolarda 5 / 6 / 5);
+  açılışta tohumu donanım RNG seçer (12–16 robot). `TELEMETRY_ENABLE` açılışta 1.
+- Görev yığınları DTCM'de; kuyruklar ve robot bağlamları (~21,5 KB) `__no_init` ile AXI SRAM'de.
+- IAR: Debug ve Release 0 hata / 0 uyarı. Kod 72.182 / 60.200 bayt (F2'de 64.070 / 52.692).
+
+### PC simülatörü (F3)
+
+`modbus_sim` artık filoyu da çalıştırır: aynı `davranis` / `kinematik` / `yol` kodu 50 ms adımla,
+telemetri ve heartbeat'ler UDP ile (varsayılan 127.0.0.1:5001 / 5002). Argümanlar:
+`modbus_sim [port] [tohum] [--udp IP] [--tlm PORT] [--bus PORT]` (port 0 = gönderme).
+
+```powershell
+build\host\modbus_sim.exe 1502 73
+```
+
+Başka bir pencerede (GUI kapalıyken: UDP 5001'i aynı anda tek program dinleyebilir):
+
+```powershell
+python tools/telemetri_test.py --ip 127.0.0.1 --port 1502 --tohum 73 --estop
+```
+
+`telemetri_test.py` 5 s dinler ve 27 denetim yapar: çerçeve biçimi ve CRC, periyot ve jitter, SEQ
+kaybı, robot id'leri, konumların depo ve z sınırları, hızların tipin v_max'ı altında kalması,
+çerçeveler arası sıçrama olmaması, robotların hareket etmesi (MOVE yeteneği olmayanların yerinde
+kalması), robot başına 10 Hz heartbeat ve SEQ sürekliliği, `HB_AGE` < 300 ms, `TELEM_PERIOD_MS`
+200 → 5 Hz, `TELEMETRY_ENABLE` kapat / aç ve `--estop` ile E-STOP (5002'de E-STOP çerçevesi, bütün
+robotlar STOPPED ve hız 0, konumlar donuk). Telemetri hiç gelmezse güvenlik duvarı komutlarını yazar.
+
+Bu bilgisayarda simülatöre karşı: **27 denetimin 27'si geçti.** 5 s'de 50 telemetri çerçevesi,
+periyot ortalaması 100,0 ms (en az 98,5, en çok 101,6, sapma 0,7 ms); 800 otobüs çerçevesi, bozuk
+yok; her robottan 10,0 Hz heartbeat, `HB_AGE` 8–32 ms; E-STOP çerçevesi yazmadan 0,2 ms sonra geldi.
+Simülatör UBSan (tuzak kipi) ile derlenip aynı testten yine 27/27 geçti. `modbus_test.py --hiz
+--estop` 43/43 (yeni denetim: tohum yazılınca filo yeniden üretilir, eski tohumla aynı filo geri gelir).
+
+### Wireshark Lua dissector (`wireshark/hangar.lua`)
+
+UDP 5001 / 5002 / 5003'teki HANGAR çerçevelerini çözer: başlık alanları, bayraklar, CRC (hesaplanan
+değerle karşılaştırılır), TELEMETRY'de 16 robotun alanları, HEARTBEAT ve E-STOP yükleri. Bilgi
+sütununda tip, kaynak → hedef ve SEQ görünür. Bozuk CRC, LEN, VER ve 26'nın katı olmayan telemetri
+yükü **uzman uyarısı** olur (`Analiz → Uzman Bilgisi`).
+
+Kurulum: dosyayı Wireshark'ın kişisel Lua eklenti klasörüne kopyalayın (yeri `Yardım → Hakkında →
+Klasörler → Personal Lua Plugins`; Windows'ta genellikle `%APPDATA%\Wireshark\plugins`) ve
+Wireshark'ı yeniden başlatın ya da `Analiz → Lua Eklentilerini Yeniden Yükle` (Ctrl+Shift+L).
+Kopyalamadan denemek için: `tshark -X lua_script:wireshark\hangar.lua -r yakalama.pcapng`.
+
+Örnek filtreler: `hangar`, `hangar.type == 0x02` (telemetri), `hangar.type == 0x7f` (E-STOP),
+`hangar.robot.id == 0x13`, `hangar.src == 0x13 && hangar.type == 0x01` (bir robotun heartbeat'i),
+`hangar.crc.bad || hangar.len.bad` (bozuk çerçeveler).
+
+`python wireshark/test_dissector.py` dokümandaki E-STOP ve `test_telemetri.c`'deki altın kayıttan
+pcap üretip tshark'a yükletir: tshark 5.0.0 ile **19 denetimin 19'u geçti**. Simülatörden yakalanan
+341 gerçek pakette (20 telemetri, 321 heartbeat) uzman uyarısı yok.
+
+### GUI v1 (F3 eklemeleri)
+
+- **Harita sekmesi** (`HaritaPaneli`, çift tamponlu GDI+): üç deponun 6 × 6 ızgarası ve transfer
+  koridoru üstten; robotlar duruma göre renkli (arıza kırmızı), drone elmas, z > 0 olanlarda siyah
+  halka ve yükseklik, hareket yönünde 1 s'lik yol oku. 10 Hz yenilenir.
+- Altında: telemetri hızı (Hz), çerçeve sayısı, **SEQ boşluğu**, CRC hatası, son paketin yaşı; 5002'de
+  son 1 s'de heartbeat gelen robot sayısı ve E-STOP çerçevesi sayısı.
+- 3 s telemetri gelmezse nedeni yazılır: `TELEMETRY_ENABLE` kapalı, port başka programda, ya da
+  Modbus bağlı olduğu hâlde UDP gelmiyorsa güvenlik duvarı komutları.
+- `UdpDinleyici` (Hangar.Core): 5001 ve 5002'yi arka planda dinler; Modbus bağlantısından bağımsızdır.
+- **Mod / Güvenlik:** "Ayarları karta yaz" artık yalnızca holding 0–1'i yazar; tohum ayrı **"Filoyu bu
+  tohumla yeniden üret"** düğmesiyle (holding 2–3, FC16). Böylece telemetri periyodunu değiştirmek
+  filoyu yeniden üretmez.
+
+NUnit (F3 eklemeleri): `CerceveTestleri` (9: CRC vektörü, dokümandaki E-STOP baytları, altın robot
+kaydı, 430 baytlık telemetri, bozuk çerçeve türleri, dinleyicinin SEQ boşluğu / taşması ve tutulan
+port bildirimi), `SimulatorUdpTestleri` (1: tohum 73 → 16 robot, 8–12 Hz, SEQ kaybı yok, 16 robottan
+heartbeat, E-STOP'tan sonra hepsi STOPPED), tohumla yeniden üretim testi (1); `IcdUyumTestleri`
+çerçeve, UDP ve dünya sabitlerini ve `HNG_TIP_*` kodlarını da C başlıklarıyla karşılaştırır. Robot
+konum denetimi sabit değerden aralığa çevrildi (robotlar artık hareket ediyor). Bu bilgisayarda
+HIL dışındaki **44 testin 44'ü geçti**, art arda üç çalıştırmada sonuç aynı.
+
+### Host testleri (F3 eklemeleri)
+
+Dört yeni dosya, 28 test: `test_kinematik.c` (6: ivme ve hız sınırı birçok uzunluk / hızda, hedefe
+tam varış, süre ideal + 3 adımı geçmez, E-STOP ve devam), `test_yol.c` (6: en kısa yollar, A → C
+koridordan, engeller, en kötü durum 33 düğüm), `test_davranis.c` (10: tip sınırları, çatal ve drone
+yüksekliği, MOVE'suz robotlar, E-STOP aynı adımda, FAULT, batarya, belirlenimcilik, bütün filo),
+`test_telemetri.c` (6: altın kayıt, 430 bayt, hatalar, yönlendirme maskeleri, dokümandaki E-STOP
+baytları, heartbeat). Toplam 11 dosya, 99 test. `firmware/App` satır kapsaması %99,1 (yeni
+modüller: `yol.c`, `telemetri.c`, `bus.c` %100; `kinematik.c` ve `davranis.c` %96,9).
+
+### Kart testi (F3)
+
+1. Firmware'i yükleyin (Debug). Kablo PC'ye takılı, GUI kapalı.
+2. Bir kez, yönetici PowerShell'de (arayüz adı için "PC kurulumu"):
+
+   ```powershell
+   Set-NetConnectionProfile -InterfaceAlias "Ethernet 2" -NetworkCategory Private
+   ```
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "HANGAR-3 UDP 5001-5003" -Direction Inbound -Protocol UDP -LocalPort 5001-5003 -Action Allow -Profile Private
+   ```
+
+3. Telemetri kabulü (kartı 16 robotlu tohuma geçirir):
+
+   ```powershell
+   python tools/telemetri_test.py --tohum 73
+   ```
+
+   `--estop` eklenirse E-STOP da denenir; sonra kartı resetleyin.
+4. Wireshark'ta Lua dissector'la yakalayın: `hangar` filtresiyle 5001'de 10 Hz telemetri, 5002'de
+   robot başına 10 Hz heartbeat; `hangar.crc.bad || hangar.len.bad` boş kalmalı.
+5. GUI'yi açın: **Harita** sekmesinde 16 robot hareket ediyor, telemetri ~10 Hz, SEQ boşluğu 0.
+
+Live Watch'a ekleyin:
+
+| Değişken | Beklenen |
+|---|---|
+| `g_net_tx.telemetri` | saniyede ~10 artar (`TELEM_PERIOD_MS` 100) |
+| `g_net_tx.ayna` | saniyede ~160 artar (16 robot × 10 Hz heartbeat) |
+| `g_net_tx.gonderme_hatasi`, `tur_siniri`, `gelen_atilan` | 0 |
+| `g_bus.alinan`, `g_bus.heartbeat` | saniyede ~160 artar |
+| `g_bus.inbox_dolu`, `g_bus.ayna_dusen` | 0 |
+| `g_robot_sayac[k].adim` | saniyede 20 artar |
+| `g_robot_sayac[k].gecikme`, `hb_dusen` | 0 |
+| `...en_az_yigin` (üçünde de) | 0'a yaklaşmamalı; değerleri not edin (F6 zamanlama raporu) |
+
+### Kartta alınan sonuçlar (F3, 11.12.2026)
+
+GUI v1 açıkken üç Wireshark yakalaması (dosyalar PC'nin MAC adresini ve adını içerdiği için repoda yok):
+
+| | Deney 1 | Deney 2 | Deney 3 |
+|---|---|---|---|
+| Süre, paket | 62 s, 15.707 | 82 s, 19.075 | 83 s, 17.206 |
+| Robot (tohuma göre) | 16 | 15 | 13 |
+| Telemetri | 627 çerçeve, 100 ms, SEQ kaybı 0 | 300 çerçeve, 100 → 500 ms, kayıp 0 | 369 çerçeve, 100 → 250 ms, kayıp 0; aralık 100,000 / 250,002 ms |
+| Heartbeat | 16 × 10 Hz, kayıp 0 | 15 × 10 Hz, kayıp 0 | 13 × 10 Hz, kayıp 0 |
+| CRC / LEN hatası | 0 | 0 | 0 |
+| Modbus | 1.554 istek, 0 exception, cevap medyan 0,39 ms | 1.957 istek, 0 exception | 1.816 istek, 0 exception, medyan 0,33 / en çok 0,85 ms |
+| E-STOP (coil 0) | — | 5002'de 8,4 ms sonra; 15 robot STOPPED | 5002'de 3,2 ms sonra; 13 robot STOPPED, konumlar donuk |
+| Kart saati | **+%0,84** (ST-LINK MCO 8 MHz, RC) | +%0,22 (HSI yedeği) | **−%0,001** (ST-LINK HSE/5 = 5 MHz) |
+| ARP duyurusu (nominal 30 s) | 29,74 s | 29,93 s | 30,000 s |
+
+- Deney 1'de robot robot denetlendi: bütün konumlar sınırlar içinde, hızlar tip sınırlarında, sıçrama
+  yok; YÜKLEYİCİ'ler yalnızca z'de hareket eder, KONTROL durur. Üç yakalamada da TCP yeniden gönderimi,
+  RST ve ICMP yok.
+- E-STOP'un 5002 aynası 3–8 ms gecikir: NetTx aynayı 10 ms'lik turlarla boşaltır (`NET_TX_TUR_MS`).
+  Robotlar E-STOP'u iç otobüsten alır; yazmadan sonraki ilk heartbeat'lerinin hepsi STOPPED.
+- Saat sapması `tools/saat_olcumu.py` ile NTP'ye karşı da ölçüldü: +%0,843 → +%0,226 → +%0,006 ± %0,054
+  (bkz. "ST-LINK saat çıkışı").
+
 ## Bellek haritası ve MPU
 
 Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kullanır.
@@ -381,7 +633,7 @@ Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kul
 | 0x0000'0000 | 64 KB | ITCM | ilk 1 KB **NULL koruması** (boş), sonrası `.textrw` | yok (TCM) |
 | 0x0800'0000 | 2 MB | Flash | kod, sabitler, vektör tablosu | I + D |
 | 0x2000'0000 | 128 KB | DTCM | değişkenler, **statik görev yığınları**, CSTACK | yok (TCM) |
-| 0x2400'0000 | 512 KB | AXI SRAM | FreeRTOS heap (64 KB), ileride tablolar | WB-WA |
+| 0x2400'0000 | 512 KB | AXI SRAM | FreeRTOS heap (64 KB), F3 kuyrukları ve robot bağlamları, ileride tablolar | WB-WA |
 | 0x3000'0000 | 128 KB | SRAM1 (D2) | **DMA bölgesi**: ETH tanımlayıcıları + tamponları, `.dma_buffer` | **kapalı (MPU)** |
 | 0x3002'0000 | 160 KB | SRAM2 + SRAM3 | genel (`.sram`) | WB-WA |
 | 0x3800'0000 | 64 KB | SRAM4 (D3) | genel (`.sram`) | WB-WA |
@@ -415,7 +667,8 @@ Derlenmiş yerleşim (Debug map'inden):
 | `.RxDescripSection` / `.TxDescripSection` | 0x3000'0000 / 0x3000'0060 | 0x60 + 0x60 (4 + 4 tanımlayıcı) |
 | `.EthBuffersSection` | 0x3000'0400 | 0x9300 = 24 × 1568 bayt |
 | `ucHeap` (`.axi_sram`) | 0x2400'0000 | 0x1'0000 (64 KB) |
-| DTCM toplam (değişken + yığınlar + CSTACK) | 0x2000'0000 | ~34 KB (Debug), ~31 KB (Release) |
+| F3 `.axi_sram`: robot inbox'ları, robot bağlamları, BusQueue, TxQueue | 0x2401'0000'dan | 0x2000 + 0x1640 + 0x1000 + 0x1000 (~21,5 KB) |
+| DTCM toplam (değişken + yığınlar + CSTACK) | 0x2000'0000 | ~68 KB (Debug), ~64,5 KB (Release); F2'de ~34 / ~31 KB, artışın çoğu 16 robotun yığını (24 KB) |
 
 Ethernet DMA (D2 alanı) DTCM'e erişemez; DMA'nın dokunduğu her şey SRAM1'dedir. Uygulama
 tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini ağ tamponuna kopyalar.
@@ -423,7 +676,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 ## Görevler ve kesmeler
 
 Öncelikler ve yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
-(`configMAX_PRIORITIES = 13`). F0 ve F2'de bulunanlar:
+(`configMAX_PRIORITIES = 13`). F0, F2 ve F3'te bulunanlar:
 
 | Ad | Tür | Öncelik | Yığın (kelime) | Görevi |
 |---|---|---|---|---|
@@ -433,7 +686,10 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 | `IP-task` | görev | 10 | 768 | Plus-TCP: ARP, IPv4, ICMP, UDP |
 | `Tmr Svc` | görev | 9 | 384 | FreeRTOS yazılım zamanlayıcıları |
 | `ModbusSrv` | görev | 8 | 1024 | Modbus TCP sunucusu, port 502, en fazla 2 istemci (F2) |
+| `BusRouter` | görev | 7 | 384 | otobüs: DST'ye göre inbox'lara dağıtım, heartbeat kaydı, 5002 aynası (F3) |
+| `NetTx` | görev | 6 | 768 | tek UDP soketi: telemetri 5001, otobüs aynası 5002 (F3) |
 | `UdpEcho` | görev | 6 | 512 | UDP 5000 echo (yalnızca Debug) |
+| `Robot10` .. `Robot1F` | görev × 16 | 4 | 384 | robot: 50 ms adım, devriye, 100 ms heartbeat (F3) |
 | `Nefes` | görev | 1 | 256 | LED nefes eğrisi, 1 ms |
 | `IDLE` | görev | 0 | 256 | FreeRTOS |
 
@@ -469,14 +725,17 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 
 ## Dosya yapısı
 
-Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk üç fazını içerir.
+Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk dört fazını içerir.
 
 ```
-.github/workflows/ci.yml                  CI: host testleri, kapsama, statik analiz, Modbus simülatörü + GUI
+.github/workflows/ci.yml                  CI: host testleri, kapsama, statik analiz, Modbus simülatörü + GUI, Lua dissector
 firmware/
   App/proto/                              HANGAR çerçevesi: frame, crc16, hangar_types.h (+ ICD durum kodları)
   App/net/                                Modbus: regmap (register haritası), modbus_pdu, policer, modbus_srv (görev)
+                                          F3: bus (otobüs mesajı), bus_router (görev), telemetri, net_tx (görev)
   App/fleet/                              robot.h, fleet_gen (filo üretimi), filo (filo tablosu)
+                                          F3: kinematik, yol (BFS), davranis (devriye), robot_gorevi (16 görev)
+  App/safety/                             sys_olaylar (SysEvents olay grubu: ESTOP)
   App/diag/                               reset_nedeni (RCC_RSR -> LAST_RESET_CAUSE)
   Core/Inc/gorev_tablosu.h                görev öncelikleri ve yığınları (tek kaynak, doküman tablosu)
   Core/Inc/mpu_config.h                   bellek haritası, MPU bölge numaraları, DMA bölgesi adresleri
@@ -502,13 +761,17 @@ firmware/
   EWARM/                                  IAR projesi + linker dosyası
 tests/host/                               Unity testleri + CMakeLists.txt
 tests/host/unity/                         Unity v2.7.0 (unity.c/.h, unity_internals.h, LICENSE.txt)
-tests/host/sim/modbus_sim.c               kartsız Modbus TCP simülatörü (firmware'in Modbus kodu + soketler)
+tests/host/sim/modbus_sim.c               kartsız simülatör: firmware'in Modbus ve filo kodu + TCP / UDP soketleri
 gui/Hangar.slnx                           GUI çözümü (.NET 10): Hangar.Core, Hangar.Gui, Hangar.Tests
 gui/nuget.config, Directory.Build.props   yalnızca nuget.org; uyarılar hata; packages.lock.json kilitleri
 tools/ping_test.py                        F0 kabul: N ping, kayıp sayımı
 tools/udp_echo_test.py                    UDP isteği gönderip cevabı doğrular
 tools/modbus_test.py                      F2 kabul: Modbus TCP denetimleri (kart veya simülatör)
-docs/icd.md                               Modbus register haritası (ICD); zamanlama raporu, MISRA sapmaları da buraya gelecek
+tools/telemetri_test.py                   F3 kabul: UDP telemetri + heartbeat + E-STOP denetimleri (kart veya simülatör)
+tools/saat_olcumu.py                      kart saatinin sapması: heartbeat SEQ'leri, yakalama zamanı ve NTP'ye karşı
+wireshark/hangar.lua                      Wireshark Lua dissector (UDP 5001-5003)
+wireshark/test_dissector.py               dissector testi: altın çerçevelerden pcap, tshark ile denetim
+docs/icd.md                               Modbus register haritası ve UDP akışları (ICD); zamanlama raporu, MISRA sapmaları da buraya gelecek
 ```
 
 ## Kaynaklar (hepsi değiştirilmeden kopyalandı)
@@ -535,9 +798,10 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
 | LD2 | sarı | PE1 | Zamanlayıcı kanalı yok → TIM3 update + CC4 kesmeleriyle yazılım PWM |
 | LD3 | kırmızı | PB14 | TIM12_CH1 (AF2), donanım PWM |
 
-- **Saat:** LDO, VOS0; HSE 8 MHz (ST-LINK MCO, bypass) → PLL1 M1 × N120 / P2 = **480 MHz SYSCLK**;
-  HCLK 240 MHz, APB'ler 120 MHz, flash 4 bekleme. HSE gelmezse HSI 64 MHz / 4 × 60 ile yine 480 MHz
-  (`g_saat_kaynagi` hangisi olduğunu gösterir). RNG saati HSI48.
+- **Saat:** LDO, VOS0; HSE **5 MHz** (ST-LINK MCO HSE/5, bypass) → PLL1 M1 × N192 / P2 = **480 MHz
+  SYSCLK**; HCLK 240 MHz, APB'ler 120 MHz, flash 4 bekleme. Açılışta HSE ölçülür; 4,5–5,5 MHz değilse
+  ya da hiç gelmezse HSI 64 MHz / 4 × 60 ile yine 480 MHz (`g_saat_kaynagi`, `g_hse_olculen_hz`;
+  bkz. "ST-LINK saat çıkışı"). RNG saati HSI48.
 - **PWM:** zamanlayıcı saati 240 MHz, PSC 23 → 10 MHz, ARR 9999 → **1 kHz**, 10000 adım.
 - **Nefes:** `((1 - cos 2πt) / 2) ^ 2.2`, 1000 elemanlı tablo, `Nefes` görevi her 1 ms'de bir adım →
   **1 Hz**. Ayarlar `firmware/Core/Inc/nefes_led.h`'de (`NEFES_FREKANS_HZ`, `PWM_FREKANS_HZ`, `PWM_COZUNURLUK`,
@@ -547,6 +811,14 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
 
 ## Notlar
 
+- **Kartın saati %0,84 hızlıydı (F3 kart testinde bulundu).** Wireshark yakalamasında telemetri ve
+  heartbeat'ler 10,00 yerine 10,09 Hz geliyordu; Plus-TCP'nin 30 s'lik ARP duyurusu da 29,74 s'de bir
+  gidiyordu. İki bağımsız zamanlayıcının aynı oranda kayması sorunun kodda değil zaman tabanında
+  olduğunu gösterdi. PC'nin saati NTP'ye karşı −16 ppm çıktı; kart NTP'ye karşı +%0,843. Neden
+  ST-LINK'in fabrika ayarındaki 8 MHz MCO'sunun RC osilatöründen gelmesi; çözüm "ST-LINK saat
+  çıkışı" bölümünde. Açılıştaki HSE denetimi eklenip ST-LINK henüz 8 MHz'deyken kart HSI yedeğine
+  geçti ve sapma +%0,226'ya indi (kartın kendi RC osilatörü; ikinci yakalama ve canlı NTP ölçümü
+  aynı sonucu verdi). ST-LINK HSE/5'e alınınca `g_saat_kaynagi` = 0, sapma −%0,001.
 - **CMSIS-Core 5.1 → 6.4.0 yükseltmesi ve MPU hatası.** Proje önceden FreeRTOS demosundan gelen
   CMSIS-Core 5.1'i kullanıyordu. O sürümdeki `ARM_MPU_RASR` / `ARM_MPU_RASR_EX` makroları SRD, SIZE ve
   **ENABLE** alanlarını hiç yazmıyordu (5.1.1'de düzeltildi). Bu yüzden ilk UDP sürümündeki SRAM3

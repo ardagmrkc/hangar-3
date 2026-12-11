@@ -232,7 +232,7 @@
                 <option>
                     <name>CCDefines</name>
                     <state>STM32H753xx</state>
-                    <state>HSE_VALUE=8000000</state>
+                    <state>HSE_VALUE=5000000</state>
                     <state>STM32H7</state>
                     <state>DATA_IN_D2_SRAM</state>
                 </option>
@@ -360,6 +360,7 @@
                     <state>$PROJ_DIR$\..\App\fleet</state>
                     <state>$PROJ_DIR$\..\App\net</state>
                     <state>$PROJ_DIR$\..\App\diag</state>
+                    <state>$PROJ_DIR$\..\App\safety</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\STM32H7xx_HAL_Driver\Inc</state>
@@ -1369,7 +1370,7 @@
                     <name>CCDefines</name>
                     <state>NDEBUG</state>
                     <state>STM32H753xx</state>
-                    <state>HSE_VALUE=8000000</state>
+                    <state>HSE_VALUE=5000000</state>
                     <state>STM32H7</state>
                     <state>DATA_IN_D2_SRAM</state>
                 </option>
@@ -1497,6 +1498,7 @@
                     <state>$PROJ_DIR$\..\App\fleet</state>
                     <state>$PROJ_DIR$\..\App\net</state>
                     <state>$PROJ_DIR$\..\App\diag</state>
+                    <state>$PROJ_DIR$\..\App\safety</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\STM32H7xx_HAL_Driver\Inc</state>
@@ -2306,6 +2308,12 @@
         <group>
             <name>fleet</name>
             <file>
+                <name>$PROJ_DIR$\..\App\fleet\davranis.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\davranis.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\fleet\filo.c</name>
             </file>
             <file>
@@ -2318,11 +2326,41 @@
                 <name>$PROJ_DIR$\..\App\fleet\fleet_gen.h</name>
             </file>
             <file>
+                <name>$PROJ_DIR$\..\App\fleet\kinematik.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\kinematik.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\fleet\robot.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\robot_gorevi.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\robot_gorevi.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\yol.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\yol.h</name>
             </file>
         </group>
         <group>
             <name>net</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\bus.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\bus.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\bus_router.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\bus_router.h</name>
+            </file>
             <file>
                 <name>$PROJ_DIR$\..\App\net\modbus_pdu.c</name>
             </file>
@@ -2336,6 +2374,12 @@
                 <name>$PROJ_DIR$\..\App\net\modbus_srv.h</name>
             </file>
             <file>
+                <name>$PROJ_DIR$\..\App\net\net_tx.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\net_tx.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\net\policer.c</name>
             </file>
             <file>
@@ -2346,6 +2390,21 @@
             </file>
             <file>
                 <name>$PROJ_DIR$\..\App\net\regmap.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\telemetri.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\telemetri.h</name>
+            </file>
+        </group>
+        <group>
+            <name>safety</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\safety\sys_olaylar.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\safety\sys_olaylar.h</name>
             </file>
         </group>
     </group>

@@ -27,7 +27,7 @@ extern "C" {
 /* Osilator degerleri (HAL_RCC_GetSysClockFreq hesabi icin)                   */
 /* ------------------------------------------------------------------------- */
 #if !defined(HSE_VALUE)
-  #define HSE_VALUE              (8000000UL)   /* ST-LINK MCO, 8 MHz bypass      */
+  #define HSE_VALUE              (5000000UL)   /* ST-LINK MCO HSE/5, bypass       */
 #endif
 #if !defined(HSE_STARTUP_TIMEOUT)
   #define HSE_STARTUP_TIMEOUT    (100UL)

@@ -28,16 +28,21 @@ typedef struct
     uint32_t gonderme_hatasi;
     uint32_t sistem_durumu;     /* HNG_SISTEM_*                             */
     uint32_t en_az_bos_heap;    /* FreeRTOS heap (64 KB) en dusuk bos, bayt */
+    uint32_t filo_uretimi;      /* RNG_SEED yazilip filo yeniden uretildi   */
 } modbus_durumu_t;
 
 extern modbus_durumu_t g_modbus;
 
 /* Gorevi statik olusturur ve oturum kimligini (SESSION_ID) donanim RNG'den
- * uretir. main'den, ag_init()'ten sonra, zamanlayicidan once cagrilir.
+ * uretir. main'den, ag_init() ve filo_baslat()'tan sonra, zamanlayicidan
+ * once cagrilir.
  * son_reset: HNG_RESET_* (acilista RCC_RSR'den okunan). */
 void modbus_srv_init(uint16_t son_reset);
 
 /* Ag hazir oldugunda ag.c'den (IP gorevi) cagrilir. */
 void modbus_srv_ag_hazir(void);
+
+/* NetTx icin: TELEMETRY_ENABLE coil'i (0/1) ve TELEM_PERIOD_MS (50-1000). */
+void modbus_srv_telemetri_ayari(uint8_t *acik, uint16_t *periyot_ms);
 
 #endif /* MODBUS_SRV_H */

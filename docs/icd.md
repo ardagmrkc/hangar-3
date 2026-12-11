@@ -1,9 +1,10 @@
-# HANGAR-3 ICD — Modbus TCP register haritası (F2)
+# HANGAR-3 ICD — Modbus TCP register haritası (F2) ve UDP akışları (F3)
 
 Kaynak: sistem tasarım dokümanı, ICD bölümü (Modbus). Kod karşılıkları:
-`firmware/App/net/regmap.h` (adresler), `firmware/App/proto/hangar_types.h` (durum kodları),
-`gui/Hangar.Core/Icd.cs` + `Kodlar.cs` (GUI). İkisinin aynı olduğunu
-`gui/Hangar.Tests/IcdUyumTestleri.cs` her test çalışmasında C başlıklarını okuyarak denetler.
+`firmware/App/net/regmap.h` (adresler), `firmware/App/proto/hangar_types.h` (durum kodları, çerçeve
+tipleri), `firmware/App/net/telemetri.h` + `net_tx.h` (UDP), `gui/Hangar.Core/Icd.cs` + `Kodlar.cs`
+(GUI). İkisinin aynı olduğunu `gui/Hangar.Tests/IcdUyumTestleri.cs` her test çalışmasında C
+başlıklarını okuyarak denetler.
 
 Dokümanda yalnızca adı verilen kodların sayısal değerleri (robot tipi, durum, mod, reset nedeni…)
 F2'de bu belgede sabitlendi; aşağıda **(F2)** ile işaretli.
@@ -42,7 +43,7 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 | Adres | Ad | Anlam |
 |---|---|---|
 | 0 | `ESTOP_ENGAGE` | 1 yazmak E-STOP'u kurar (şifresiz, HNG-S-02). **0 yazmak E-STOP'u kaldırmaz**: kuruluyken 0 → exception 03. F2'de yalnızca kart resetiyle, F7'de kimliği doğrulanmış güvenli komutla kalkar |
-| 1 | `TELEMETRY_ENABLE` | telemetri akışı (F3) |
+| 1 | `TELEMETRY_ENABLE` | UDP 5001 telemetri akışı (F3). Açılışta **1**: kart PC dinlemese de yayınlar (dokümandaki deney 5, ICMP port unreachable) |
 | 2 | `LOG_STREAM_ENABLE` | log akışı (F5) |
 
 ## Discrete input'lar (FC02)
@@ -92,7 +93,7 @@ GUI üç istekte okur: 100–224 (125), 225–349 (125), 350–355 (6). Filoda o
 | +10 | batarya / arıza | üst bayt batarya %, alt bayt arıza kodu |
 | +11 | job_id | 0 = iş yok |
 | +12 | job_epoch | |
-| +13 | heartbeat yaşı | ms (F3'te; şimdilik 0) |
+| +13 | heartbeat yaşı | ms, robotun son HEARTBEAT'inden beri (F3); 0xFFFF'te doyar, filoda olmayan robotta 0 |
 | +14–15 | — | ayrılmış, 0 |
 
 **Robot tipleri (F2):** GEZGIN 0, TASIYICI 1, AGIR 2, HAZMAT 3, SAYIM 4, KONTROL 5, YUKLEYICI 6.
@@ -120,7 +121,10 @@ HAZMAT 0x020, COUNT 0x040, INSPECT 0x080, LOAD 0x100.
 robot her depoya bir TASIYICI + bir YUKLEYICI; sonraki beşi GEZGIN, AGIR, HAZMAT, SAYIM, KONTROL
 (rastgele depolarda); kalanlar rastgele. Her robot kendi deposunun 6×6 ızgarasında (hücre 4000 mm,
 depo başlangıçları A 0, B 40000, C 80000 mm) ayrı bir hücrenin merkezinde, z = 0, batarya %60–100,
-durum IDLE.
+durum IDLE. F3'ten itibaren robotlar kendi depolarında devriye gezer (konum, durum, z ve batarya
+değişir); bkz. "UDP akışları".
+
+Örnek tohumlar: **73** → 16 robot (7 tipin hepsi, depolarda 5 / 6 / 5); **12345** → 12 robot.
 
 ### Sonraki fazların blokları (F2'de okunabilir, hepsi 0)
 
@@ -136,13 +140,79 @@ durum IDLE.
 |---|---|---|---|
 | 0 | `TELEM_PERIOD_MS` | 50–1000 | 100 |
 | 1 | `LOG_LEVEL` | ERROR 0, WARN 1, INFO 2, DEBUG 3 **(F2)** | 2 |
-| 2–3 | `RNG_SEED` | 32 bit; 0 = donanım RNG | 0 |
+| 2–3 | `RNG_SEED` | 32 bit; 0 = donanım RNG | açılışta kullanılan tohum (donanım RNG'nin seçtiği) |
 
 - FC16 **atomiktir**: yazılacak değerlerden biri geçersizse hiçbiri yazılmaz (exception 03).
-- `RNG_SEED`'in iki yarısı ayrı ayrı da yazılabilir (FC06). F2'de değer yalnızca saklanır; filo
-  açılışta üretilir.
+- **`RNG_SEED` (F3):** okununca filonun **kullanılan** tohumunu verir. Karttakinden farklı bir değer
+  yazılırsa filo o tohumla **hemen yeniden üretilir** (aynı tohum → aynı filo); 0 yazılırsa tohumu
+  donanım RNG seçer ve register seçilen değeri gösterir. Aynı değeri yazmak filoyu değiştirmez.
+- `RNG_SEED`'i **FC16 ile tek istekte** yazın. FC06 ile yarımları ayrı yazılırsa ilk yazma
+  (yeni üst + eski alt kelime) ara bir tohumla filoyu bir kez fazladan üretir.
+- GUI'nin "Ayarları karta yaz" düğmesi yalnızca 0–1'i yazar; tohum ayrı düğmeyle (2–3) yazılır.
 - Değerler RAM'dedir; kart resetlenince açılış değerlerine döner.
 - 1000 `SECURE_REQ_LEN`, 1001–1070 `SECURE_REQ_DATA`: **F7**. F2'de bu adresler exception 02 verir.
+
+## UDP akışları (F3)
+
+| Port | Yön | İçerik |
+|---|---|---|
+| 5000 | PC → kart | UDP echo (yalnızca Debug derlemesi) |
+| 5001 | kart → 192.168.10.1 | **TELEMETRY**: `TELEM_PERIOD_MS`'te bir (açılışta 100 ms → 10 Hz), `TELEMETRY_ENABLE` açıkken |
+| 5002 | kart → 192.168.10.255 (yayın) | **otobüs aynası**: robotlar ve çekirdek arasındaki her otobüs mesajı |
+| 5003 | kart → 192.168.10.1 | log (F5) |
+
+Kart 5001–5003 akışlarını tek soketten (`NetTx` görevi, yerel port 5001) gönderir; kaynak port
+her zaman 5001'dir (5000'deki debug echo'nun kendi soketi vardır). Windows'ta bu paketlerin uygulamaya ulaşması için ağ profili **Özel** olmalı ve
+güvenlik duvarında UDP 5001–5003'e izin verilmeli (README, "PC kurulumu"). Wireshark ikisinden
+bağımsız olarak paketleri görür (dokümandaki deney 9).
+
+Çerçeve biçimi `hangar_types.h`'deki HANGAR çerçevesidir (SYNC `A5 5A`, VER `02`, …, CRC-16/CCITT-FALSE,
+bütün alanlar big-endian). Wireshark'ta çözmek için: `wireshark/hangar.lua`.
+
+### TELEMETRY (TYPE 02, SRC 01, DST 00)
+
+Yük: filodaki her robot için 26 bayt, robot sırasıyla (16 robot → 416 bayt yük, 430 bayt çerçeve).
+SEQ her periyotta bir artar (gönderme başarısız olsa da): PC'deki SEQ boşluğu kayıp paket sayısıdır.
+
+| Ofset | Boy | Alan | Kodlama |
+|---|---|---|---|
+| 0 | 1 | id | 0x10 + *k* |
+| 1 | 1 | durum | IDLE 0, MOVING 1, WORKING 2, CHARGING 3, FAULT 4, STOPPED 5 |
+| 2 | 4 | x | int32, mm |
+| 6 | 4 | y | int32, mm (koridor −4000) |
+| 10 | 4 | z | int32, mm |
+| 14 | 2 | vx | int16, mm/s |
+| 16 | 2 | vy | int16, mm/s |
+| 18 | 2 | vz | int16, mm/s |
+| 20 | 1 | batarya | % |
+| 21 | 1 | arıza | kod, 0 = yok |
+| 22 | 2 | job_id | uint16 |
+| 24 | 2 | job_epoch | uint16 |
+
+Altın örnek (`tests/host/test_telemetri.c`, `gui/Hangar.Tests/CerceveTestleri.cs`):
+`1A 01 0000A410 FFFFF060 000005DC FA24 0000 01F4 57 00 1234 0007` = robot 0x1A, MOVING,
+x 42000, y −4000, z 1500, vx −1500, vy 0, vz 500, %87, arıza yok, iş 0x1234, epoch 7.
+
+### Otobüs mesajları (UDP 5002'de aynalanır)
+
+| Mesaj | TYPE | SRC → DST | Yük | Sıklık |
+|---|---|---|---|---|
+| HEARTBEAT | 01 | robot (10–1F) → 01 | 4 bayt: durum, batarya %, arıza, 0 | robot başına 100 ms'de bir |
+| E-STOP | 7F | 01 → FF | 1 bayt: 00 = global | `ESTOP_ENGAGE` yazılınca bir kez |
+
+Dokümandaki örnek E-STOP: `A5 5A 02 7F 01 FF 00 00 00 2A 00 01 00 EE 34` (SEQ 42).
+HEARTBEAT'in SEQ'i robot başına ayrı sayaçtır. 16 robotla 5002'de ~160 çerçeve/s akar.
+
+**Yönlendirme (DST):** FF → bütün robotlar; FA / FB / FC → A / B / C deposundaki robotlar;
+10–1F → o robot; 00 (PC) ve 01 (STM32) → hiçbir robot. Her mesaj ayrıca 5002'ye aynalanır.
+Doküman "her mesaj bütün inbox'lara" der; 16 robotun 10 Hz heartbeat'i (DST 01) her robotu
+saniyede 160 kez uyandırıp 8'lik inbox'ları doldurmasın diye teslim DST'ye göre yapılır
+(`firmware/App/net/bus_router.h`).
+
+**E-STOP yolu:** `ESTOP_ENGAGE` yazılınca `SysEvents` olay grubundaki ESTOP biti kurulur ve FF
+hedefli E-STOP mesajı otobüse konur. Robot mesajı alınca hemen, almasa bile bir sonraki 50 ms
+adımında biti görüp durur (STOPPED, hız 0); E-STOP kalkana kadar yerinden kıpırdamaz, ama
+heartbeat'i sürer.
 
 ## GUI'nin okuma planı (`gui/Hangar.Core/ModbusWorker.cs`)
 
@@ -154,3 +224,7 @@ durum IDLE.
 
 Toplam ~25 istek/s; kartın 100 istek/s sınırının dörtte biri. GUI ile `tools/modbus_test.py` aynı
 anda çalışırsa ikisinin toplamı sınırı aşabilir ve exception 06 görülür (beklenen davranış).
+
+Harita (F3) Modbus'a yük bindirmez: konumlar UDP 5001'den (10 Hz) gelir; Modbus'tan yalnızca robot
+tipleri (drone simgesi için) kullanılır. UDP 5001'i aynı anda tek program dinleyebilir: GUI açıkken
+`tools/telemetri_test.py` çalışmaz (ve tersi).

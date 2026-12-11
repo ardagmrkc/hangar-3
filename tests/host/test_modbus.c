@@ -170,6 +170,7 @@ static void test_fc01_fc02_bit_paketleme(void)
     uint8_t const fc02[] = { 0x02U, 0x00U, 0x00U, 0x00U, 0x04U };
 
     a.estop_istendi = 1U;
+    a.telemetri_acik = 0U;              /* acilista 1 (F3) */
     a.log_akisi_acik = 1U;              /* coil 0 ve 2 -> 0b101 */
     TEST_ASSERT_EQUAL_size_t(10U, isle(fc01, sizeof(fc01)));
     TEST_ASSERT_EQUAL_HEX8(0x01U, cevap[7]);

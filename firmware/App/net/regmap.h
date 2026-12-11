@@ -134,7 +134,8 @@ typedef struct
     uint8_t  log_akisi_acik;    /* coil 2 */
 } regmap_ayarlar_t;
 
-/* Acilis degerleri: TELEM 100 ms, LOG INFO, tohum 0, coil'ler 0. */
+/* Acilis degerleri: TELEM 100 ms, LOG INFO, tohum 0, TELEMETRY_ENABLE 1,
+ * diger coil'ler 0. */
 void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a);
 
 /* Okumalar: [adres, adres+adet) tamamen tanimli tek bir blogun icinde

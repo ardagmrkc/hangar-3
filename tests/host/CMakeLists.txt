@@ -48,15 +48,22 @@ target_compile_options(unity PRIVATE ${HNG_EK_DERLEME})
 # ---- Uygulama modulleri (firmware/App, donanimdan bagimsiz olanlar) --------
 #   proto/  frame, crc16, hangar_types.h     (F1)
 #   fleet/  robot.h, fleet_gen               (F2)
+#           kinematik, yol, davranis         (F3)
 #   net/    regmap, modbus_pdu, policer      (F2; modbus_srv.c firmware'e ozgu)
+#           telemetri, bus                   (F3; bus_router.c, net_tx.c firmware'e ozgu)
 #   diag/   reset_nedeni                     (F2)
 add_library(hng_app STATIC
     ${HNG_APP_DIR}/proto/crc16.c
     ${HNG_APP_DIR}/proto/frame.c
     ${HNG_APP_DIR}/fleet/fleet_gen.c
+    ${HNG_APP_DIR}/fleet/kinematik.c
+    ${HNG_APP_DIR}/fleet/yol.c
+    ${HNG_APP_DIR}/fleet/davranis.c
     ${HNG_APP_DIR}/net/regmap.c
     ${HNG_APP_DIR}/net/modbus_pdu.c
     ${HNG_APP_DIR}/net/policer.c
+    ${HNG_APP_DIR}/net/telemetri.c
+    ${HNG_APP_DIR}/net/bus.c
     ${HNG_APP_DIR}/diag/reset_nedeni.c
 )
 target_include_directories(hng_app PUBLIC
@@ -85,13 +92,18 @@ hng_test(test_regmap test_regmap.c)
 hng_test(test_modbus test_modbus.c)
 hng_test(test_policer test_policer.c)
 hng_test(test_reset_nedeni test_reset_nedeni.c)
+hng_test(test_kinematik test_kinematik.c)
+hng_test(test_yol test_yol.c)
+hng_test(test_davranis test_davranis.c)
+hng_test(test_telemetri test_telemetri.c)
 
 # ---- Kartsiz Modbus TCP simulatoru (tools/modbus_test.py, GUI, NUnit) -------
-# Testlerle ayni uygulama kodunu TCP arkasinda calistirir; bkz. sim/modbus_sim.c
+# Testlerle ayni uygulama kodunu TCP (Modbus) ve UDP (telemetri, otobus
+# aynasi) arkasinda calistirir; bkz. sim/modbus_sim.c
 add_executable(modbus_sim sim/modbus_sim.c)
 target_link_libraries(modbus_sim PRIVATE hng_app)
 target_compile_options(modbus_sim PRIVATE ${HNG_TEST_UYARILARI} ${HNG_EK_DERLEME})
 target_link_options(modbus_sim PRIVATE ${HNG_EK_BAGLAMA})
 if(WIN32)
-    target_link_libraries(modbus_sim PRIVATE ws2_32)
+    target_link_libraries(modbus_sim PRIVATE ws2_32 winmm)
 endif()

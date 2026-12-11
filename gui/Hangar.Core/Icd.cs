@@ -79,6 +79,41 @@ public static class Icd
     public const int TelemPeriyotAzami = 1000;
     public const int TelemPeriyotVarsayilan = 100;
 
+    // UDP portlari (F3, firmware/App/net/net_tx.h). Kart telemetriyi PC'ye
+    // (192.168.10.1:5001), otobus aynasini yayina (192.168.10.255:5002) yollar.
+    public const int UdpTelemetriPortu = 5001;
+    public const int UdpBusPortu = 5002;
+    public const int UdpLogPortu = 5003;
+
+    // HANGAR cercevesi (firmware/App/proto/hangar_types.h, frame.h)
+    public const byte Sync0 = 0xA5;
+    public const byte Sync1 = 0x5A;
+    public const byte CerceveSurumu = 0x02;
+    public const int BaslikBoyu = 12;
+    public const int CrcBoyu = 2;
+    public const int EtiketBoyu = 16;
+    public const int UdpAzami = 1472;
+    public const byte BayrakAuth = 0x01;
+    public const byte BayrakAckReq = 0x02;
+    public const byte DugumPc = 0x00;
+    public const byte DugumStm32 = 0x01;
+    public const byte DugumRobotIlk = 0x10;
+    public const byte DugumRobotSon = 0x1F;
+    public const byte HedefDepoA = 0xFA;
+    public const byte HedefDepoB = 0xFB;
+    public const byte HedefDepoC = 0xFC;
+    public const byte HedefHerkes = 0xFF;
+
+    // TELEMETRY yuku: robot basina 26 bayt (firmware/App/net/telemetri.h)
+    public const int TelemetriKaydiBoyu = 26;
+
+    // Dunya (firmware/App/fleet/robot.h): mm, depo 6 x 6 hucre, A/B/C yan yana
+    public const int IzgaraKenar = 6;
+    public const int HucreMm = 4000;
+    public const int DepoAraligiMm = 40000;
+    public const int DepoSayisi = 3;
+    public const int KoridorYMm = -4000;     // depolar arasi transfer koridoru
+
     // Modbus exception kodlari
     public const byte HataFonksiyon = 0x01;
     public const byte HataAdres = 0x02;

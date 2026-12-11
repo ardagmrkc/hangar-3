@@ -1,0 +1,120 @@
+/*
+ * bus_router.c - BusRouter gorevi: robot otobusu
+ *
+ * HNG-R-01: sonsuz bekleme yok (BusQueue en fazla 1 s beklenir; inbox ve
+ * TxQueue'ya yazma beklemez). HNG-R-02: gorev ve kuyruk statik.
+ */
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+#include "gorev_tablosu.h"
+#include "bus_router.h"
+#include "net_tx.h"
+#include "filo.h"
+#include "robot_gorevi.h"
+
+#define BEKLEME_MS          1000U
+#define YIGIN_OLCUM_MESAJI  256U
+
+bus_durumu_t g_bus;
+
+static StackType_t   bus_yigini[YIGIN_BUSROUTER];
+static StaticTask_t  bus_tcb;
+
+static StaticQueue_t bus_kuyrugu_tcb;
+static __no_init uint8_t bus_kuyrugu_alani[BUS_KUYRUK_DERINLIGI * sizeof(bus_mesaj_t)] @ ".axi_sram";
+static QueueHandle_t bus_kuyrugu;
+
+static void aynala(const bus_mesaj_t *m)
+{
+    net_tx_oge_t oge;
+    size_t yazilan = 0U;
+
+    if (bus_kodla(m, oge.veri, sizeof(oge.veri), &yazilan) == CERCEVE_TAMAM)
+    {
+        oge.hedef = NET_TX_HEDEF_BUS;
+        oge.rsv = 0U;
+        oge.boy = (uint16_t)yazilan;
+        if (net_tx_gonder(&oge) == 0U)
+        {
+            g_bus.ayna_dusen++;
+        }
+    }
+}
+
+static void dagit(const bus_mesaj_t *m)
+{
+    uint8_t depolar[HNG_AZAMI_ROBOT];
+    uint8_t const adet = filo_depolari(depolar);
+    uint32_t const alicilar = bus_alicilar(m->hedef, depolar, adet);
+    uint8_t k;
+
+    if ((m->tip == HNG_TIP_HEARTBEAT) && (m->hedef == HNG_DUGUM_STM32) &&
+        (m->kaynak >= HNG_DUGUM_ROBOT_ILK) && (m->kaynak <= HNG_DUGUM_ROBOT_SON))
+    {
+        filo_hb_kaydet((uint8_t)(m->kaynak - HNG_DUGUM_ROBOT_ILK));
+        g_bus.heartbeat++;
+    }
+
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        if (((alicilar >> k) & 1U) != 0U)
+        {
+            if (robot_inbox_gonder(k, m) != 0U)
+            {
+                g_bus.teslim++;
+            }
+            else
+            {
+                g_bus.inbox_dolu++;
+            }
+        }
+    }
+}
+
+static void bus_router_gorevi(void *parametre)
+{
+    (void)parametre;
+
+    for (;;)
+    {
+        bus_mesaj_t m;
+
+        if (xQueueReceive(bus_kuyrugu, &m, pdMS_TO_TICKS(BEKLEME_MS)) == pdPASS)
+        {
+            g_bus.alinan++;
+            dagit(&m);
+            aynala(&m);
+
+            if ((g_bus.alinan % YIGIN_OLCUM_MESAJI) == 0U)
+            {
+                g_bus.en_az_yigin = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+            }
+        }
+    }
+}
+
+void bus_router_init(void)
+{
+    TaskHandle_t h;
+
+    bus_kuyrugu = xQueueCreateStatic(BUS_KUYRUK_DERINLIGI, sizeof(bus_mesaj_t),
+                                     bus_kuyrugu_alani, &bus_kuyrugu_tcb);
+    configASSERT(bus_kuyrugu != NULL);
+    vQueueAddToRegistry(bus_kuyrugu, "BusQueue");
+
+    h = xTaskCreateStatic(bus_router_gorevi, "BusRouter", YIGIN_BUSROUTER, NULL,
+                          ONCELIK_BUSROUTER, bus_yigini, &bus_tcb);
+    configASSERT(h != NULL);
+}
+
+uint32_t bus_gonder(const bus_mesaj_t *m)
+{
+    uint32_t kondu = 0U;
+
+    if ((m != NULL) && (bus_kuyrugu != NULL) && (xQueueSend(bus_kuyrugu, m, 0U) == pdPASS))
+    {
+        kondu = 1U;
+    }
+    return kondu;
+}

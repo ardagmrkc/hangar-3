@@ -6,9 +6,11 @@ namespace Hangar.Tests;
 
 /// <summary>
 /// tests/host/sim/modbus_sim'i (firmware'in regmap + modbus_pdu + policer +
-/// fleet_gen kodu, TCP arkasinda) baslatir. Yol: HANGAR_SIM ortam degiskeni
-/// veya build/host/modbus_sim(.exe). Bulunamazsa testler atlanir; HANGAR_SIM
-/// verilmis ama dosya yoksa (CI) basarisiz olur.
+/// fleet_gen + davranis kodu, TCP arkasinda) baslatir. Yol: HANGAR_SIM ortam
+/// degiskeni veya build/host/modbus_sim(.exe). Bulunamazsa testler atlanir;
+/// HANGAR_SIM verilmis ama dosya yoksa (CI) basarisiz olur. UDP (telemetri,
+/// otobus aynasi) yalnizca port verilirse 127.0.0.1'e gonderilir; yoksa
+/// kapali (0), boylece acik bir GUI'nin 5001/5002'sine karismaz.
 /// </summary>
 internal sealed class SimSureci : IDisposable
 {
@@ -26,7 +28,7 @@ internal sealed class SimSureci : IDisposable
 
     public int Port { get; }
 
-    public static SimSureci Baslat()
+    public static SimSureci Baslat(int telemetriPortu = 0, int busPortu = 0, uint tohum = Tohum)
     {
         string? yol = Environment.GetEnvironmentVariable("HANGAR_SIM");
         bool zorunlu = !string.IsNullOrEmpty(yol);
@@ -49,7 +51,7 @@ internal sealed class SimSureci : IDisposable
         int port = BosPort();
         Process p = new()
         {
-            StartInfo = new ProcessStartInfo(yol!, $"{port} {Tohum}")
+            StartInfo = new ProcessStartInfo(yol!, $"{port} {tohum} --udp 127.0.0.1 --tlm {telemetriPortu} --bus {busPortu}")
             {
                 RedirectStandardOutput = true,
                 UseShellExecute = false,
@@ -143,15 +145,17 @@ public class SimulatorTestleri
         Assert.That(r[0].Tip, Is.EqualTo(RobotTipi.Tasiyici));
         Assert.That(r[0].Depo, Is.EqualTo(0));
         Assert.That(r[0].Yetenekler, Is.EqualTo(Yetenek.Move | Yetenek.Scan | Yetenek.Carry));
-        Assert.That(r[0].XMm, Is.EqualTo(14000));
-        Assert.That(r[0].YMm, Is.EqualTo(2000));
         Assert.That(r[1].Tip, Is.EqualTo(RobotTipi.Yukleyici));
         Assert.That(r[5].Depo, Is.EqualTo(2));
         for (int k = 0; k < r.Length; k++)
         {
+            // F3: robotlar devriye geziyor; konum degisir ama kendi deposunun
+            // hucre merkezleri arasinda kalir (devriye depo disina cikmaz).
             Assert.That(r[k].Id, Is.EqualTo(0x10 + k));
-            Assert.That(r[k].BataryaYuzde, Is.InRange(60, 100));
-            Assert.That(r[k].XMm - (40000 * r[k].Depo), Is.InRange(2000, 22000));
+            Assert.That(r[k].BataryaYuzde, Is.InRange(1, 100));
+            Assert.That(r[k].XMm - (Icd.DepoAraligiMm * r[k].Depo), Is.InRange(2000, 22000));
+            Assert.That(r[k].YMm, Is.InRange(2000, 22000));
+            Assert.That(r[k].ZMm, Is.InRange(0, 6000));
         }
     }
 
@@ -169,6 +173,29 @@ public class SimulatorTestleri
             m.HoldingYaz(0, eski);
         }
         Assert.That(m.HoldingOku(0, Icd.HrSayisi), Is.EqualTo(eski));
+    }
+
+    [Test]
+    public void Tohum_yazilinca_filo_yeniden_uretilir_eskisiyle_geri_gelir()
+    {
+        ushort[] eski = m.HoldingOku(Icd.HrRngSeed, 2);
+        Assert.That(((uint)eski[0] << 16) | eski[1], Is.EqualTo(SimSureci.Tohum));
+        try
+        {
+            m.HoldingYaz(Icd.HrRngSeed, [0, 73]);
+            Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.EqualTo(16));
+
+            // 0: donanim RNG; register secilen (sifir olmayan) tohumu gosterir
+            m.HoldingYaz(Icd.HrRngSeed, [0, 0]);
+            ushort[] secilen = m.HoldingOku(Icd.HrRngSeed, 2);
+            Assert.That(((uint)secilen[0] << 16) | secilen[1], Is.Not.Zero);
+            Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.InRange(12, 16));
+        }
+        finally
+        {
+            m.HoldingYaz(Icd.HrRngSeed, eski);
+        }
+        Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.EqualTo(12));
     }
 
     [Test]
@@ -249,10 +276,13 @@ public class SimulatorTestleri
         Assert.That(a.Sistem!.FwSurumu, Is.EqualTo(Icd.FwSurumu));
         Assert.That(a.SonGecikmeMs, Is.GreaterThan(0));
 
+        // GUI'nin "Ayarlari yaz" dugmesi gibi yalnizca 0-1 (tohum 2-3'e dokunulmaz)
         ushort[] eski = [.. a.Ayarlar!];
-        Assert.That(await w.Calistir(new HoldingYazKomutu(0, [250, 3, 0, 0])), Is.Null);
+        Assert.That(await w.Calistir(new HoldingYazKomutu(0, [250, 3])), Is.Null);
         await BekleAsync(() => t.Son?.Ayarlar?[0] == 250);
-        Assert.That(await w.Calistir(new HoldingYazKomutu(0, eski)), Is.Null);
+        Assert.That(t.Son!.Ayarlar!.Skip(2), Is.EqualTo(eski.Skip(2)), "tohum degismemeli");
+        Assert.That(t.Son.Robotlar, Has.Count.EqualTo(12));
+        Assert.That(await w.Calistir(new HoldingYazKomutu(0, eski[0..2])), Is.Null);
         Assert.That(await w.Calistir(new HoldingYazKomutu(0, [10])), Does.Contain("(03)"));
         Assert.That(t.Son!.IstisnaSayisi, Is.EqualTo(1));
     }
@@ -268,6 +298,53 @@ public class SimulatorTestleri
             }
             await Task.Delay(20);
         }
+    }
+}
+
+/// <summary>
+/// F3 kabul olcutu PC'de: simulator 16 robotu (tohum 73) 10 Hz yayinlar,
+/// UdpDinleyici (GUI'nin haritasini besleyen sinif) hepsini alir.
+/// </summary>
+[TestFixture]
+[Category("Sim")]
+[NonParallelizable]
+public class SimulatorUdpTestleri
+{
+    [Test]
+    public async Task On_alti_robot_10_Hz_telemetri_ve_heartbeat_E_STOP_ile_durur()
+    {
+        int tlm = CerceveTestleri.BosUdpPort();
+        int bus = CerceveTestleri.BosUdpPort();
+        using UdpDinleyici d = new(tlm, bus, System.Net.IPAddress.Loopback);
+        d.Baslat();
+        Assert.That(d.Anlik().Hata, Is.Null);
+        using SimSureci sim = SimSureci.Baslat(tlm, bus, 73);
+
+        await SimulatorTestleri.BekleAsync(() => d.Anlik().TelemetriSayisi >= 25, 5000);
+        UdpAnlik a = d.Anlik();
+        Assert.That(a.Robotlar, Has.Count.EqualTo(16));
+        Assert.That(a.TelemetriHz, Is.InRange(8.0, 12.0));
+        Assert.That(a.SiraBoslugu, Is.Zero);
+        Assert.That(a.CrcHatasi + a.DigerHata, Is.Zero);
+        Assert.That(a.CanliRobotSayisi, Is.EqualTo(16));
+        Assert.That(a.Robotlar.Select(r => (int)r.Id), Is.EqualTo(Enumerable.Range(0x10, 16)));
+        foreach (TelemetriKaydi r in a.Robotlar)
+        {
+            Assert.That(r.YMm, Is.InRange(Icd.KoridorYMm, Icd.IzgaraKenar * Icd.HucreMm), $"robot {r.Id:X2}");
+            Assert.That(r.XMm, Is.InRange(0, (2 * Icd.DepoAraligiMm) + (Icd.IzgaraKenar * Icd.HucreMm)));
+            Assert.That(r.ZMm, Is.InRange(0, 6000));
+        }
+
+        Toplayici t = new();
+        await using ModbusWorker w = new(new EasyModbusBaglanti(), "127.0.0.1", sim.Port, t);
+        w.Baslat();
+        await SimulatorTestleri.BekleAsync(() => t.Son?.Durum == BaglantiDurumu.Bagli);
+        Assert.That(await w.Calistir(ModbusKomut.EstopKur), Is.Null);
+        await SimulatorTestleri.BekleAsync(() => d.Anlik().EstopSayisi >= 1);
+        long sira = d.Anlik().TelemetriSayisi;
+        await SimulatorTestleri.BekleAsync(() => d.Anlik().TelemetriSayisi >= sira + 2);
+        Assert.That(d.Anlik().Robotlar.All(r => r.Durum == RobotDurumu.Stopped && r.VxMmS == 0 && r.VyMmS == 0 && r.VzMmS == 0),
+                    Is.True, "E-STOP'tan sonra butun robotlar DURDU ve hizi 0 olmali");
     }
 }
 

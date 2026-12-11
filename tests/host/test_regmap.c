@@ -68,7 +68,7 @@ static void test_varsayilan_ayarlar(void)
     TEST_ASSERT_EQUAL_UINT16(HNG_LOG_INFO, a.log_seviyesi);
     TEST_ASSERT_EQUAL_UINT32(0U, a.rng_tohumu);
     TEST_ASSERT_EQUAL_UINT8(0U, a.estop_istendi);
-    TEST_ASSERT_EQUAL_UINT8(0U, a.telemetri_acik);
+    TEST_ASSERT_EQUAL_UINT8(1U, a.telemetri_acik);
     TEST_ASSERT_EQUAL_UINT8(0U, a.log_akisi_acik);
     regmap_ayarlar_varsayilan(NULL);    /* cokmemeli */
 }

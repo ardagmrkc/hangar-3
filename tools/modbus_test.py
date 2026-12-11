@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HANGAR-3 F2: Modbus TCP kabul testi.
+"""HANGAR-3 F2/F3: Modbus TCP kabul testi.
 
 Karta (varsayilan 192.168.10.2:502, Unit ID 1) baglanir ve ICD'deki register
 haritasini dogrular: FC01, FC02, FC03, FC04, FC05, FC06, FC16, exception
@@ -14,7 +14,8 @@ Ornekler:
 Cikis kodu: 0 = butun denetimler gecti, 1 = en az biri basarisiz.
 
 Yazdigi her ayari (TELEM_PERIOD_MS, LOG_LEVEL, RNG_SEED, coil 1-2) test
-sonunda eski degerine geri yazar. E-STOP coil'i yalnizca --estop ile denenir;
+sonunda eski degerine geri yazar. F3: RNG_SEED yazmak filoyu o tohumla
+yeniden uretir; eski tohum geri yazilinca ayni filo geri gelir. E-STOP coil'i yalnizca --estop ile denenir;
 E-STOP Modbus'tan kaldirilamaz (HNG-S-02), kart resetlenene kadar kalir.
 """
 import argparse
@@ -206,9 +207,19 @@ def sistem_testi(m, r):
     return s
 
 
+def robot_tablosu(m):
+    """Robot bloklari 100-355: GUI gibi uc istekte (FC04 en fazla 125 register)."""
+    return m.input_oku(100, 125) + m.input_oku(225, 125) + m.input_oku(350, 6)
+
+
+def filo_kimligi(m):
+    """Her robotun (id, tip) cifti: filo ayni mi?"""
+    return [(b >> 8, b & 0xFF) for b in robot_tablosu(m)[0::ROBOT_BLOK]]
+
+
 def robot_testi(m, r, robot_sayisi):
     print("FC04 robot bloklari (100-355, GUI gibi uc istekte: 125 + 125 + 6)")
-    regs = m.input_oku(100, 125) + m.input_oku(225, 125) + m.input_oku(350, 6)
+    regs = robot_tablosu(m)
     r.denetle("256 register okundu", len(regs) == 256)
     robotlar = [robot_coz(regs[k * ROBOT_BLOK:(k + 1) * ROBOT_BLOK]) for k in range(16)]
     tamam = True
@@ -239,10 +250,12 @@ def yazma_testi(m, r):
     print("FC03 / FC16 / FC06 holding register'lar")
     eski = m.holding_oku(0, 4)
     print(f"    TELEM_PERIOD_MS {eski[0]}, LOG_LEVEL {eski[1]}, RNG_SEED {u32(eski, 2):#010x}")
+    filo_once = filo_kimligi(m)
     try:
         yeni = [250, 3, 0xCAFE, 0xF00D]
         m.registerler_yaz(0, yeni)
         r.denetle("FC16 4 register yazildi, geri okundu", m.holding_oku(0, 4) == yeni)
+        print(f"    RNG_SEED 0xCAFEF00D: filo yeniden uretildi, {m.input_oku(4, 1)[0]} robot")
         m.tek_register_yaz(HR_TELEM, 150)
         r.denetle("FC06 TELEM_PERIOD_MS = 150", m.holding_oku(HR_TELEM, 1) == [150])
         r.hata_bekle("FC06 TELEM_PERIOD_MS = 49 -> exception 03", 3,
@@ -253,6 +266,8 @@ def yazma_testi(m, r):
     finally:
         m.registerler_yaz(0, eski)
     r.denetle("eski degerler geri yazildi", m.holding_oku(0, 4) == eski)
+    filo_sonra = filo_kimligi(m)
+    r.denetle("eski tohumla ayni filo geri geldi (id, tip)", filo_sonra == filo_once)
 
     print("FC01 / FC05 coil'ler, FC02 discrete input'lar")
     c = m.bitler(1, 0, 3)

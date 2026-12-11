@@ -1,15 +1,28 @@
 /*
- * modbus_sim.c - kartsiz Modbus TCP simulatoru (PC)
+ * modbus_sim.c - kartsiz HANGAR-3 simulatoru (PC): Modbus TCP + UDP filo
  *
  * Firmware'in donanimdan bagimsiz kodunu (regmap, modbus_pdu, policer,
- * fleet_gen) PC'de bir TCP sunucusunun arkasinda calistirir. Boylece
- * tools/modbus_test.py, GUI ve NUnit testleri kart olmadan denenebilir;
- * CI'da da entegrasyon testi olarak kosar. Soket katmani kartinkinden
- * farklidir (Winsock / BSD), istek isleme birebir aynidir.
+ * fleet_gen, F3: davranis/kinematik/yol, telemetri, bus) PC'de calistirir.
+ * Boylece tools/modbus_test.py, tools/telemetri_test.py, GUI ve NUnit
+ * testleri kart olmadan denenebilir; CI'da da entegrasyon testi olarak
+ * kosar. Soket katmani ve gorev yapisi kartinkinden farklidir (tek is
+ * parcacigi, Winsock / BSD); istek isleme, robot davranisi ve cerceveler
+ * birebir aynidir.
  *
- * Kullanim: modbus_sim [port] [tohum]
- *   port   varsayilan 1502 (Linux'ta 1024 alti portlar root ister)
- *   tohum  filo tohumu, varsayilan 12345
+ * Kartla ayni kurallar:
+ *  - robotlar 50 ms adimla devriye gezer, her 100 ms heartbeat yayinlar,
+ *  - TELEMETRY_ENABLE aciksa her TELEM_PERIOD_MS'de TELEMETRY (0x02),
+ *  - ESTOP_ENGAGE yazilinca robotlar aninda durur, E-STOP (0x7F) yayinlanir,
+ *  - RNG_SEED yazilan tohum farkliysa filo yeniden uretilir (0: rastgele).
+ * Kartta 192.168.10.1:5001 (telemetri) ve 192.168.10.255:5002 (otobus
+ * aynasi) olan hedefler burada varsayilan 127.0.0.1:5001 ve :5002'dir.
+ *
+ * Kullanim: modbus_sim [port] [tohum] [--udp IP] [--tlm PORT] [--bus PORT]
+ *   port   Modbus TCP, varsayilan 1502 (Linux'ta 1024 alti portlar root ister)
+ *   tohum  filo tohumu, varsayilan 12345 (12 robot; 73: 16 robot)
+ *   --udp  UDP hedefi, varsayilan 127.0.0.1
+ *   --tlm  telemetri portu, varsayilan 5001 (0: gonderme)
+ *   --bus  otobus aynasi portu, varsayilan 5002 (0: gonderme)
  * Iki istemciye kadar hizmet verir; ucuncu baglanti hemen kapatilir
  * (kartta Plus-TCP backlog 2 ile RST doner).
  */
@@ -22,6 +35,9 @@
 #include "regmap.h"
 #include "policer.h"
 #include "fleet_gen.h"
+#include "davranis.h"
+#include "telemetri.h"
+#include "bus.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +50,8 @@
 typedef SOCKET soket_t;
 #define GECERSIZ_SOKET INVALID_SOCKET
 #define soket_kapat closesocket
+/* winmm: zamanlayici cozunurlugu 1 ms (yoksa select ~15.6 ms adimla uyanir) */
+#include <mmsystem.h>
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -48,6 +66,8 @@ typedef int soket_t;
 #endif
 
 #define ISTEMCI_AZAMI   2
+#define HB_ADIM_SAYISI  (BUS_HB_PERIYOT_MS / KIN_ADIM_MS)
+#define GERIDE_AZAMI_MS 1000U   /* daha fazla geride kalirsa adimlar atlanir */
 
 typedef struct
 {
@@ -56,11 +76,32 @@ typedef struct
     uint8_t tampon[MB_ADU_AZAMI];
 } istemci_t;
 
+typedef struct
+{
+    robot_t    robotlar[HNG_AZAMI_ROBOT];
+    davranis_t davranis[HNG_AZAMI_ROBOT];
+    uint64_t   son_hb_ms[HNG_AZAMI_ROBOT];
+    uint16_t   hb_sira[HNG_AZAMI_ROBOT];
+    uint8_t    adet;
+    uint8_t    hb_sayac;
+    uint32_t   tohum;
+} filo_t;
+
 static regmap_goruntu_t goruntu;
 static regmap_ayarlar_t ayarlar;
 static kova_t kova;
 static istemci_t istemciler[ISTEMCI_AZAMI];
 static uint64_t baslangic_ms;
+
+static filo_t filo;
+static soket_t udp = GECERSIZ_SOKET;
+static struct sockaddr_in tlm_hedef;
+static struct sockaddr_in bus_hedef;
+static unsigned tlm_portu = 5001U;
+static unsigned bus_portu = 5002U;
+static uint16_t tlm_sira;
+static uint16_t estop_sira;
+static uint8_t estop_yayinlandi;
 
 static uint64_t simdi_ms(void)
 {
@@ -69,18 +110,155 @@ static uint64_t simdi_ms(void)
     return ((uint64_t)t.tv_sec * 1000U) + ((uint64_t)t.tv_nsec / 1000000U);
 }
 
+/* ------------------------------------------------------------------------- */
+/* UDP                                                                        */
+/* ------------------------------------------------------------------------- */
+
+static void udp_gonder(const uint8_t *veri, size_t boy, const struct sockaddr_in *hedef, unsigned port)
+{
+    if ((udp != GECERSIZ_SOKET) && (port != 0U))
+    {
+        /* Dinleyen yoksa ICMP port unreachable doner; onemsiz (kartta da). */
+        (void)sendto(udp, (const char *)veri, (int)boy, 0, (const struct sockaddr *)hedef,
+                     (int)sizeof(*hedef));
+    }
+}
+
+static void bus_yayinla(const bus_mesaj_t *m)
+{
+    uint8_t cerceve[BUS_CERCEVE_AZAMI];
+    size_t yazilan = 0U;
+
+    if (bus_kodla(m, cerceve, sizeof(cerceve), &yazilan) == CERCEVE_TAMAM)
+    {
+        udp_gonder(cerceve, yazilan, &bus_hedef, bus_portu);
+    }
+}
+
+static void telemetri_gonder(void)
+{
+    uint8_t cerceve[TLM_CERCEVE_AZAMI];
+    size_t yazilan = 0U;
+
+    if (tlm_cerceve_kodla(filo.robotlar, filo.adet, tlm_sira, cerceve, sizeof(cerceve),
+                          &yazilan) == CERCEVE_TAMAM)
+    {
+        tlm_sira++;
+        udp_gonder(cerceve, yazilan, &tlm_hedef, tlm_portu);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Filo (kartta: robot gorevleri, BusRouter, filo.c)                          */
+/* ------------------------------------------------------------------------- */
+
+static void filo_uret_sim(uint32_t tohum)
+{
+    uint32_t t = tohum;
+    uint64_t const simdi = simdi_ms();
+
+    while (t == 0U)
+    {
+        /* kartta donanim RNG */
+        t = (uint32_t)simdi ^ ((uint32_t)rand() << 16) ^ (uint32_t)rand();
+    }
+    memset(&filo, 0, sizeof(filo));
+    filo.tohum = t;
+    filo.adet = filo_uret(t, filo.robotlar);
+    for (uint8_t k = 0U; k < filo.adet; k++)
+    {
+        davranis_baslat(&filo.davranis[k], &filo.robotlar[k], t);
+        filo.son_hb_ms[k] = simdi;
+    }
+}
+
+static uint16_t etkin(const robot_t *r)
+{
+    return (uint16_t)(r->caps & r->caps_override);
+}
+
+static void filo_adim(void)
+{
+    uint32_t const izin = (ayarlar.estop_istendi == 0U) ? 1U : 0U;
+    uint64_t const simdi = simdi_ms();
+
+    filo.hb_sayac++;
+    for (uint8_t k = 0U; k < filo.adet; k++)
+    {
+        robot_t *const r = &filo.robotlar[k];
+
+        davranis_adim(&filo.davranis[k], r, etkin(r), izin, KIN_ADIM_MS);
+        if (filo.hb_sayac >= HB_ADIM_SAYISI)
+        {
+            bus_mesaj_t m;
+
+            /* kartta BusRouter heartbeat'i kaydeder ve 5002'ye aynalar */
+            bus_hb_hazirla(&m, r, filo.hb_sira[k]);
+            filo.hb_sira[k]++;
+            filo.son_hb_ms[k] = simdi;
+            bus_yayinla(&m);
+        }
+    }
+    if (filo.hb_sayac >= HB_ADIM_SAYISI)
+    {
+        filo.hb_sayac = 0U;
+    }
+}
+
+static void estop_yayini(void)
+{
+    if ((ayarlar.estop_istendi != 0U) && (estop_yayinlandi == 0U))
+    {
+        bus_mesaj_t m;
+
+        /* kartta robotlar E-STOP mesajiyla aninda (dt 0) durur */
+        for (uint8_t k = 0U; k < filo.adet; k++)
+        {
+            davranis_adim(&filo.davranis[k], &filo.robotlar[k], etkin(&filo.robotlar[k]), 0U, 0U);
+        }
+        bus_estop_hazirla(&m, estop_sira);
+        estop_sira++;
+        bus_yayinla(&m);
+        estop_yayinlandi = 1U;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Modbus                                                                     */
+/* ------------------------------------------------------------------------- */
+
 static void goruntu_guncelle(void)
 {
+    uint64_t const simdi = simdi_ms();
+
     if (ayarlar.estop_istendi != 0U)
     {
         goruntu.sistem_durumu = HNG_SISTEM_ESTOP;
     }
-    goruntu.calisma_s = (uint32_t)((simdi_ms() - baslangic_ms) / 1000U);
+    goruntu.calisma_s = (uint32_t)((simdi - baslangic_ms) / 1000U);
     goruntu.polis_kaybi = (uint16_t)(kova.dusurulen & 0xFFFFU);
+    goruntu.robot_sayisi = filo.adet;
+    memcpy(goruntu.robotlar, filo.robotlar, sizeof(goruntu.robotlar));
     for (uint8_t k = 0U; k < HNG_AZAMI_ROBOT; k++)
     {
-        goruntu.etkin_yetenek[k] = (uint16_t)(goruntu.robotlar[k].caps & goruntu.robotlar[k].caps_override);
+        uint64_t const yas = simdi - filo.son_hb_ms[k];
+
+        goruntu.etkin_yetenek[k] = etkin(&goruntu.robotlar[k]);
+        goruntu.hb_yasi_ms[k] = (k < filo.adet) ? (uint16_t)((yas > 0xFFFFU) ? 0xFFFFU : yas) : 0U;
     }
+}
+
+static void ayarlari_uygula(void)
+{
+    if (ayarlar.rng_tohumu != filo.tohum)
+    {
+        filo_uret_sim(ayarlar.rng_tohumu);
+        ayarlar.rng_tohumu = filo.tohum;
+        printf("modbus_sim: filo yeniden uretildi, tohum %lu, %u robot\n",
+               (unsigned long)filo.tohum, filo.adet);
+        fflush(stdout);
+    }
+    estop_yayini();
 }
 
 static int istemciye_hizmet(istemci_t *c)
@@ -109,9 +287,11 @@ static int istemciye_hizmet(istemci_t *c)
             return -1;
         }
         goruntu_guncelle();
+        ayarlar.rng_tohumu = filo.tohum;
         {
             int const izin = kova_izin(&kova, (uint32_t)simdi_ms());
             size_t const cb = modbus_isle(c->tampon, boy, cevap, &baglam, izin ? 0 : 1);
+            ayarlari_uygula();
             goruntu_guncelle();
             if ((cb > 0U) && (send(c->soket, (const char *)cevap, (int)cb, 0) != (int)cb))
             {
@@ -124,13 +304,63 @@ static int istemciye_hizmet(istemci_t *c)
     return 0;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Ana dongu                                                                  */
+/* ------------------------------------------------------------------------- */
+
+static void udp_ac(const char *ip)
+{
+    udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    memset(&tlm_hedef, 0, sizeof(tlm_hedef));
+    tlm_hedef.sin_family = AF_INET;
+    (void)inet_pton(AF_INET, ip, &tlm_hedef.sin_addr);
+    bus_hedef = tlm_hedef;
+    tlm_hedef.sin_port = htons((uint16_t)tlm_portu);
+    bus_hedef.sin_port = htons((uint16_t)bus_portu);
+}
+
 int main(int argc, char **argv)
 {
-    unsigned port = (argc > 1) ? (unsigned)strtoul(argv[1], NULL, 10) : 1502U;
-    uint32_t tohum = (argc > 2) ? (uint32_t)strtoul(argv[2], NULL, 0) : 12345U;
+    unsigned port = 1502U;
+    uint32_t tohum = 12345U;
+    const char *udp_ip = "127.0.0.1";
+    int konum = 0;
     soket_t dinleyici;
     struct sockaddr_in adres;
     int evet = 1;
+    uint64_t sonraki_adim;
+    uint64_t sonraki_tlm;
+
+    for (int i = 1; i < argc; i++)
+    {
+        if ((strcmp(argv[i], "--udp") == 0) && ((i + 1) < argc))
+        {
+            udp_ip = argv[++i];
+        }
+        else if ((strcmp(argv[i], "--tlm") == 0) && ((i + 1) < argc))
+        {
+            tlm_portu = (unsigned)strtoul(argv[++i], NULL, 10);
+        }
+        else if ((strcmp(argv[i], "--bus") == 0) && ((i + 1) < argc))
+        {
+            bus_portu = (unsigned)strtoul(argv[++i], NULL, 10);
+        }
+        else if (konum == 0)
+        {
+            port = (unsigned)strtoul(argv[i], NULL, 10);
+            konum++;
+        }
+        else if (konum == 1)
+        {
+            tohum = (uint32_t)strtoul(argv[i], NULL, 0);
+            konum++;
+        }
+        else
+        {
+            fprintf(stderr, "modbus_sim: bilinmeyen arguman %s\n", argv[i]);
+            return 2;
+        }
+    }
 
 #ifdef _WIN32
     WSADATA wsa;
@@ -138,15 +368,18 @@ int main(int argc, char **argv)
     {
         return 1;
     }
+    (void)timeBeginPeriod(1U);
 #else
     signal(SIGPIPE, SIG_IGN);
 #endif
 
     baslangic_ms = simdi_ms();
+    srand((unsigned)baslangic_ms);
     regmap_ayarlar_varsayilan(&ayarlar);
+    filo_uret_sim(tohum);
+    ayarlar.rng_tohumu = filo.tohum;
     memset(&goruntu, 0, sizeof(goruntu));
     goruntu.sistem_durumu = HNG_SISTEM_RUN;
-    goruntu.robot_sayisi = filo_uret(tohum, goruntu.robotlar);
     goruntu.son_reset = HNG_RESET_POR;
     goruntu.min_bos_tampon = 20U;
     goruntu.oturum[0] = (uint16_t)(tohum >> 16);
@@ -154,11 +387,13 @@ int main(int argc, char **argv)
     goruntu.oturum[2] = 0x51A1U;    /* "SIM" */
     goruntu.oturum[3] = 0x0001U;
     goruntu.surum_ozeti = 0x51A10000U;
+    goruntu_guncelle();
     kova_baslat(&kova, 100U, 20U, (uint32_t)simdi_ms());
     for (int i = 0; i < ISTEMCI_AZAMI; i++)
     {
         istemciler[i].soket = GECERSIZ_SOKET;
     }
+    udp_ac(udp_ip);
 
     dinleyici = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     (void)setsockopt(dinleyici, SOL_SOCKET, SO_REUSEADDR, (const char *)&evet, sizeof(evet));
@@ -171,14 +406,61 @@ int main(int argc, char **argv)
         fprintf(stderr, "modbus_sim: 127.0.0.1:%u acilamadi\n", port);
         return 1;
     }
-    printf("modbus_sim: 127.0.0.1:%u hazir, tohum %lu, %u robot\n", port,
-           (unsigned long)tohum, goruntu.robot_sayisi);
+    printf("modbus_sim: 127.0.0.1:%u hazir, tohum %lu, %u robot, UDP %s:%u/%u\n", port,
+           (unsigned long)filo.tohum, filo.adet, udp_ip, tlm_portu, bus_portu);
     fflush(stdout);
+
+    sonraki_adim = simdi_ms() + KIN_ADIM_MS;
+    sonraki_tlm = simdi_ms();
 
     for (;;)
     {
         fd_set okuma;
         soket_t en_buyuk = dinleyici;
+        struct timeval bekleme;
+        uint64_t simdi = simdi_ms();
+        uint64_t hedef;
+
+        /* Zamanli isler: 50 ms robot adimi, TELEM_PERIOD_MS telemetri. */
+        if (simdi >= (sonraki_adim + GERIDE_AZAMI_MS))
+        {
+            sonraki_adim = simdi;                   /* cok geride (uyku): atla */
+        }
+        while (simdi >= sonraki_adim)
+        {
+            filo_adim();
+            sonraki_adim += KIN_ADIM_MS;
+        }
+        if (ayarlar.telemetri_acik == 0U)
+        {
+            sonraki_tlm = simdi;
+        }
+        else if (simdi >= sonraki_tlm)
+        {
+            telemetri_gonder();
+            sonraki_tlm += ayarlar.telem_periyot_ms;
+            if (simdi >= sonraki_tlm)
+            {
+                sonraki_tlm = simdi + ayarlar.telem_periyot_ms;
+            }
+        }
+        else
+        {
+            /* zamani gelmedi */
+        }
+
+        hedef = sonraki_adim;
+        if ((ayarlar.telemetri_acik != 0U) && (sonraki_tlm < hedef))
+        {
+            hedef = sonraki_tlm;
+        }
+        simdi = simdi_ms();
+        {
+            uint64_t const kalan = (hedef > simdi) ? (hedef - simdi) : 0U;
+
+            bekleme.tv_sec = (long)(kalan / 1000U);
+            bekleme.tv_usec = (long)((kalan % 1000U) * 1000U);
+        }
 
         FD_ZERO(&okuma);
         FD_SET(dinleyici, &okuma);
@@ -193,7 +475,7 @@ int main(int argc, char **argv)
                 }
             }
         }
-        if (select((int)en_buyuk + 1, &okuma, NULL, NULL, NULL) < 0)
+        if (select((int)en_buyuk + 1, &okuma, NULL, NULL, &bekleme) < 0)
         {
             break;
         }

@@ -10,6 +10,13 @@
  * modbus_adu_bul() tam ADU'yu ayirir. Her ADU bir jeton harcar (policer);
  * jeton yoksa istek islenmez, exception 06 doner.
  *
+ * F3: her istekten sonra ayar degisiklikleri uygulanir:
+ *  - ESTOP_ENGAGE: SysEvents ESTOP biti kurulur ve otobuse E-STOP (7F,
+ *    DST FF) yazilir (F5'te bu is Safety gorevine gecer),
+ *  - RNG_SEED: yazilan tohum filonun tohumundan farkliysa filo yeniden
+ *    uretilir (0: donanim RNG); register her zaman kullanilan tohumu okur,
+ *  - TELEMETRY_ENABLE ve TELEM_PERIOD_MS NetTx'e verilir.
+ *
  * HNG-R-01: sonsuz bekleme yok (select 1 s, alma DONTWAIT, gonderme 10 ms).
  * HNG-R-02: gorev statik; soketler ve select kumesi Plus-TCP'nin heap'inden
  * (dinamik bellek yalnizca Plus-TCP icin acik).
@@ -25,6 +32,8 @@
 #include "regmap.h"
 #include "policer.h"
 #include "filo.h"
+#include "bus_router.h"
+#include "sys_olaylar.h"
 
 #include <string.h>
 
@@ -63,6 +72,12 @@ static kova_t            kova;
 static regmap_goruntu_t  goruntu;
 static regmap_ayarlar_t  ayarlar;
 static uint16_t          sistem_durumu = HNG_SISTEM_INIT;
+
+static uint8_t           estop_yayinlandi;
+static uint16_t          estop_sira;
+/* NetTx okur; yalnizca ModbusSrv yazar (8/16 bit: tek komutta okunur). */
+static volatile uint8_t  tlm_acik;
+static volatile uint16_t tlm_periyot_ms;
 
 /* ------------------------------------------------------------------------- */
 /* Register goruntusu                                                         */
@@ -103,12 +118,45 @@ static void goruntu_guncelle(void)
     {
         /* F5'te depo modu maskesi de eklenecek (safety/caps). */
         goruntu.etkin_yetenek[k] = (uint16_t)(goruntu.robotlar[k].caps & goruntu.robotlar[k].caps_override);
-        goruntu.hb_yasi_ms[k] = 0U;     /* F3: heartbeat yazilimsal zamanlayicilari */
+        goruntu.hb_yasi_ms[k] = filo_hb_yasi(k);
     }
 
     g_modbus.sistem_durumu = sistem_durumu;
     /* Soketler ve TCP akis tamponlari heap'ten: kart testinde Live Watch ile izlenir. */
     g_modbus.en_az_bos_heap = (uint32_t)xPortGetMinimumEverFreeHeapSize();
+}
+
+/* E-STOP bir kez yayinlanir; BusQueue doluysa sonraki turda tekrar denenir. */
+static void estop_yayini(void)
+{
+    if ((ayarlar.estop_istendi != 0U) && (estop_yayinlandi == 0U))
+    {
+        bus_mesaj_t m;
+
+        /* Once bayrak: robotlar en gec bir sonraki 50 ms adiminda durur.
+         * Mesaj robotlari hemen uyandirir ve 5002'de gorunur. */
+        sys_olay_kur(SYS_OLAY_ESTOP);
+        bus_estop_hazirla(&m, estop_sira);
+        if (bus_gonder(&m) != 0U)
+        {
+            estop_sira++;
+            estop_yayinlandi = 1U;
+        }
+    }
+}
+
+/* Islenen istegin ayar degisikliklerini uygular. */
+static void ayarlari_uygula(void)
+{
+    if (ayarlar.rng_tohumu != filo_tohumu())
+    {
+        filo_yeniden_uret(ayarlar.rng_tohumu);
+        ayarlar.rng_tohumu = filo_tohumu();
+        g_modbus.filo_uretimi++;
+    }
+    tlm_acik = ayarlar.telemetri_acik;
+    tlm_periyot_ms = ayarlar.telem_periyot_ms;
+    estop_yayini();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -235,7 +283,9 @@ static uint32_t adulari_isle(istemci_t *c)
             size_t cevap_boyu;
 
             goruntu_guncelle();
+            ayarlar.rng_tohumu = filo_tohumu();     /* RNG_SEED okumasi */
             cevap_boyu = modbus_isle(c->tampon, adu_boyu, cevap, &baglam, (izin != 0) ? 0 : 1);
+            ayarlari_uygula();
             goruntu_guncelle();     /* E-STOP coil'i yazildiysa durum hemen gorunsun */
 
             g_modbus.istek++;
@@ -344,6 +394,7 @@ static void modbus_gorevi(void *parametre)
         }
 
         (void)FreeRTOS_select(kume, bekleme);
+        estop_yayini();
 
         /* accept() beklemez (RCVTIMEO 0): her uyanista bekleyenler alinir.
          * Iki baglanti ayni anda gelirse dinleyicinin READ olayi tek kez
@@ -378,6 +429,9 @@ void modbus_srv_init(uint16_t son_reset)
     }
 
     regmap_ayarlar_varsayilan(&ayarlar);
+    ayarlar.rng_tohumu = filo_tohumu();     /* filo_baslat'tan sonra */
+    tlm_acik = ayarlar.telemetri_acik;
+    tlm_periyot_ms = ayarlar.telem_periyot_ms;
     (void)memset(&goruntu, 0, sizeof(goruntu));
     goruntu.son_reset = son_reset;
     /* SESSION_ID: her acilista yeni (F7: nonce'un ilk 7 bayti buradan). */
@@ -389,6 +443,15 @@ void modbus_srv_init(uint16_t son_reset)
     modbus_gorevi_h = xTaskCreateStatic(modbus_gorevi, "ModbusSrv", YIGIN_MODBUS, NULL,
                                         ONCELIK_MODBUS, modbus_yigini, &modbus_tcb);
     configASSERT(modbus_gorevi_h != NULL);
+}
+
+void modbus_srv_telemetri_ayari(uint8_t *acik, uint16_t *periyot_ms)
+{
+    if ((acik != NULL) && (periyot_ms != NULL))
+    {
+        *acik = tlm_acik;
+        *periyot_ms = tlm_periyot_ms;
+    }
 }
 
 void modbus_srv_ag_hazir(void)
