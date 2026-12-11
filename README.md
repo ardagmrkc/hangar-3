@@ -24,7 +24,7 @@ F0 donanımı:
 |---|---|---|
 | F0 | 1000 ping kayıpsız, UDP echo çalışıyor | **Geçti** (11.12.2026, kartta): `ping_test.py` 1000/1000; `udp_echo_test.py -n 1000 -s 1472` 1000/1000, RTT 0,5–1,0 ms |
 | F1 | CI yeşil, CRC test vektörü geçiyor | **Geçti** (11.12.2026): GitHub Actions'taki ilk çalışmada üç iş de başarılı (host testleri ASan + UBSan ile, kapsama, cppcheck); `0x29B1` vektörü ve dokümandaki E-STOP çerçevesi testlerde |
-| F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Kartta denenecek** (aşağıda "Kart testi" ve "Wireshark ile kabul"). PC simülatöründe (firmware'in aynı Modbus kodu): `modbus_test.py --hiz --estop` 42/42, NUnit 33/33, tshark'ta FC03/04/16 ve exception'lar hatasız ayrıştı. Firmware IAR'da 0 hata / 0 uyarı |
+| F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Geçti** (11.12.2026, kartta): `modbus_test.py` 36/36, `--hiz` 39/39; Wireshark'ta FC03/04/16 doğru ayrıştı, 12 bilinçli hatalı isteğin 12'si doğru exception koduyla döndü, hatalı paket yok; GUI v0 27 dakikada 43.359 isteği exception'sız okudu (ayrıntılar: "Kartta alınan sonuçlar") |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -273,6 +273,15 @@ Kaydedilmiş bir yakalamayı (ör. `f2.pcapng`) komut satırından da çözebili
 ```powershell
 & "C:\Program Files\Wireshark\tshark.exe" -r f2.pcapng -Y "modbus.func_code == 16" -V
 ```
+
+### Kartta alınan sonuçlar (11.12.2026)
+
+| Test | Sonuç |
+|---|---|
+| `modbus_test.py` | 36/36; 200 istekte RTT en az 0,29 / medyan 0,51 / en çok 1,20 ms |
+| `modbus_test.py --hiz` | 39/39; 300 isteklik selde 26 istek işlendi, 274'ü exception 06 aldı, `NET_POLICED_DROPS` 0 → 274 |
+| Wireshark (745 paket) | FC01, 02, 03, 04, 05, 06, 16 doğru ayrıştı; `_ws.malformed` 0. Betiğin bilerek gönderdiği 12 hatalı isteğin hepsi beklenen kodu aldı (03 ×4, 02 ×5, 01 ×2, 0B ×1). FC16 isteğinde Protocol Identifier 0, Unit Identifier 1, 4 register (250, 3, 0xCAFE, 0xF00D). Tek segmentteki 3 istek 3 ayrı cevap aldı. Tek uyarı: kartın üçüncü istemciye gönderdiği RST (Windows iki kez daha denediği için 3 tane) |
+| GUI v0 | 27 dakika kesintisiz: 43.359 istek (~27 istek/s), 0 exception, FC04 0–21 gecikmesi 0,30 ms; 15 robot; en az boş ağ tamponu 19 / 24. Kart resetlenince kendiliğinden yeniden bağlandı, `SESSION_ID` değişimini ve PIN reset nedenini gösterdi |
 
 ### PC simülatörü (kartsız)
 
