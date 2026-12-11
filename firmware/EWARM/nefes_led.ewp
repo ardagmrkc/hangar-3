@@ -357,6 +357,9 @@
                     <name>CCIncludePath2</name>
                     <state>$PROJ_DIR$\..\Core\Inc</state>
                     <state>$PROJ_DIR$\..\App\proto</state>
+                    <state>$PROJ_DIR$\..\App\fleet</state>
+                    <state>$PROJ_DIR$\..\App\net</state>
+                    <state>$PROJ_DIR$\..\App\diag</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\STM32H7xx_HAL_Driver\Inc</state>
@@ -1491,6 +1494,9 @@
                     <name>CCIncludePath2</name>
                     <state>$PROJ_DIR$\..\Core\Inc</state>
                     <state>$PROJ_DIR$\..\App\proto</state>
+                    <state>$PROJ_DIR$\..\App\fleet</state>
+                    <state>$PROJ_DIR$\..\App\net</state>
+                    <state>$PROJ_DIR$\..\App\diag</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\STM32H7xx_HAL_Driver\Inc</state>
@@ -2286,6 +2292,60 @@
             </file>
             <file>
                 <name>$PROJ_DIR$\..\App\proto\hangar_types.h</name>
+            </file>
+        </group>
+        <group>
+            <name>diag</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\reset_nedeni.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\reset_nedeni.h</name>
+            </file>
+        </group>
+        <group>
+            <name>fleet</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\filo.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\filo.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\fleet_gen.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\fleet_gen.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\robot.h</name>
+            </file>
+        </group>
+        <group>
+            <name>net</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\modbus_pdu.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\modbus_pdu.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\modbus_srv.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\modbus_srv.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\policer.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\policer.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\regmap.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\net\regmap.h</name>
             </file>
         </group>
     </group>

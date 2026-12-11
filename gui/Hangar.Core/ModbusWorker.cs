@@ -1,0 +1,399 @@
+using System.Diagnostics;
+using System.Threading.Channels;
+
+namespace Hangar.Core;
+
+public enum BaglantiDurumu
+{
+    Kesik,
+    Baglaniyor,
+    Bagli,
+    Bekliyor,
+}
+
+/// <summary>Arayuze gonderilen anlik goruntu. Degismez; her turda yenisi uretilir.</summary>
+public sealed record Anlik(
+    BaglantiDurumu Durum,
+    string Hedef,
+    SistemBilgisi? Sistem,
+    IReadOnlyList<RobotKaydi> Robotlar,
+    IReadOnlyList<ushort>? Ayarlar,
+    IReadOnlyList<bool>? Coiller,
+    IReadOnlyList<bool>? DiscreteGirisler,
+    IReadOnlyList<ushort>? ArizaKaydi,
+    IReadOnlyList<ushort>? ZamanlamaTablosu,
+    long IstekSayisi,
+    long IstisnaSayisi,
+    int YenidenBaglanmaSayisi,
+    int OturumDegisimSayisi,
+    double SonGecikmeMs,
+    string? SonHata,
+    long SonrakiDenemeMs);
+
+/// <summary>Arayuzden karta yazma istekleri.</summary>
+public abstract record ModbusKomut
+{
+    /// <summary>E-STOP (coil 0 = 1). Sifresiz (HNG-S-02); Modbus'tan kaldirilamaz.</summary>
+    public static ModbusKomut EstopKur { get; } = new CoilYazKomutu(Icd.CoilEstopEngage, true);
+}
+
+public sealed record CoilYazKomutu(int Adres, bool Deger) : ModbusKomut;
+
+public sealed record HoldingYazKomutu(int Adres, IReadOnlyList<ushort> Degerler) : ModbusKomut;
+
+/// <summary>
+/// Karta tek erisim noktasi. EasyModbus ModbusClient thread-safe olmadigi icin
+/// baglantiyi yalnizca bu sinifin gorevi kullanir:
+///  - 5 Hz: sistem blogu (1 istek) + robot bloklari (3 istek)
+///  - 1 Hz: holding 0-3, coil'ler, discrete input'lar, ariza kaydi, zamanlama
+///    tablosu (5 istek); toplam ~25 istek/s (kartin siniri 100/s)
+///  - yazma komutlari Channel uzerinden gelir, okumalardan once islenir;
+///    ardindan yalnizca etkiledigi register'lar okunur (coil: 3, ayar: 1 istek),
+///    boylece art arda komutlar kartin 20 isteklik patlama payini asmaz
+///  - yavas okumalar hizli okumalardan 100 ms kaydirilir (istekler yigilmasin)
+///  - baglanti koparsa ustel geri cekilmeyle (0,5-1-2-4-8 s) yeniden baglanir
+///    ve SESSION_ID'yi yeniden okur; degistiyse kart yeniden baslamistir.
+/// Arayuz guncellemesi IProgress ile (WinForms'ta Progress UI thread'ine tasir).
+/// </summary>
+public sealed class ModbusWorker : IAsyncDisposable
+{
+    public const int HizliPeriyotMs = 200;
+    public const int YavasPeriyotMs = 1000;
+    public const int YavasKaymaMs = 100;
+    public const int IlkBeklemeMs = 500;
+    public const int AzamiBeklemeMs = 8000;
+    public const int ZamanAsimiMs = 1000;
+    public const int KuyrukBoyu = 16;
+
+    private readonly IModbusBaglanti baglanti;
+    private readonly string ip;
+    private readonly int port;
+    private readonly IProgress<Anlik> ilerleme;
+    private readonly Channel<(ModbusKomut Komut, TaskCompletionSource<string?> Sonuc)> kanal =
+        Channel.CreateBounded<(ModbusKomut, TaskCompletionSource<string?>)>(
+            new BoundedChannelOptions(KuyrukBoyu) { SingleReader = true });
+
+    private readonly CancellationTokenSource iptal = new();
+    private readonly ushort[] robotAlani = new ushort[Icd.InRobotBoyu];
+    private Task? gorev;
+    private bool kapandi;
+
+    private BaglantiDurumu durum = BaglantiDurumu.Kesik;
+    private SistemBilgisi? sistem;
+    private RobotKaydi[] robotlar = [];
+    private ushort[]? ayarlar;
+    private bool[]? coiller;
+    private bool[]? girisler;
+    private ushort[]? arizaKaydi;
+    private ushort[]? zamanlama;
+    private ulong? oturum;
+    private long istekSayisi;
+    private long istisnaSayisi;
+    private int baglantiSayisi;
+    private int oturumDegisimi;
+    private double sonGecikmeMs;
+    private string? sonHata;
+
+    private long bekleme = IlkBeklemeMs;
+    private long sonrakiDeneme;
+    private long sonrakiHizli;
+    private long sonrakiYavas;
+    private long simdikiZaman;
+
+    public ModbusWorker(IModbusBaglanti baglanti, string ip, int port, IProgress<Anlik> ilerleme)
+    {
+        this.baglanti = baglanti ?? throw new ArgumentNullException(nameof(baglanti));
+        this.ip = ip ?? throw new ArgumentNullException(nameof(ip));
+        this.port = port;
+        this.ilerleme = ilerleme ?? throw new ArgumentNullException(nameof(ilerleme));
+    }
+
+    public string Hedef => $"{ip}:{port}";
+
+    /// <summary>Arka plan gorevini baslatir (bir kez).</summary>
+    public void Baslat()
+    {
+        gorev ??= Task.Run(() => DonguAsync(iptal.Token));
+    }
+
+    /// <summary>
+    /// Yazma komutunu kuyruga koyar. Sonuc: null = kart kabul etti, aksi halde
+    /// hata metni (ornek: exception 03, baglanti yok).
+    /// </summary>
+    public Task<string?> Calistir(ModbusKomut komut)
+    {
+        ArgumentNullException.ThrowIfNull(komut);
+        TaskCompletionSource<string?> sonuc = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!kanal.Writer.TryWrite((komut, sonuc)))
+        {
+            sonuc.SetResult("Komut kuyruğu dolu");
+        }
+        return sonuc.Task;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (kapandi)
+        {
+            return;
+        }
+        kapandi = true;
+        await iptal.CancelAsync().ConfigureAwait(false);
+        if (gorev is not null)
+        {
+            await gorev.ConfigureAwait(false);
+        }
+        baglanti.Kes();
+        durum = BaglantiDurumu.Kesik;
+        KomutlariReddet("Bağlantı kapatıldı");
+        Yayinla();
+        iptal.Dispose();
+    }
+
+    /// <summary>Bir sonraki isin zamani (ms); dongu o ana kadar uyur.</summary>
+    internal long SonrakiIs =>
+        durum == BaglantiDurumu.Bagli ? Math.Min(sonrakiHizli, sonrakiYavas) : sonrakiDeneme;
+
+    /// <summary>
+    /// Bir tur: gerekiyorsa baglan, bekleyen komutlari isle, zamani gelen
+    /// okumalari yap, goruntuyu yayinla. Testler zamani kendisi verir.
+    /// </summary>
+    internal void Tur(long simdi)
+    {
+        simdikiZaman = simdi;
+        if (durum != BaglantiDurumu.Bagli)
+        {
+            KomutlariReddet("Karta bağlı değil");
+            if (simdi < sonrakiDeneme)
+            {
+                return;
+            }
+            BaglanmayiDene(simdi);
+            if (durum != BaglantiDurumu.Bagli)
+            {
+                Yayinla();
+                return;
+            }
+        }
+
+        try
+        {
+            KomutlariIsle();
+            if (simdi >= sonrakiHizli)
+            {
+                sonrakiHizli = Sonraki(sonrakiHizli, HizliPeriyotMs, simdi);
+                HizliOku();
+            }
+            if (simdi >= sonrakiYavas)
+            {
+                sonrakiYavas = Sonraki(sonrakiYavas, YavasPeriyotMs, simdi);
+                YavasOku();
+            }
+        }
+#pragma warning disable CA1031 // Gorev hicbir hatada olmemeli: her hata baglanti kopmasi sayilir.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            BaglantiKoptu(simdi, e.Message);
+        }
+        Yayinla();
+    }
+
+    private async Task DonguAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            Tur(Environment.TickCount64);
+            long bekle = Math.Clamp(SonrakiIs - Environment.TickCount64, 0, HizliPeriyotMs);
+            if (bekle > 0)
+            {
+                await BekleAsync(bekle, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Sure dolana veya komut gelene kadar bekler (E-STOP beklemesin).</summary>
+    private async Task BekleAsync(long ms, CancellationToken ct)
+    {
+        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task komut = kanal.Reader.WaitToReadAsync(cts.Token).AsTask();
+        Task sure = Task.Delay(TimeSpan.FromMilliseconds(ms), cts.Token);
+        await Task.WhenAny(komut, sure).ConfigureAwait(false);
+        await cts.CancelAsync().ConfigureAwait(false);
+    }
+
+    private static long Sonraki(long planli, long periyot, long simdi)
+    {
+        long n = planli + periyot;
+        return n <= simdi ? simdi + periyot : n;
+    }
+
+    private void BaglanmayiDene(long simdi)
+    {
+        durum = BaglantiDurumu.Baglaniyor;
+        Yayinla();
+        try
+        {
+            baglanti.Baglan(ip, port, ZamanAsimiMs);
+            durum = BaglantiDurumu.Bagli;
+            bekleme = IlkBeklemeMs;
+            sonHata = null;
+            baglantiSayisi++;
+            sonrakiHizli = simdi;
+            sonrakiYavas = simdi + YavasKaymaMs;
+            // Dokuman: yeniden baglaninca once SESSION_ID okunur.
+            SistemOku();
+        }
+#pragma warning disable CA1031 // Baglanamamak normal bir durum: bekleyip yeniden denenir.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            BaglantiKoptu(simdi, e.Message);
+        }
+    }
+
+    private void BaglantiKoptu(long simdi, string neden)
+    {
+        baglanti.Kes();
+        durum = BaglantiDurumu.Bekliyor;
+        sonHata = neden;
+        sonrakiDeneme = simdi + bekleme;
+        bekleme = Math.Min(bekleme * 2, AzamiBeklemeMs);
+    }
+
+    private void KomutlariIsle()
+    {
+        while (kanal.Reader.TryRead(out (ModbusKomut Komut, TaskCompletionSource<string?> Sonuc) is_))
+        {
+            istekSayisi++;
+            try
+            {
+                switch (is_.Komut)
+                {
+                    case CoilYazKomutu c:
+                        baglanti.CoilYaz(c.Adres, c.Deger);
+                        is_.Sonuc.TrySetResult(null);
+                        // E-STOP'un etkisi (SYSTEM_STATE, ESTOP_ACTIVE) hemen gorunsun.
+                        SistemOku();
+                        coiller = Istek(b => b.CoilOku(0, Icd.CoilSayisi)) ?? coiller;
+                        girisler = Istek(b => b.DiscreteOku(0, Icd.DiSayisi)) ?? girisler;
+                        break;
+                    case HoldingYazKomutu h:
+                        baglanti.HoldingYaz(h.Adres, h.Degerler);
+                        is_.Sonuc.TrySetResult(null);
+                        ayarlar = Istek(b => b.HoldingOku(0, Icd.HrSayisi)) ?? ayarlar;
+                        break;
+                    default:
+                        throw new NotSupportedException(is_.Komut.GetType().Name);
+                }
+            }
+            catch (ModbusIstisnasi e)
+            {
+                istisnaSayisi++;
+                sonHata = e.Message;
+                is_.Sonuc.TrySetResult(e.Message);
+            }
+            catch (Exception e)
+            {
+                is_.Sonuc.TrySetResult($"Gönderilemedi: {e.Message}");
+                throw;
+            }
+        }
+    }
+
+    private void KomutlariReddet(string neden)
+    {
+        while (kanal.Reader.TryRead(out (ModbusKomut Komut, TaskCompletionSource<string?> Sonuc) is_))
+        {
+            is_.Sonuc.TrySetResult(neden);
+        }
+    }
+
+    private T? Istek<T>(Func<IModbusBaglanti, T> islem) where T : class
+    {
+        istekSayisi++;
+        try
+        {
+            return islem(baglanti);
+        }
+        catch (ModbusIstisnasi e)
+        {
+            istisnaSayisi++;
+            sonHata = e.Message;
+            return null;
+        }
+    }
+
+    private void HizliOku()
+    {
+        SistemOku();
+
+        // Uc parca da gelirse tablo guncellenir (yarim tablo gosterilmez).
+        ushort[] yeni = new ushort[Icd.InRobotBoyu];
+        bool tamam = true;
+        foreach ((int adres, int adet) in Icd.RobotOkumalari)
+        {
+            ushort[]? parca = Istek(b => b.InputOku(adres, adet));
+            if (parca is null)
+            {
+                tamam = false;
+                break;
+            }
+            Array.Copy(parca, 0, yeni, adres - Icd.InRobotTaban, adet);
+        }
+        if (tamam)
+        {
+            Array.Copy(yeni, robotAlani, robotAlani.Length);
+        }
+        robotlar = Cozucu.Robotlar(robotAlani, sistem?.RobotSayisi ?? 0);
+    }
+
+    private void YavasOku()
+    {
+        ayarlar = Istek(b => b.HoldingOku(0, Icd.HrSayisi)) ?? ayarlar;
+        coiller = Istek(b => b.CoilOku(0, Icd.CoilSayisi)) ?? coiller;
+        girisler = Istek(b => b.DiscreteOku(0, Icd.DiSayisi)) ?? girisler;
+        arizaKaydi = Istek(b => b.InputOku(Icd.InFaultRecord, Icd.InFaultRecordBoyu)) ?? arizaKaydi;
+        zamanlama = Istek(b => b.InputOku(Icd.InTimingTable, Icd.InTimingTableBoyu)) ?? zamanlama;
+    }
+
+    /// <summary>Sistem blogu (0-21, tek istek); SESSION_ID degisimini de denetler.</summary>
+    private void SistemOku()
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        ushort[]? s = Istek(b => b.InputOku(0, Icd.InSistemBoyu));
+        if (s is null)
+        {
+            return;
+        }
+        sonGecikmeMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        sistem = Cozucu.Sistem(s);
+        if (oturum.HasValue && (oturum.Value != sistem.OturumKimligi))
+        {
+            oturumDegisimi++;
+            sonHata = "Kart yeniden başlamış: SESSION_ID değişti";
+        }
+        oturum = sistem.OturumKimligi;
+    }
+
+    private void Yayinla()
+    {
+        ilerleme.Report(new Anlik(
+            Durum: durum,
+            Hedef: Hedef,
+            Sistem: sistem,
+            Robotlar: robotlar,
+            Ayarlar: ayarlar,
+            Coiller: coiller,
+            DiscreteGirisler: girisler,
+            ArizaKaydi: arizaKaydi,
+            ZamanlamaTablosu: zamanlama,
+            IstekSayisi: istekSayisi,
+            IstisnaSayisi: istisnaSayisi,
+            YenidenBaglanmaSayisi: Math.Max(0, baglantiSayisi - 1),
+            OturumDegisimSayisi: oturumDegisimi,
+            SonGecikmeMs: sonGecikmeMs,
+            SonHata: sonHata,
+            SonrakiDenemeMs: durum == BaglantiDurumu.Bekliyor ? Math.Max(0, sonrakiDeneme - simdikiZaman) : 0));
+    }
+}

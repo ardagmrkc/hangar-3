@@ -1,4 +1,4 @@
-/* HANGAR-3 firmware - F0 "Ag temeli" (NUCLEO-H753ZI)
+/* HANGAR-3 firmware - F0 "Ag temeli" + F2 "Modbus sunucusu" (NUCLEO-H753ZI)
  *
  * - Cekirdek 480 MHz (LDO, VOS0, PLL1 <- HSE 8 MHz bypass), bkz. system_clock.c
  * - Bellek haritasi + MPU (NULL korumasi, arka plan korumasi, SRAM1 DMA
@@ -10,6 +10,9 @@
  *   MAC 02:48:4E:47:00:01, ping cevabi, (debug) UDP 5000 echo;
  *   bkz. ag.c, udp_echo.c, FreeRTOSIPConfig.h
  * - Kart LED'leri 1 Hz "nefes" (1 kHz PWM): yasam belirtisi; bkz. nefes_led.c
+ * - F2: Modbus TCP sunucusu (port 502, Unit ID 1, en fazla 2 istemci) ve
+ *   register haritasi (ICD); acilista 12-16 robotluk filo uretilir.
+ *   bkz. App/net/modbus_srv.c, App/net/regmap.h, App/fleet/fleet_gen.c
  *
  * F0 kabul kapisi: "ping -n 1000 192.168.10.2" kayipsiz ve
  * tools/udp_echo_test.py basarili (bkz. README).
@@ -24,6 +27,9 @@
 #include "nefes_led.h"
 #include "ag.h"
 #include "udp_echo.h"
+#include "modbus_srv.h"
+#include "filo.h"
+#include "reset_nedeni.h"
 
 /* 1: PC9 pininden SYSCLK / 15 = 32 MHz cikar (480 MHz'i osiloskopla dogrulamak icin).
  * 0: PC9'a dokunulmaz. */
@@ -47,8 +53,27 @@ static void fault_ayrimini_ac(void)
     __ISB();
 }
 
+/* RCC_RSR bayraklari resetler boyunca birikir: acilista bir kez okunup
+ * RMVF ile temizlenir. reset_nedeni.h bit konumlarini kendisi tanimlar
+ * (PC'de test edilsin diye); burada CMSIS ile ayni olduklari denetlenir. */
+#if (RSR_SFTRSTF != RCC_RSR_SFTRSTF) || (RSR_PINRSTF != RCC_RSR_PINRSTF) || \
+    (RSR_PORRSTF != RCC_RSR_PORRSTF) || (RSR_BORRSTF != RCC_RSR_BORRSTF) || \
+    (RSR_IWDG1RSTF != RCC_RSR_IWDG1RSTF) || (RSR_WWDG1RSTF != RCC_RSR_WWDG1RSTF)
+#error "reset_nedeni.h bit konumlari RCC_RSR ile uyusmuyor"
+#endif
+
+static uint16_t reset_nedenini_al(void)
+{
+    uint32_t const rsr = RCC->RSR;
+
+    RCC->RSR |= RCC_RSR_RMVF;
+    return reset_nedeni_coz(rsr);
+}
+
 int main(void)
 {
+    uint16_t const son_reset = reset_nedenini_al();
+
     g_saat_kaynagi = system_clock_config();
 
 #if MCO2_CIKISI_AKTIF
@@ -70,8 +95,10 @@ int main(void)
     /* Butun gorevler zamanlayicidan once, statik olusturulur (HNG-R-02).
      * IP ve EMAC gorevlerini Plus-TCP olusturur. */
     nefes_led_init();
-    ag_init();
+    ag_init();                      /* donanim RNG de burada acilir */
+    filo_baslat(0U);                /* tohum: donanim RNG (HNG-F-01) */
     udp_echo_init();
+    modbus_srv_init(son_reset);
 
     /* Zamanlayiciyi baslat: SysTick 1 kHz, SVC/PendSV FreeRTOS'a gecer.
      * Basarili olursa buraya hic donulmez. */

@@ -2,7 +2,7 @@
  *
  * - Statik IPv4 ve sabit MAC: ag.h (tasarim dokumani "Ag kurulumu").
  * - Rastgele sayi: donanim RNG (HSI48 saatiyle). UDP kaynak portu, IP kimlik
- *   alani ve (F2'de) TCP baslangic sira numarasi icin kullanilir.
+ *   alani, TCP baslangic sira numarasi, filo tohumu ve SESSION_ID icin.
  * - EMAC gorevinin onceligi surucu olusturur olusturmaz 12'den 11'e indirilir
  *   (gorev_tablosu.h, ONCELIK_EMAC notu).
  * - Ag olaylari (hazir / koptu) g_ag_durumu'na islenir; F5'te Logger'a
@@ -15,6 +15,7 @@
 #include "gorev_tablosu.h"
 #include "ag.h"
 #include "udp_echo.h"
+#include "modbus_srv.h"
 #include <string.h>
 
 /* STM32 NetworkInterface.c icinde tanimli; Plus-TCP basliklarinda bildirimi yok. */
@@ -96,6 +97,26 @@ BaseType_t xApplicationGetRandomNumber(uint32_t *pulNumber)
     }
 
     return sonuc;
+}
+
+/* Plus-TCP istegi (ipconfigUSE_TCP = 1): yeni bir TCP baglantisinin baslangic
+ * sira numarasi (ISN). RFC 6528 tahmin edilmesi zor bir deger ister; donanim
+ * RNG'nin ciktisi dogrudan kullanilir. 0 donerse yigin baglantiyi kurmaz. */
+uint32_t ulApplicationGetNextSequenceNumber(uint32_t ulSourceAddress, uint16_t usSourcePort,
+                                            uint32_t ulDestinationAddress, uint16_t usDestinationPort)
+{
+    uint32_t isn = 0U;
+
+    (void)ulSourceAddress;
+    (void)usSourcePort;
+    (void)ulDestinationAddress;
+    (void)usDestinationPort;
+
+    if (xApplicationGetRandomNumber(&isn) == pdFALSE)
+    {
+        isn = 0U;
+    }
+    return isn;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -185,6 +206,7 @@ void vApplicationIPNetworkEventHook_Multi(eIPCallbackEvent_t eNetworkEvent,
         g_ag_durumu.ayakta_sayisi++;
 
         udp_echo_ag_hazir();
+        modbus_srv_ag_hazir();
     }
     else
     {

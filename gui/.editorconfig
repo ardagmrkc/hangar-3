@@ -1,0 +1,22 @@
+# HANGAR-3 GUI kod stili. Analizorler "latest-recommended" seviyesinde ve
+# uyarilar hata sayilir (Directory.Build.props); asagidakiler bilerek kapali.
+root = true
+
+[*.cs]
+charset = utf-8
+indent_style = space
+indent_size = 4
+end_of_line = lf
+insert_final_newline = true
+
+# Proje Turkce adlandirma kullanir (firmware ile ayni adlar): istisna
+# siniflari "...Exception" yerine ModbusIstisnasi / BaglantiHatasi.
+dotnet_diagnostic.CA1710.severity = none
+
+[Hangar.Tests/**.cs]
+# Test adlari cumle gibi okunur: Mesgul_06_baglantiyi_koparmaz
+dotnet_diagnostic.CA1707.severity = none
+# NUnit fixture alanlarini [TearDown] / [OneTimeTearDown] kapatir.
+dotnet_diagnostic.CA1001.severity = none
+# Beklenen degerler satir icinde dizi olarak yazilir (okunurluk).
+dotnet_diagnostic.CA1861.severity = none

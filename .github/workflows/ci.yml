@@ -1,7 +1,8 @@
-# HANGAR-3 CI: her push ve pull request'te host birim testleri, kapsama ve
-# statik analiz. Firmware IAR ile derlendigi icin burada derlenmez (IAR
-# GitHub sunucularinda yok); karta giden donanimdan bagimsiz kod
-# (firmware/App) burada GCC ile derlenip test edilir.
+# HANGAR-3 CI: her push ve pull request'te host birim testleri, kapsama,
+# statik analiz ve (F2) Modbus simulatoru + GUI testleri. Firmware IAR ile
+# derlendigi icin burada derlenmez (IAR GitHub sunucularinda yok); karta
+# giden donanimdan bagimsiz kod (firmware/App) burada GCC ile derlenip test
+# edilir.
 
 name: CI
 
@@ -76,12 +77,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cppcheck
 
       # Hata ve uyari sinifi bulgular CI'i kirmizi yapar.
+      # modbus_srv.c ve filo.c FreeRTOS / Plus-TCP'ye baglidir (basliklari
+      # burada yok); onlar disarida birakilir, IAR derlemesi denetler.
       - name: cppcheck (engelleyici)
         run: |
           cppcheck --version
           cppcheck --std=c11 --enable=warning,portability --error-exitcode=1 \
                    --inline-suppr --suppress=missingIncludeSystem \
-                   -I firmware/App/proto firmware/App
+                   -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
+                   -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
+                   firmware/App
 
       # MISRA C:2012 eklentisi su an yalnizca rapor uretir. Sapmalar
       # docs/misra-deviations.md'ye gerekceleriyle yazildiktan sonra bu adim
@@ -91,7 +96,9 @@ jobs:
           mkdir -p build/rapor
           cppcheck --std=c11 --enable=style,performance --addon=misra \
                    --inline-suppr --suppress=missingIncludeSystem \
-                   -I firmware/App/proto firmware/App 2> build/rapor/cppcheck-misra.txt || true
+                   -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
+                   -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
+                   firmware/App 2> build/rapor/cppcheck-misra.txt || true
           echo "Bulgu sayisi: $(grep -c '\]$' build/rapor/cppcheck-misra.txt || true)"
           cat build/rapor/cppcheck-misra.txt
 
@@ -100,5 +107,57 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: statik-analiz-raporu
+          path: build/rapor/
+          if-no-files-found: ignore
+
+  modbus-ve-gui:
+    name: Modbus simulatoru + GUI (.NET 10)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Araclari kur
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # Firmware'in Modbus kodu (regmap, modbus_pdu, policer, fleet_gen) PC'de
+      # bir TCP sunucusunun arkasinda; ASan + UBSan ile gercek trafik altinda.
+      - name: Modbus simulatorunu derle (ASan + UBSan)
+        run: |
+          cmake -S tests/host -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug -DHNG_SANITIZE=ON
+          cmake --build build/host --target modbus_sim
+
+      - name: Modbus kabul testi (tools/modbus_test.py, simulatore karsi)
+        run: |
+          build/host/modbus_sim 1502 12345 > build/sim.log 2>&1 &
+          SIM=$!
+          for i in $(seq 1 50); do grep -q hazir build/sim.log && break; sleep 0.1; done
+          cat build/sim.log
+          python3 tools/modbus_test.py --ip 127.0.0.1 --port 1502 --hiz --estop
+          kill "$SIM"
+
+      # packages.lock.json disinda bir paket / surum / icerik gelirse durur.
+      - name: NuGet paketleri (kilitli mod)
+        run: dotnet restore gui/Hangar.slnx --locked-mode
+
+      - name: Derle (uyarilar hata; WinForms projesi de derlenir)
+        run: dotnet build gui/Hangar.slnx --no-restore -c Release
+
+      - name: NUnit testleri (birim + simulator; HIL kart ister, atlanir)
+        env:
+          HANGAR_SIM: ${{ github.workspace }}/build/host/modbus_sim
+        run: >
+          dotnet test gui/Hangar.slnx --no-build -c Release
+          --filter "TestCategory!=HIL"
+          --logger "trx;LogFileName=nunit.trx" --results-directory build/rapor
+
+      - name: Test raporunu sakla
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-test-raporu
           path: build/rapor/
           if-no-files-found: ignore

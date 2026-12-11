@@ -87,4 +87,68 @@
 #define HNG_BAYRAK_AUTH         0x01U   /* bit0: cercevenin sonunda GMAC etiketi var */
 #define HNG_BAYRAK_ACK_REQ      0x02U   /* bit1: alici ACK gondermeli */
 
+/* ---- Durum kodlari (ICD) -------------------------------------------------
+ * Dokuman bu alanlarin adlarini verir ama sayisal degerlerini vermez;
+ * degerler burada sabitlenir ve docs/icd.md ile GUI (Hangar.Core) ayni
+ * degerleri kullanir. Modbus register'larinda ve UDP yukunde boyle gecer. */
+
+/* Robot tipleri (robot_t.type) - dokuman "Robot tipleri" tablosu */
+#define HNG_ROBOT_GEZGIN        0U
+#define HNG_ROBOT_TASIYICI      1U
+#define HNG_ROBOT_AGIR          2U      /* AGIR TASIYICI */
+#define HNG_ROBOT_HAZMAT        3U
+#define HNG_ROBOT_SAYIM         4U      /* drone */
+#define HNG_ROBOT_KONTROL       5U      /* sabit */
+#define HNG_ROBOT_YUKLEYICI     6U      /* rampada */
+#define HNG_ROBOT_TIP_SAYISI    7U
+
+/* Yetenek bitleri (caps, caps_override, eff_caps, req_caps) */
+#define HNG_CAP_MOVE            0x0001U
+#define HNG_CAP_SCAN            0x0002U
+#define HNG_CAP_DETECT          0x0004U
+#define HNG_CAP_CARRY           0x0008U
+#define HNG_CAP_HEAVY           0x0010U
+#define HNG_CAP_HAZMAT          0x0020U
+#define HNG_CAP_COUNT           0x0040U
+#define HNG_CAP_INSPECT         0x0080U
+#define HNG_CAP_LOAD            0x0100U
+#define HNG_CAP_HEPSI           0xFFFFU /* caps_override varsayilani */
+
+/* Robot durumu (robot_t.state) */
+#define HNG_RDURUM_IDLE         0U
+#define HNG_RDURUM_MOVING       1U
+#define HNG_RDURUM_WORKING      2U
+#define HNG_RDURUM_CHARGING     3U
+#define HNG_RDURUM_FAULT        4U
+#define HNG_RDURUM_STOPPED      5U
+
+/* Depolar (robot_t.depot) ve depo modlari (DEPOT_MODE_A/B/C) */
+#define HNG_DEPO_A              0U
+#define HNG_DEPO_B              1U
+#define HNG_DEPO_C              2U
+#define HNG_DEPO_SAYISI         3U
+#define HNG_MOD_NORMAL          0U
+#define HNG_MOD_YANGIN          1U
+#define HNG_MOD_SIZINTI         2U
+#define HNG_MOD_BAKIM           3U
+
+/* Sistem durumu (SYSTEM_STATE) */
+#define HNG_SISTEM_INIT         0U
+#define HNG_SISTEM_RUN          1U
+#define HNG_SISTEM_ESTOP        2U
+#define HNG_SISTEM_SAFE         3U
+
+/* Son reset nedeni (LAST_RESET_CAUSE) */
+#define HNG_RESET_POR           0U      /* guc acilisi / brown-out          */
+#define HNG_RESET_PIN           1U      /* NRST (kart RESET dugmesi)        */
+#define HNG_RESET_IWDG          2U      /* bagimsiz watchdog                */
+#define HNG_RESET_SW            3U      /* NVIC_SystemReset / debugger      */
+#define HNG_RESET_FAULT         4U      /* fault kaydiyla reset (F5)        */
+
+/* Log seviyesi (LOG_LEVEL) */
+#define HNG_LOG_ERROR           0U
+#define HNG_LOG_WARN            1U
+#define HNG_LOG_INFO            2U
+#define HNG_LOG_DEBUG           3U
+
 #endif /* HANGAR_TYPES_H */

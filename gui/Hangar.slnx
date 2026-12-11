@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Hangar.Core/Hangar.Core.csproj" />
+  <Project Path="Hangar.Gui/Hangar.Gui.csproj" />
+  <Project Path="Hangar.Tests/Hangar.Tests.csproj" />
+</Solution>

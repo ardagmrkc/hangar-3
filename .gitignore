@@ -14,3 +14,10 @@ secrets.h
 # Python
 __pycache__/
 *.pyc
+
+# .NET (gui/)
+gui/**/bin/
+gui/**/obj/
+gui/.vs/
+*.user
+TestResults/

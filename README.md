@@ -1,13 +1,16 @@
-# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" (NUCLEO-H753ZI, IAR EWARM)
+# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" (NUCLEO-H753ZI, IAR EWARM)
 
 [![CI](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml)
 
-HANGAR-3 sistem tasarım dokümanının ilk iki fazı:
+HANGAR-3 sistem tasarım dokümanının ilk üç fazı:
 
 - **F0 Ağ temeli:** bellek haritası, MPU ve önbellek, Ethernet DMA tampon yerleşimi, **statik IP**,
   **ping** cevabı ve **UDP echo**.
 - **F1 Host iskeleti ve protokol:** git deposu, HANGAR çerçevesi + CRC16 modülü (`firmware/App/proto`),
   PC'de çalışan Unity + CMake birim testleri, GitHub Actions CI.
+- **F2 Modbus sunucusu ve GUI v0:** kartta Modbus TCP sunucusu (port 502) ve ICD register haritası,
+  açılışta 12–16 robotluk filo; PC'de register'ları EasyModbus ile okuyan WinForms GUI (.NET 10),
+  kartsız Modbus simülatörü ve kabul test betiği. Register haritası: [docs/icd.md](docs/icd.md).
 
 F0 donanımı:
 
@@ -21,6 +24,7 @@ F0 donanımı:
 |---|---|---|
 | F0 | 1000 ping kayıpsız, UDP echo çalışıyor | **Geçti** (11.12.2026, kartta): `ping_test.py` 1000/1000; `udp_echo_test.py -n 1000 -s 1472` 1000/1000, RTT 0,5–1,0 ms |
 | F1 | CI yeşil, CRC test vektörü geçiyor | **Geçti** (11.12.2026): GitHub Actions'taki ilk çalışmada üç iş de başarılı (host testleri ASan + UBSan ile, kapsama, cppcheck); `0x29B1` vektörü ve dokümandaki E-STOP çerçevesi testlerde |
+| F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Kartta denenecek** (aşağıda "Kart testi" ve "Wireshark ile kabul"). PC simülatöründe (firmware'in aynı Modbus kodu): `modbus_test.py --hiz --estop` 42/42, NUnit 33/33, tshark'ta FC03/04/16 ve exception'lar hatasız ayrıştı. Firmware IAR'da 0 hata / 0 uyarı |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -36,7 +40,8 @@ sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) d
 Proje ayarları: cihaz `STM32H753ZI` (Cortex-M7, FPU VFPv5 çift hassasiyet), tanımlar `STM32H753xx`,
 `HSE_VALUE=8000000`, `STM32H7` (Plus-TCP sürücüsü ailesini buradan seçer), `DATA_IN_D2_SRAM`
 (`SystemInit` D2 SRAM saatlerini açar), Release'de ek olarak `NDEBUG`. Linker
-`firmware/EWARM/stm32h753zi_flash.icf`, debugger ST-LINK. C include yolları: `firmware/Core/Inc`, `firmware/App/proto`, CMSIS, HAL `Inc`,
+`firmware/EWARM/stm32h753zi_flash.icf`, debugger ST-LINK. C include yolları: `firmware/Core/Inc`, `firmware/App/proto`, `firmware/App/fleet`,
+`firmware/App/net`, `firmware/App/diag`, CMSIS, HAL `Inc`,
 FreeRTOS-Kernel `include` + `portable/IAR/ARM_CM4F`, Plus-TCP `source/include`,
 `portable/Compiler/IAR`, `portable/NetworkInterface/include`, `portable/NetworkInterface/STM32/Drivers/H7`.
 
@@ -164,13 +169,14 @@ ctest --test-dir build/host --output-on-failure
 
 ### CI (`.github/workflows/ci.yml`)
 
-Her push ve pull request'te Ubuntu 24.04 üzerinde üç iş:
+Her push ve pull request'te Ubuntu 24.04 üzerinde dört iş:
 
 | İş | Ne yapar | Kırmızı olur, eğer |
 |---|---|---|
 | Host testleri | Testleri AddressSanitizer + UBSan ile derleyip çalıştırır | derleme uyarısı, test hatası, bellek hatası |
 | Kapsama | gcovr raporu (HTML, artifact olarak saklanır) | `firmware/App` satır kapsaması %85'in altına inerse |
 | Statik analiz | cppcheck; stil + MISRA C:2012 eklentisi raporu artifact olarak saklanır | cppcheck hata/uyarı sınıfı bulgu verirse |
+| Modbus simülatörü + GUI (F2) | Simülatörü ASan + UBSan ile derler, `modbus_test.py`'yi ona karşı çalıştırır; GUI çözümünü .NET 10 ile derler, NUnit testlerini (birim + simülatör) çalıştırır | Modbus denetimi, derleme uyarısı, test hatası, kilit dosyasına uymayan NuGet paketi |
 
 - Sonuçlar depo sayfasındaki **Actions** sekmesinde; kapsama ve statik analiz raporları her çalışmanın
   **Artifacts** bölümünden indirilir (GitHub'a giriş yapmış olmak gerekir).
@@ -182,6 +188,180 @@ Her push ve pull request'te Ubuntu 24.04 üzerinde üç iş:
   arşivlerle bayt bayt aynı kalır; IAR dosyaları CRLF, uygulama kodu LF.
 - `secrets.h` `.gitignore`'da (F7'de PSK için). Dokümana göre depo herkese açık olacağından her
   commit'ten önce gitleaks gibi bir tarama çalıştırılmalı; bu bilgisayarda gitleaks kurulu değil.
+
+## F2: Modbus TCP sunucusu ve GUI v0
+
+Kartta Modbus TCP sunucusu (port 502, Unit ID 1, en fazla 2 istemci) ve dokümandaki register
+haritası; PC'de register'ları okuyan WinForms GUI. Register haritasının tamamı, durum kodlarının
+sayısal değerleri, exception kuralları ve sınırlar: **[docs/icd.md](docs/icd.md)**.
+
+### Firmware
+
+| Dosya | İçerik |
+|---|---|
+| `App/net/regmap.c/.h` | Register haritası: adresler, okuma/yazma, aralık ve değer denetimi (donanımdan bağımsız) |
+| `App/net/modbus_pdu.c/.h` | MBAP/PDU ayrıştırma, FC01–06 ve FC16, exception kodları (donanımdan bağımsız) |
+| `App/net/policer.c/.h` | Token kovası: 100 istek/s, 20 isteklik patlama payı (HNG-T-04) |
+| `App/net/modbus_srv.c/.h` | `ModbusSrv` görevi: dinleyen soket + 2 istemci, hepsi tek `FreeRTOS_select()` kümesinde |
+| `App/fleet/robot.h`, `fleet_gen.c/.h` | Robot kaydı, 12–16 robotluk filo üretimi (HNG-F-01), tohumlu xorshift32 |
+| `App/fleet/filo.c/.h` | Filo tablosu; görevler arası kopya kritik bölümde |
+| `App/diag/reset_nedeni.c/.h` | `RCC_RSR` → `LAST_RESET_CAUSE` |
+
+- `ModbusSrv` önceliği 8, yığını 1024 kelime (görev tablosu). Her istemcinin 260 baytlık kendi
+  tamponu var: istek TCP'de parça parça da gelse, tek segmentte birden fazla istek de gelse doğru
+  ayrılır (testlerde ikisi de denendi).
+- Sonsuz bekleme yok (HNG-R-01): `select` en fazla 1 s, alma beklemesiz, gönderme 10 ms. Gönderme
+  tamponu dolan (cevapları okumayan) istemcinin bağlantısı kapatılır.
+- TCP ayarları (`FreeRTOSIPConfig.h`): soket başına RX/TX akış tamponu 2 × MSS (varsayılan 4 × MSS),
+  kayan pencere tanımlayıcısı 32 (varsayılan 256), 20 s keep-alive (kopan bir GUI iki istemci yerinden
+  birini sonsuza kadar tutmasın). İki bağlantı heap'ten yaklaşık 15 KB kullanır.
+- TCP başlangıç sıra numarası donanım RNG'den (`ulApplicationGetNextSequenceNumber`, `ag.c`).
+  `SESSION_ID` her açılışta RNG'den yeni üretilir.
+- `main.c` açılışta `RCC_RSR`'yi okuyup temizler (`RMVF`); `reset_nedeni.h`'deki bit konumlarının
+  CMSIS ile aynı olduğu derleme anında denetlenir.
+- IAR: Debug ve Release 0 hata / 0 uyarı. Kod 64.070 / 52.692 bayt (F0'da 41.936 / 33.152).
+
+Kart testinde Live Watch'a `g_modbus` ekleyin:
+
+| Alan | Beklenen |
+|---|---|
+| `aktif_istemci` | GUI açıkken 1; GUI + test betiği 2 |
+| `istek` / `istisna` | `istek` sürekli artar; `istisna` yalnızca bilerek hatalı isteklerde |
+| `polis_dusurulen` | `modbus_test.py --hiz` sonrası artar |
+| `gecersiz_cerceve`, `gonderme_hatasi` | 0 |
+| `sistem_durumu` | 1 (RUN); E-STOP'tan sonra 2 |
+| `en_az_bos_heap` | birkaç dakikalık kullanımdan sonra sabit kalmalı (sızıntı yok) |
+
+### Kart testi
+
+Kartı yükleyin (Debug veya Release), kablo PC'ye takılı. GUI kapalıyken:
+
+```powershell
+python tools/modbus_test.py
+```
+
+Betik yalnızca Python standart kütüphanesini kullanır ve 36 denetim yapar: sistem bloğu, robot
+tablosu (GUI gibi üç istekte), FC01/02/03/05/06/16, exception 01/02/03/0B, birleşik ve bölünmüş TCP
+istekleri, üçüncü istemcinin reddi, 200 isteklik gecikme ölçümü. Yazdığı ayarları sonunda eski
+değerlerine döndürür. Hız sınırı denemesi (+3 denetim):
+
+```powershell
+python tools/modbus_test.py --hiz
+```
+
+1 s'de 300 istek gönderir; 100/s + 20 patlama payının üstündekiler exception 06 almalı,
+`NET_POLICED_DROPS` artmalı. `--estop` E-STOP'u dener (+3 denetim); kart **reset düğmesine basılana
+kadar** ESTOP'ta kalır. GUI ile betiği aynı anda çalıştırmayın: ikisinin toplamı 100 istek/s'yi
+aşabilir (GUI tek başına ~25 istek/s).
+
+### Wireshark ile kabul (dokümandaki deney 2 ve 3)
+
+Wireshark'ta kartın bağlı olduğu Ethernet arayüzünde yakalamayı başlatın, `python tools/modbus_test.py`
+çalıştırın, yakalamayı durdurup şu filtrelere bakın:
+
+| Filtre | Görülmesi gereken |
+|---|---|
+| `tcp.port == 502` | Başta SYN → SYN/ACK → ACK, sonda FIN'ler |
+| `modbus.func_code == 3` | "Read Holding Registers": istekte Reference Number ve Word Count, cevapta register değerleri |
+| `modbus.func_code == 4` | "Read Input Registers": ilk istekte Word Count 22, robot isteklerinde 125 / 125 / 6 |
+| `modbus.func_code == 16` | MBAP başlığı: Transaction Identifier, Protocol Identifier 0, Length, **Unit Identifier 1**; istekte 4 register |
+| `modbus.exception_code` | 01, 02, 03, 0B (`--hiz` ile 06) cevapları "Exception" olarak ayrışır |
+| `_ws.malformed` | **hiç paket olmamalı** |
+
+Kaydedilmiş bir yakalamayı (ör. `f2.pcapng`) komut satırından da çözebilirsiniz:
+
+```powershell
+& "C:\Program Files\Wireshark\tshark.exe" -r f2.pcapng -Y "modbus.func_code == 16" -V
+```
+
+### PC simülatörü (kartsız)
+
+`tests/host/sim/modbus_sim.c`, firmware'in donanımdan bağımsız Modbus kodunu (regmap, modbus_pdu,
+policer, fleet_gen) Winsock / BSD soketlerinin arkasında çalıştırır: istek işleme kartla birebir aynı,
+yalnızca soket katmanı farklı. Host testleriyle birlikte derlenir; argümanlar port ve filo tohumu:
+
+```powershell
+build\host\modbus_sim.exe 1502 12345
+```
+
+Başka bir pencerede:
+
+```powershell
+python tools/modbus_test.py --ip 127.0.0.1 --port 1502 --hiz --estop
+```
+
+Bu bilgisayarda simülatöre karşı: **42 denetimin 42'si geçti**, RTT medyanı 0,46 ms; 300 isteklik
+selde 21 istek işlendi (20 patlama + 1), 279'u exception 06 aldı. Loopback'te tshark ile yakalanan
+trafikte FC 01, 02, 03, 04, 05, 06, 15, 16, 43 ve exception 01/02/03/06/0B cevapları ayrıştı, hatalı
+paket yok; tek segmentte gelen üç istek üç ayrı Modbus PDU'su olarak çözüldü. Tek uyarı, üçüncü
+istemcinin reddindeki beklenen RST.
+
+### GUI v0 (`gui/`)
+
+| Proje | Hedef | İçerik |
+|---|---|---|
+| `Hangar.Core` | net10.0 | ICD sabitleri, register çözücüler, EasyModbus sarmalayıcısı, `ModbusWorker` (arayüzden bağımsız) |
+| `Hangar.Gui` | net10.0-windows | WinForms: bağlantı satırı; Sistem, Robotlar, Mod / Güvenlik sekmeleri; durum çubuğu |
+| `Hangar.Tests` | net10.0 | NUnit: birim, simülatör (`Sim`) ve kart (`HIL`) testleri |
+
+Gereken: Visual Studio 2026 (".NET masaüstü geliştirme" iş yükü) veya .NET 10 SDK. Visual Studio'da
+`gui/Hangar.slnx`'i açıp `Hangar.Gui`'yi başlangıç projesi yapın ya da:
+
+```powershell
+dotnet run --project gui/Hangar.Gui
+```
+
+- **ModbusWorker:** EasyModbus `ModbusClient` thread-safe değil; bağlantıyı tek bir arka plan görevi
+  kullanır. Yazma komutları (E-STOP, ayarlar, coil'ler) `Channel` ile gelir ve okumalardan önce
+  işlenir; arayüz `IProgress` ile güncellenir. Okuma planı: 5 Hz sistem bloğu + robot blokları
+  (4 istek), 1 Hz ayarlar / coil / DI / arıza kaydı / zamanlama tablosu (5 istek); toplam ~25 istek/s.
+- **Bağlantı koparsa** 0,5 → 1 → 2 → 4 → 8 s aralıklarla yeniden dener; bağlanınca önce `SESSION_ID`'yi
+  okur, değişmişse "Kart yeniden başlamış" yazar ve ayar alanlarını karttan tazeler.
+- **E-STOP düğmesi** hiçbir durumda pasifleşmez ve onay sormaz. Exception'lar (ör. 02, 06) durum
+  çubuğunda metin olarak görünür.
+- **EasyModbusTCP 5.6.0'ın üç eksiği** simülatörde bulundu ve `EasyModbusBaglanti` katmanında kapatıldı:
+  1. Exception **06** ve **0B** cevaplarını tanımıyor, hata atmadan **0 döndürüyor**: GUI kartın meşgul
+     olduğunu bilmeden sıfırları gerçek veri sanırdı. Ham cevap `ReceiveDataChanged` olayıyla yakalanıp
+     her cevapta exception biti denetleniyor.
+  2. Cevabın transaction id'sini ve uzunluğunu denetlemiyor; uyuşmazlıkta bağlantı yeniden kuruluyor.
+  3. Register'ları işaretli döndürüyor (0xCAFE → −13570); `ushort`'a çevriliyor.
+- EasyModbus .NET Framework 4.0 için derlenmiş; .NET 10'da `System.IO.Ports` paketini ayrıca istiyor
+  (seri port kullanılmasa da; yoksa `FileNotFoundException`).
+- Testte yakalanıp düzeltilen bir tasarım hatası: worker ilk sürümde her yazmadan sonra bütün tabloyu
+  (9 istek) yeniden okuyordu; art arda üç yazma kartın 20 isteklik patlama payını aşıp exception 06
+  alıyordu. Şimdi yalnızca etkilenen register'lar okunuyor (coil: 3, ayar: 1 istek).
+
+### NUnit testleri
+
+```powershell
+dotnet test gui/Hangar.slnx
+```
+
+| Grup | Test | Ne denetler |
+|---|---|---|
+| `CozucuTestleri` | 9 | 32 bit üst-kelime-önce çözümü (EasyModbus `HighLow` ile 1000 rastgele değerde aynı), negatif koordinat, sistem ve robot bloğu |
+| `IcdUyumTestleri` | 2 | C# sabitleri ve durum kodları C başlıklarıyla aynı (başlıklar test sırasında okunur) |
+| `WorkerTestleri` | 13 | okuma planı, geri çekilme süreleri, `SESSION_ID` değişimi, 06'da yarım tablo gösterilmemesi, E-STOP, kopma, art arda komutlar |
+| `SimulatorTestleri`, `SimulatorEstopTestleri` (`Sim`) | 9 | gerçek EasyModbus + simülatör: 06 ve 0B'nin sıfır olarak sızmaması, üçüncü istemci, uçtan uca worker, E-STOP |
+| `KartTestleri` (`HIL`) | 6 | kart; `HANGAR_KART_IP` verilmezse atlanır |
+
+Bu bilgisayarda 33 test geçti, 6 HIL testi atlandı; art arda üç çalıştırmada sonuç aynı. Kartta:
+
+```powershell
+$env:HANGAR_KART_IP = "192.168.10.2"; dotnet test gui/Hangar.slnx --filter TestCategory=HIL
+```
+
+HIL'deki E-STOP testi ayrıca `$env:HANGAR_KART_ESTOP = "1"` ister (sonra kartı resetleyin).
+
+### Host testleri (F2 eklemeleri)
+
+`tests/host` altında beş yeni test dosyası, 47 test: `test_regmap.c` (13), `test_modbus.c` (16),
+`test_fleet_gen.c` (7), `test_policer.c` (6), `test_reset_nedeni.c` (5). Toplam 7 dosya, 71 test.
+Kapsama: `modbus_pdu.c`, `policer.c`, `reset_nedeni.c`, `fleet_gen.c` ve `regmap.c`'de satırların
+%100'ü; dallar `regmap.c`'de %95,5, `fleet_gen.c`'de %93,8, diğerlerinde %100. Kodda bilerek yapılan 9
+bozmanın 9'u test hatasına yol açtı (FC03/04 sınırı, exception biti, MBAP uzunluğu, blok sınırı,
+kelime sırası, atomik olmayan FC16, E-STOP'un Modbus'tan kalkması, kova karşılaştırması, batarya
+aralığı).
 
 ## Bellek haritası ve MPU
 
@@ -226,7 +406,7 @@ Derlenmiş yerleşim (Debug map'inden):
 | `.RxDescripSection` / `.TxDescripSection` | 0x3000'0000 / 0x3000'0060 | 0x60 + 0x60 (4 + 4 tanımlayıcı) |
 | `.EthBuffersSection` | 0x3000'0400 | 0x9300 = 24 × 1568 bayt |
 | `ucHeap` (`.axi_sram`) | 0x2400'0000 | 0x1'0000 (64 KB) |
-| DTCM toplam (değişken + yığınlar + CSTACK) | 0x2000'0000 | ~28 KB (Debug), ~25 KB (Release) |
+| DTCM toplam (değişken + yığınlar + CSTACK) | 0x2000'0000 | ~34 KB (Debug), ~31 KB (Release) |
 
 Ethernet DMA (D2 alanı) DTCM'e erişemez; DMA'nın dokunduğu her şey SRAM1'dedir. Uygulama
 tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini ağ tamponuna kopyalar.
@@ -234,7 +414,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 ## Görevler ve kesmeler
 
 Öncelikler ve yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
-(`configMAX_PRIORITIES = 13`). F0'da bulunanlar:
+(`configMAX_PRIORITIES = 13`). F0 ve F2'de bulunanlar:
 
 | Ad | Tür | Öncelik | Yığın (kelime) | Görevi |
 |---|---|---|---|---|
@@ -243,6 +423,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 | `EMAC_STM32` | görev | 11 | 1024 | Ethernet sürücüsü, PHY bağlantısını izler |
 | `IP-task` | görev | 10 | 768 | Plus-TCP: ARP, IPv4, ICMP, UDP |
 | `Tmr Svc` | görev | 9 | 384 | FreeRTOS yazılım zamanlayıcıları |
+| `ModbusSrv` | görev | 8 | 1024 | Modbus TCP sunucusu, port 502, en fazla 2 istemci (F2) |
 | `UdpEcho` | görev | 6 | 512 | UDP 5000 echo (yalnızca Debug) |
 | `Nefes` | görev | 1 | 256 | LED nefes eğrisi, 1 ms |
 | `IDLE` | görev | 0 | 256 | FreeRTOS |
@@ -250,7 +431,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 - Bütün görevler zamanlayıcıdan **önce** ve **statik** oluşturulur (`xTaskCreateStatic`;
   idle/timer belleğini çekirdek sağlar: `configKERNEL_PROVIDED_STATIC_MEMORY`). IP ve EMAC görevlerini
   Plus-TCP oluşturur; `configSUPPORT_STATIC_ALLOCATION = 1` olduğu için onlar da statiktir.
-- Heap (64 KB) yalnızca Plus-TCP'nin soketleri ve olay grupları için kullanılır (dokümandaki kural:
+- Heap (64 KB) yalnızca Plus-TCP'nin soketleri, TCP akış tamponları ve olay grupları için kullanılır (dokümandaki kural:
   dinamik bellek yalnızca Plus-TCP için açık).
 - Soketlerde sonsuz bekleme yok (HNG-R-01): alma 1 s, gönderme 10 ms (`FreeRTOSIPConfig.h`).
   `UdpEcho` ağ hazır bildirimini de sonlu (1 s) beklemelerle bekler.
@@ -259,8 +440,8 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 
 ## Ağ ayarları (`firmware/Core/Inc/ag.h`, `firmware/Core/Inc/FreeRTOSIPConfig.h`)
 
-- IPv4, statik adres **192.168.10.2/24**, ağ geçidi 192.168.10.1 (PC), DNS yok; DHCP, IPv6, TCP, DNS kapalı.
-  TCP, F2'de Modbus için açılacak.
+- IPv4, statik adres **192.168.10.2/24**, ağ geçidi 192.168.10.1 (PC), DNS yok; DHCP, IPv6, DNS kapalı.
+  TCP açık (F2): yalnızca Modbus sunucusu, port 502.
 - MAC **02:48:4E:47:00:01** (`02` = yerel yönetilen + tekil, `48 4E 47` = "HNG"). Aynı ağa ikinci
   kart bağlanırsa son baytı değiştirin.
 - 24 ağ tamponu × 1568 bayt (4'ü sürekli RX tanımlayıcılarında), bir UDP soketi en fazla 8 paket biriktirir.
@@ -279,12 +460,15 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 
 ## Dosya yapısı
 
-Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk iki fazını içerir.
+Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk üç fazını içerir.
 
 ```
-.github/workflows/ci.yml                  CI: host testleri, kapsama, statik analiz
+.github/workflows/ci.yml                  CI: host testleri, kapsama, statik analiz, Modbus simülatörü + GUI
 firmware/
-  App/proto/                              HANGAR çerçevesi: frame, crc16, hangar_types.h
+  App/proto/                              HANGAR çerçevesi: frame, crc16, hangar_types.h (+ ICD durum kodları)
+  App/net/                                Modbus: regmap (register haritası), modbus_pdu, policer, modbus_srv (görev)
+  App/fleet/                              robot.h, fleet_gen (filo üretimi), filo (filo tablosu)
+  App/diag/                               reset_nedeni (RCC_RSR -> LAST_RESET_CAUSE)
   Core/Inc/gorev_tablosu.h                görev öncelikleri ve yığınları (tek kaynak, doküman tablosu)
   Core/Inc/mpu_config.h                   bellek haritası, MPU bölge numaraları, DMA bölgesi adresleri
   Core/Inc/FreeRTOSConfig.h               FreeRTOS yapılandırması
@@ -309,9 +493,13 @@ firmware/
   EWARM/                                  IAR projesi + linker dosyası
 tests/host/                               Unity testleri + CMakeLists.txt
 tests/host/unity/                         Unity v2.7.0 (unity.c/.h, unity_internals.h, LICENSE.txt)
+tests/host/sim/modbus_sim.c               kartsız Modbus TCP simülatörü (firmware'in Modbus kodu + soketler)
+gui/Hangar.slnx                           GUI çözümü (.NET 10): Hangar.Core, Hangar.Gui, Hangar.Tests
+gui/nuget.config, Directory.Build.props   yalnızca nuget.org; uyarılar hata; packages.lock.json kilitleri
 tools/ping_test.py                        F0 kabul: N ping, kayıp sayımı
 tools/udp_echo_test.py                    UDP isteği gönderip cevabı doğrular
-docs/                                     (boş) ICD, zamanlama raporu, MISRA sapmaları buraya gelecek
+tools/modbus_test.py                      F2 kabul: Modbus TCP denetimleri (kart veya simülatör)
+docs/icd.md                               Modbus register haritası (ICD); zamanlama raporu, MISRA sapmaları da buraya gelecek
 ```
 
 ## Kaynaklar (hepsi değiştirilmeden kopyalandı)
@@ -323,6 +511,7 @@ docs/                                     (boş) ICD, zamanlama raporu, MISRA sa
 | ST HAL | `STMicroelectronics/stm32h7xx-hal-driver` v1.11.7 (SHA-256 `df3184bb…efb360`): `hal.c`, `hal_rcc.c`, `hal_cortex.c` + gereken başlıklar |
 | ARM CMSIS-Core | CMSIS 6.4.0 (Core(M) 6.4), GitHub `ARM-software/CMSIS_6` sürüm dosyası `ARM.CMSIS.6.4.0.pack` (8.052.954 bayt, SHA-256 `b43f0dc2…a4bfdb9`, GitHub'ın yayınladığı özetle doğrulandı; pack içindeki SHA-1 listesiyle 64 dosyanın hepsi doğrulandı). `CMSIS/Core/Include` klasörünün tamamı → `firmware/Drivers/CMSIS/Include`, `LICENSE` (Apache-2.0) → `firmware/Drivers/CMSIS/LICENSE` |
 | Unity | v2.7.0 (16.07.2026), GitHub `ThrowTheSwitch/Unity` kaynak arşivi `Unity-2.7.0.zip` (410.879 bayt, SHA-256 `aa43b05e…f0cf3275`; GitHub kaynak arşivleri için özet yayınlamadığından `unity.c`, `unity.h`, `unity_internals.h` ve `LICENSE.txt`, etiketin işaret ettiği commit `b6763fb`'deki git nesne özetleriyle karşılaştırıldı). MIT lisansı → `tests/host/unity/LICENSE.txt` |
+| NuGet paketleri (GUI) | nuget.org'dan; depoya kopyalanmaz. Sürümler ve içerik özetleri `gui/*/packages.lock.json`'da sabit, CI kilitli modda geri yükler: EasyModbusTCP 5.6.0 (Stefan Roßmann, MIT), System.IO.Ports 10.0.16 (Microsoft, MIT), NUnit 5.0.0, NUnit3TestAdapter 6.4.0, Microsoft.NET.Test.Sdk 18.13.0 (hepsi MIT) |
 | ST CMSIS Device | `STMicroelectronics/cmsis-device-h7` v1.10.8 (SHA-256 `7e5a6385…d5b50`): başlıklar, `system_stm32h7xx.c`, `iar/startup_stm32h753xx.s` |
 
 ETH sürücüsü olarak Plus-TCP'nin kendi H7 kopyası (`.../STM32/Drivers/H7/stm32h7xx_hal_eth*.c/.h`)
@@ -384,6 +573,12 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
     gerçek boyu taşıdığı için zararsız; UDP echo cevaplarında yok.
   - Kartın kendiliğinden ARP duyurusu yaklaşık 30 s'de bir (Plus-TCP 10 s'de bir bakar, 20 s'den
     eski ise gönderir). Resetten sonra ilk duyuru 40 s'ye kadar gecikebilir.
+- **F2, dokümandan farklar:** GUI .NET 8 yerine **.NET 10 (LTS)** hedefler: .NET 8 ve 9'un desteği
+  10.11.2026'da bitti; net10.0 hedefi Visual Studio 2026 ister. Dokümandaki `Hangar.Gui` ve
+  `Hangar.Tests`'e arayüzden bağımsız `Hangar.Core` eklendi (worker ve çözücüler Linux CI'da test
+  edilebilsin diye). Kartsız simülatör (`tests/host/sim`) dokümanda yok. Dokümanda yalnızca adı geçen
+  kodların sayısal değerleri `docs/icd.md`'de sabitlendi. YUKLEYICI'nin yetenekleri (CARRY | LOAD,
+  MOVE yok) dokümandaki "CARRY, MOVE gerektirir" kuralıyla çelişiyor; tablo dokümandaki gibi bırakıldı.
 - **Depo yapısı, dokümandan farklar:** yapılandırma başlıkları henüz `firmware/App/config/` yerine
   `firmware/Core/Inc/`'te; linker dosyası GCC `.ld` yerine IAR `.icf`; `Core/` CubeMX üretimi değil, elle
   yazıldı. IAR projesindeki yollar `$PROJ_DIR$`'e göreli olduğu için `firmware/` altına taşımada

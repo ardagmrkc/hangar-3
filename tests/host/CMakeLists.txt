@@ -45,20 +45,34 @@ add_library(unity STATIC unity/unity.c)
 target_include_directories(unity PUBLIC unity)
 target_compile_options(unity PRIVATE ${HNG_EK_DERLEME})
 
-# ---- proto modulu: frame, crc16, hangar_types.h ---------------------------
-add_library(hng_proto STATIC
+# ---- Uygulama modulleri (firmware/App, donanimdan bagimsiz olanlar) --------
+#   proto/  frame, crc16, hangar_types.h     (F1)
+#   fleet/  robot.h, fleet_gen               (F2)
+#   net/    regmap, modbus_pdu, policer      (F2; modbus_srv.c firmware'e ozgu)
+#   diag/   reset_nedeni                     (F2)
+add_library(hng_app STATIC
     ${HNG_APP_DIR}/proto/crc16.c
     ${HNG_APP_DIR}/proto/frame.c
+    ${HNG_APP_DIR}/fleet/fleet_gen.c
+    ${HNG_APP_DIR}/net/regmap.c
+    ${HNG_APP_DIR}/net/modbus_pdu.c
+    ${HNG_APP_DIR}/net/policer.c
+    ${HNG_APP_DIR}/diag/reset_nedeni.c
 )
-target_include_directories(hng_proto PUBLIC ${HNG_APP_DIR}/proto)
-target_compile_options(hng_proto PRIVATE ${HNG_SIKI_UYARILAR} ${HNG_EK_DERLEME})
+target_include_directories(hng_app PUBLIC
+    ${HNG_APP_DIR}/proto
+    ${HNG_APP_DIR}/fleet
+    ${HNG_APP_DIR}/net
+    ${HNG_APP_DIR}/diag
+)
+target_compile_options(hng_app PRIVATE ${HNG_SIKI_UYARILAR} ${HNG_EK_DERLEME})
 
 # ---- Testler ---------------------------------------------------------------
 enable_testing()
 
 function(hng_test ad kaynak)
     add_executable(${ad} ${kaynak})
-    target_link_libraries(${ad} PRIVATE hng_proto unity)
+    target_link_libraries(${ad} PRIVATE hng_app unity)
     target_compile_options(${ad} PRIVATE ${HNG_TEST_UYARILARI} ${HNG_EK_DERLEME})
     target_link_options(${ad} PRIVATE ${HNG_EK_BAGLAMA})
     add_test(NAME ${ad} COMMAND ${ad})
@@ -66,3 +80,18 @@ endfunction()
 
 hng_test(test_crc16 test_crc16.c)
 hng_test(test_frame test_frame.c)
+hng_test(test_fleet_gen test_fleet_gen.c)
+hng_test(test_regmap test_regmap.c)
+hng_test(test_modbus test_modbus.c)
+hng_test(test_policer test_policer.c)
+hng_test(test_reset_nedeni test_reset_nedeni.c)
+
+# ---- Kartsiz Modbus TCP simulatoru (tools/modbus_test.py, GUI, NUnit) -------
+# Testlerle ayni uygulama kodunu TCP arkasinda calistirir; bkz. sim/modbus_sim.c
+add_executable(modbus_sim sim/modbus_sim.c)
+target_link_libraries(modbus_sim PRIVATE hng_app)
+target_compile_options(modbus_sim PRIVATE ${HNG_TEST_UYARILARI} ${HNG_EK_DERLEME})
+target_link_options(modbus_sim PRIVATE ${HNG_EK_BAGLAMA})
+if(WIN32)
+    target_link_libraries(modbus_sim PRIVATE ws2_32)
+endif()

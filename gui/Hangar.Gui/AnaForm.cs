@@ -1,0 +1,662 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using Hangar.Core;
+
+namespace Hangar.Gui;
+
+/// <summary>
+/// HANGAR-3 GUI v0: baglanti, sistem bilgisi, robot tablosu, mod / guvenlik.
+/// Karta yalnizca ModbusWorker erisir; bu form goruntuleri (Anlik) IProgress
+/// ile UI thread'inde alir ve komutlari worker'a verir.
+/// </summary>
+internal sealed class AnaForm : Form
+{
+    private static readonly Color YesilRenk = Color.FromArgb(0x1E, 0x7B, 0x34);
+    private static readonly Color KirmiziRenk = Color.FromArgb(0xC6, 0x28, 0x28);
+    private static readonly Color TuruncuRenk = Color.FromArgb(0xB2, 0x6A, 0x00);
+    private static readonly Color ArizaSatirRengi = Color.FromArgb(0xFD, 0xE7, 0xE7);
+    private static readonly CultureInfo Kultur = CultureInfo.CurrentCulture;
+
+    private const string AlanBaglanti = "Bağlantı";
+    private const string AlanOturum = "SESSION_ID";
+    private const string AlanSurumOzeti = "BUILD_HASH";
+    private const string AlanFw = "FW sürümü";
+    private const string AlanSistem = "Sistem durumu";
+    private const string AlanCalisma = "Çalışma süresi";
+    private const string AlanReset = "Son reset nedeni";
+    private const string AlanRobot = "Robot sayısı";
+    private const string AlanModlar = "Depo modları";
+    private const string AlanCpu = "CPU yükü";
+    private const string AlanIsler = "Aktif / bekleyen iş";
+    private const string AlanLogKaybi = "Log kaybı (LOG_DROPS)";
+    private const string AlanPolis = "Ağ polisi kaybı (NET_POLICED_DROPS)";
+    private const string AlanTampon = "En az boş ağ tamponu";
+    private const string AlanDiEstop = "ESTOP_ACTIVE (DI 0)";
+    private const string AlanDiAriza = "ANY_FAULT (DI 1)";
+    private const string AlanDiOturum = "SECURE_SESSION_READY (DI 2)";
+    private const string AlanDiAcilis = "LAST_BOOT_WAS_FAULT (DI 3)";
+    private const int MesajSuresiMs = 5000;
+    private const string AlanIstek = "İstek / istisna";
+    private const string AlanGecikme = "Gecikme (FC04 0-21)";
+    private const string AlanYeniden = "Yeniden bağlanma / oturum değişimi";
+    private const string AlanHata = "Son hata";
+
+    private readonly Font buyukYazi = new("Segoe UI", 18F, FontStyle.Bold);
+    private readonly Font estopYazisi = new("Segoe UI", 16F, FontStyle.Bold);
+    private readonly ToolTip ipucu = new() { AutoPopDelay = 15000 };
+
+    private readonly TextBox ipKutusu = new() { Text = "192.168.10.2", Width = 140 };
+    private readonly NumericUpDown portKutusu = new() { Minimum = 1, Maximum = 65535, Value = Icd.TcpPort, Width = 80 };
+    private readonly Button baglanDugmesi = new() { Text = "Bağlan", AutoSize = true };
+    private readonly Label baglantiEtiketi = new() { Text = "Bağlı değil", AutoSize = true, Anchor = AnchorStyles.Left };
+
+    private readonly TabControl sekmeler = new() { Dock = DockStyle.Fill };
+    private readonly ListView sistemListesi = new()
+    {
+        View = View.Details,
+        FullRowSelect = true,
+        GridLines = true,
+        Dock = DockStyle.Fill,
+        HeaderStyle = ColumnHeaderStyle.Nonclickable,
+    };
+    private readonly Dictionary<string, ListViewItem> sistemSatirlari = [];
+
+    private readonly CiftTamponluTablo robotTablosu = new();
+    private IReadOnlyList<RobotKaydi> robotlar = [];
+
+    private readonly Button estopDugmesi = new()
+    {
+        Text = "ACİL DURDUR\n(E-STOP)",
+        BackColor = Color.FromArgb(0xC6, 0x28, 0x28),
+        ForeColor = Color.White,
+        FlatStyle = FlatStyle.Flat,
+        Size = new Size(300, 110),
+        Margin = new Padding(8),
+    };
+    private readonly Label sistemDurumuEtiketi = new() { Text = "-", AutoSize = true, Margin = new Padding(8, 4, 8, 4) };
+    private readonly Label depoModlariEtiketi = new() { Text = "Depo modları: -", AutoSize = true, Margin = new Padding(8, 4, 8, 4) };
+    private readonly NumericUpDown telemKutusu = new()
+    {
+        Minimum = Icd.TelemPeriyotAsgari,
+        Maximum = Icd.TelemPeriyotAzami,
+        Increment = 10,
+        Value = Icd.TelemPeriyotVarsayilan,
+        Width = 90,
+    };
+    private readonly ComboBox logKutusu = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private readonly TextBox tohumKutusu = new() { Text = "00000000", Width = 110 };
+    private readonly Button ayarYazDugmesi = new() { Text = "Ayarları karta yaz (FC16)", AutoSize = true };
+    private readonly Button ayarGetirDugmesi = new() { Text = "Karttaki değerleri getir", AutoSize = true };
+    private readonly CheckBox telemetriKutusu = new() { Text = "TELEMETRY_ENABLE (coil 1)", AutoSize = true, AutoCheck = false };
+    private readonly CheckBox logAkisiKutusu = new() { Text = "LOG_STREAM_ENABLE (coil 2)", AutoSize = true, AutoCheck = false };
+
+    private readonly ToolStripStatusLabel durumYazisi = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+    // Sayaclar solda ve sabit genislikte: StatusStrip (Table yerlesimi) Spring
+    // etiketinden SONRA gelen ogeyi, metni uzayinca tasirip gizliyordu.
+    private readonly ToolStripStatusLabel istekYazisi = new()
+    {
+        AutoSize = false,
+        TextAlign = ContentAlignment.MiddleLeft,
+        BorderSides = ToolStripStatusLabelBorderSides.Right,
+    };
+
+    private ModbusWorker? worker;
+    private int nesil;
+    private Anlik? son;
+    private bool ayarlarGeldi;
+    private int bilinenOturumDegisimi;
+    private string? islemMesaji;
+    private long islemMesajiBitis;
+
+    public AnaForm()
+    {
+        Text = "HANGAR-3 Kontrol Paneli (GUI v0)";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        // Olculer 96 DPI'a gore; ekran olcegine (125%, 150%) gore buyutulur.
+        MinimumSize = LogicalToDeviceUnits(new Size(960, 600));
+        Size = LogicalToDeviceUnits(new Size(1320, 760));
+        StartPosition = FormStartPosition.CenterScreen;
+
+        FlowLayoutPanel ust = new()
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            Padding = new Padding(8, 8, 8, 4),
+            WrapContents = false,
+        };
+        ust.Controls.AddRange([Etiket("Kart IP:"), ipKutusu, Etiket("Port:"), portKutusu, baglanDugmesi, baglantiEtiketi]);
+
+        sekmeler.TabPages.Add(SistemSekmesi());
+        sekmeler.TabPages.Add(RobotSekmesi());
+        sekmeler.TabPages.Add(GuvenlikSekmesi());
+
+        // Boyut tutamagi kapali: 125% olcekte Spring etiketi tutamak payini
+        // birkac piksel eksik hesaplayip tasiyor ve gizleniyordu.
+        StatusStrip durumCubugu = new() { SizingGrip = false };
+        istekYazisi.Width = LogicalToDeviceUnits(330);
+        durumCubugu.Items.AddRange([istekYazisi, durumYazisi]);
+
+        // Dock sirasi: once Fill, sonra ust ve alt seritler.
+        Controls.Add(sekmeler);
+        Controls.Add(ust);
+        Controls.Add(durumCubugu);
+
+        baglanDugmesi.Click += BaglanDugmesi_Click;
+        estopDugmesi.Click += EstopDugmesi_Click;
+        ayarYazDugmesi.Click += AyarYazDugmesi_Click;
+        ayarGetirDugmesi.Click += (_, _) => AyarlariDoldur(son?.Ayarlar);
+        telemetriKutusu.Click += CoilKutusu_Click;
+        logAkisiKutusu.Click += CoilKutusu_Click;
+
+        ipucu.SetToolTip(estopDugmesi,
+            "Coil 0 (ESTOP_ENGAGE) = 1 yazar. Şifresizdir ve tek tıkla gider (HNG-S-02).\n" +
+            "Modbus üzerinden kaldırılamaz: F2'de kart resetlenince kalkar.");
+        ipucu.SetToolTip(tohumKutusu, "Filo üretim tohumu, 8 haneli onaltılık. 0 = donanım RNG.");
+        ipucu.SetToolTip(telemKutusu, "Telemetri periyodu, ms (50-1000).");
+
+        Goster(null);
+    }
+
+    protected override async void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (worker is not null)
+        {
+            // Once baglantiyi duzgun kapat (FIN), sonra pencereyi kapat.
+            e.Cancel = true;
+            await KapatAsync();
+            Close();
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            ipucu.Dispose();
+            buyukYazi.Dispose();
+            estopYazisi.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    // ------------------------------------------------------------------ sekmeler
+
+    private TabPage SistemSekmesi()
+    {
+        sistemListesi.Columns.Add("Alan", 280);
+        sistemListesi.Columns.Add("Değer", 560);
+        string[] alanlar =
+        [
+            AlanBaglanti, AlanOturum, AlanSurumOzeti, AlanFw, AlanSistem, AlanCalisma, AlanReset,
+            AlanRobot, AlanModlar, AlanCpu, AlanIsler, AlanLogKaybi, AlanPolis, AlanTampon,
+            AlanDiEstop, AlanDiAriza, AlanDiOturum, AlanDiAcilis, AlanIstek, AlanGecikme, AlanYeniden, AlanHata,
+        ];
+        foreach (string alan in alanlar)
+        {
+            ListViewItem satir = new([alan, "-"]);
+            sistemListesi.Items.Add(satir);
+            sistemSatirlari[alan] = satir;
+        }
+
+        TabPage sayfa = new("Sistem");
+        sayfa.Controls.Add(sistemListesi);
+        return sayfa;
+    }
+
+    private TabPage RobotSekmesi()
+    {
+        robotTablosu.Dock = DockStyle.Fill;
+        robotTablosu.ReadOnly = true;
+        robotTablosu.VirtualMode = true;
+        robotTablosu.AllowUserToAddRows = false;
+        robotTablosu.AllowUserToDeleteRows = false;
+        robotTablosu.AllowUserToResizeRows = false;
+        robotTablosu.RowHeadersVisible = false;
+        robotTablosu.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        robotTablosu.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        robotTablosu.BackgroundColor = SystemColors.Window;
+
+        // En dar genislik (96 DPI): baslik ve en uzun deger (HAZMAT'in 5 yetenegi) kesilmesin.
+        (string Baslik, int Agirlik, int EnDar, bool Sayi)[] sutunlar =
+        [
+            ("ID", 45, 45, false), ("Tip", 85, 85, false), ("Depo", 50, 50, false), ("Durum", 85, 85, false),
+            ("Yetenekler", 250, 250, false), ("Etkin yetenekler", 250, 250, false),
+            ("X (mm)", 65, 65, true), ("Y (mm)", 65, 65, true), ("Z (mm)", 65, 65, true),
+            ("Batarya", 65, 65, true), ("Arıza", 50, 50, true), ("İş", 40, 40, true), ("Dönem", 60, 60, true),
+            ("HB yaşı (ms)", 95, 95, true),
+        ];
+        foreach ((string baslik, int agirlik, int enDar, bool sayi) in sutunlar)
+        {
+            DataGridViewTextBoxColumn s = new()
+            {
+                HeaderText = baslik,
+                FillWeight = agirlik,
+                MinimumWidth = LogicalToDeviceUnits(enDar),
+                SortMode = DataGridViewColumnSortMode.NotSortable,
+            };
+            if (sayi)
+            {
+                s.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            }
+            robotTablosu.Columns.Add(s);
+        }
+        robotTablosu.CellValueNeeded += RobotHucresi;
+        robotTablosu.CellFormatting += RobotSatirRengi;
+
+        TabPage sayfa = new("Robotlar");
+        sayfa.Controls.Add(robotTablosu);
+        return sayfa;
+    }
+
+    private TabPage GuvenlikSekmesi()
+    {
+        estopDugmesi.Font = estopYazisi;
+        estopDugmesi.FlatAppearance.BorderColor = Color.DarkRed;
+        estopDugmesi.FlatAppearance.BorderSize = 3;
+        sistemDurumuEtiketi.Font = buyukYazi;
+
+        FlowLayoutPanel guvenlik = Dikey();
+        guvenlik.Controls.AddRange(
+        [
+            estopDugmesi,
+            Etiket("Sistem durumu (SYSTEM_STATE):"),
+            sistemDurumuEtiketi,
+            depoModlariEtiketi,
+            Not("E-STOP tek tıkla gider, onay sorulmaz. Modbus üzerinden\n" +
+                "kaldırılamaz: F2'de kart resetlenince, F7'de kimliği\n" +
+                "doğrulanmış güvenli komutla kalkar."),
+        ]);
+
+        logKutusu.Items.AddRange(["ERROR", "WARN", "INFO", "DEBUG"]);
+        logKutusu.SelectedIndex = (int)LogSeviyesi.Info;
+
+        TableLayoutPanel ayarTablosu = new() { AutoSize = true, ColumnCount = 2, Margin = new Padding(8) };
+        ayarTablosu.Controls.Add(Etiket("TELEM_PERIOD_MS (50-1000):"), 0, 0);
+        ayarTablosu.Controls.Add(telemKutusu, 1, 0);
+        ayarTablosu.Controls.Add(Etiket("LOG_LEVEL:"), 0, 1);
+        ayarTablosu.Controls.Add(logKutusu, 1, 1);
+        ayarTablosu.Controls.Add(Etiket("RNG_SEED (hex, 0 = donanım RNG):"), 0, 2);
+        ayarTablosu.Controls.Add(tohumKutusu, 1, 2);
+
+        FlowLayoutPanel ayarDugmeleri = new() { AutoSize = true, WrapContents = false };
+        ayarDugmeleri.Controls.AddRange([ayarYazDugmesi, ayarGetirDugmesi]);
+
+        FlowLayoutPanel ayarlar = Dikey();
+        ayarlar.Controls.AddRange(
+        [
+            ayarTablosu,
+            ayarDugmeleri,
+            Not("Holding register 0-3 tek istekte yazılır (FC16); kart biri\n" +
+                "geçersizse hiçbirini yazmaz (exception 03). Tohum F2'de\n" +
+                "yalnızca saklanır, filo açılışta üretilir."),
+        ]);
+
+        FlowLayoutPanel coilPaneli = Dikey();
+        coilPaneli.Controls.AddRange(
+        [
+            telemetriKutusu,
+            logAkisiKutusu,
+            Not("Tıklayınca karta yazılır (FC05); işaret karttaki\nson okunan değeri gösterir."),
+        ]);
+
+        TableLayoutPanel duzen = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(8) };
+        duzen.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        duzen.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        duzen.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        duzen.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        duzen.Controls.Add(Grup("Güvenlik", guvenlik), 0, 0);
+        duzen.SetRowSpan(duzen.GetControlFromPosition(0, 0)!, 2);
+        duzen.Controls.Add(Grup("Ayarlar (holding register 0-3)", ayarlar), 1, 0);
+        duzen.Controls.Add(Grup("Coil'ler", coilPaneli), 1, 1);
+
+        TabPage sayfa = new("Mod / Güvenlik");
+        sayfa.Controls.Add(duzen);
+        return sayfa;
+    }
+
+    // ------------------------------------------------------------------ olaylar
+
+    private async void BaglanDugmesi_Click(object? sender, EventArgs e)
+    {
+        if (worker is not null)
+        {
+            await KapatAsync();
+            return;
+        }
+
+        string ip = ipKutusu.Text.Trim();
+        if (!IPAddress.TryParse(ip, out IPAddress? adres) || (adres.AddressFamily != AddressFamily.InterNetwork))
+        {
+            MessageBox.Show(this, "Geçerli bir IPv4 adresi girin (örnek: 192.168.10.2).", Text,
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        // Eski worker'in gec gelen goruntuleri yeni baglantiyi ezmesin.
+        int benimNesil = ++nesil;
+        Progress<Anlik> ilerleme = new(a =>
+        {
+            if (benimNesil == nesil)
+            {
+                Goster(a);
+            }
+        });
+        ayarlarGeldi = false;
+        bilinenOturumDegisimi = 0;
+        worker = new ModbusWorker(new EasyModbusBaglanti(), ip, (int)portKutusu.Value, ilerleme);
+        worker.Baslat();
+        baglanDugmesi.Text = "Bağlantıyı kes";
+        ipKutusu.Enabled = false;
+        portKutusu.Enabled = false;
+    }
+
+    private async Task KapatAsync()
+    {
+        ModbusWorker? w = worker;
+        if (w is null)
+        {
+            return;
+        }
+        worker = null;
+        baglanDugmesi.Enabled = false;
+        try
+        {
+            await w.DisposeAsync();
+        }
+        finally
+        {
+            baglanDugmesi.Enabled = true;
+            baglanDugmesi.Text = "Bağlan";
+            ipKutusu.Enabled = true;
+            portKutusu.Enabled = true;
+        }
+    }
+
+    private async void EstopDugmesi_Click(object? sender, EventArgs e)
+    {
+        if (worker is null)
+        {
+            Bildir("E-STOP gönderilemedi: karta bağlı değil");
+            MessageBox.Show(this, "E-STOP gönderilemedi: karta bağlı değil.", Text,
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        string? hata = await worker.Calistir(ModbusKomut.EstopKur);
+        if (hata is null)
+        {
+            Bildir("E-STOP gönderildi (coil 0 = 1). Kaldırmak için kartı resetleyin.");
+        }
+        else
+        {
+            MessageBox.Show(this, $"E-STOP gönderilemedi: {hata}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async void AyarYazDugmesi_Click(object? sender, EventArgs e)
+    {
+        if (worker is null)
+        {
+            return;
+        }
+
+        string metin = tohumKutusu.Text.Trim();
+        if (metin.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            metin = metin[2..];
+        }
+        if ((metin.Length is 0 or > 8)
+            || !uint.TryParse(metin, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint tohum))
+        {
+            MessageBox.Show(this, "RNG_SEED en fazla 8 haneli onaltılık bir sayı olmalı (örnek: 0000BEEF).", Text,
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        ushort[] degerler =
+        [
+            (ushort)telemKutusu.Value,
+            (ushort)Math.Max(0, logKutusu.SelectedIndex),
+            (ushort)(tohum >> 16),
+            (ushort)(tohum & 0xFFFF),
+        ];
+        ayarYazDugmesi.Enabled = false;
+        string? hata = await worker.Calistir(new HoldingYazKomutu(Icd.HrTelemPeriodMs, degerler));
+        ayarYazDugmesi.Enabled = worker is not null;
+        if (hata is null)
+        {
+            Bildir("Ayarlar karta yazıldı (FC16, holding 0-3).");
+        }
+        else
+        {
+            MessageBox.Show(this, $"Ayarlar yazılamadı: {hata}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async void CoilKutusu_Click(object? sender, EventArgs e)
+    {
+        if ((worker is null) || (sender is not CheckBox kutu))
+        {
+            return;
+        }
+        int adres = (kutu == telemetriKutusu) ? Icd.CoilTelemetryEnable : Icd.CoilLogStreamEnable;
+        string? hata = await worker.Calistir(new CoilYazKomutu(adres, !kutu.Checked));
+        if (hata is not null)
+        {
+            Bildir($"Coil {adres} yazılamadı: {hata}");
+        }
+    }
+
+    // ------------------------------------------------------------------ goruntu
+
+    private void Goster(Anlik? a)
+    {
+        son = a;
+        BaglantiDurumu durum = a?.Durum ?? BaglantiDurumu.Kesik;
+        (string metin, Color renk) = durum switch
+        {
+            BaglantiDurumu.Bagli => ($"Bağlı: {a!.Hedef}", YesilRenk),
+            BaglantiDurumu.Baglaniyor => ($"Bağlanıyor: {a!.Hedef}", TuruncuRenk),
+            BaglantiDurumu.Bekliyor => (string.Format(Kultur, "Bağlantı yok: {0:F1} s sonra yeniden denenecek",
+                                                      a!.SonrakiDenemeMs / 1000.0), KirmiziRenk),
+            _ => ("Bağlı değil", SystemColors.ControlText),
+        };
+        baglantiEtiketi.Text = metin;
+        baglantiEtiketi.ForeColor = renk;
+        durumYazisi.Text = (Environment.TickCount64 < islemMesajiBitis) ? islemMesaji
+            : a?.SonHata is null ? metin
+            : $"{metin}  |  Son hata: {a.SonHata}";
+        istekYazisi.Text = a is null ? string.Empty
+            : string.Format(Kultur, "İstek {0:N0} / istisna {1:N0}  |  gecikme {2:F1} ms",
+                            a.IstekSayisi, a.IstisnaSayisi, a.SonGecikmeMs);
+
+        if ((a is not null) && (a.OturumDegisimSayisi > bilinenOturumDegisimi))
+        {
+            // Kart yeniden basladi: ayarlar varsayilana dondu, alanlari tazele.
+            bilinenOturumDegisimi = a.OturumDegisimSayisi;
+            ayarlarGeldi = false;
+        }
+
+        SistemiGoster(a, metin);
+        RobotlariGoster(a);
+        GuvenligiGoster(a);
+    }
+
+    private void SistemiGoster(Anlik? a, string baglantiMetni)
+    {
+        Yaz(AlanBaglanti, baglantiMetni);
+        SistemBilgisi? s = a?.Sistem;
+        Yaz(AlanOturum, s is null ? "-" : $"{s.OturumKimligi:X16}");
+        Yaz(AlanSurumOzeti, s is null ? "-" : s.SurumOzeti == 0 ? "00000000 (F5'te doldurulacak)" : $"{s.SurumOzeti:X8}");
+        Yaz(AlanFw, s is null ? "-" : $"{s.FwSurumu >> 8}.{s.FwSurumu & 0xFF} (0x{s.FwSurumu:X4})");
+        Yaz(AlanSistem, s is null ? "-" : Adlar.Sistemin(s.Durum));
+        Yaz(AlanCalisma, s is null ? "-" : Sure(s.CalismaS));
+        Yaz(AlanReset, s is null ? "-" : Adlar.Reset(s.SonReset));
+        Yaz(AlanRobot, s is null ? "-" : s.RobotSayisi.ToString(Kultur));
+        Yaz(AlanModlar, s is null ? "-" : DepoModlari(s));
+        Yaz(AlanCpu, s is null ? "-" : s.CpuYukuBinde == 0
+            ? "%0 (F5'te ölçülecek)"
+            : string.Format(Kultur, "%{0:F1}", s.CpuYukuBinde / 10.0));
+        Yaz(AlanIsler, s is null ? "-" : $"{s.AktifIs} / {s.BekleyenIs}");
+        Yaz(AlanLogKaybi, s?.LogKaybi.ToString(Kultur) ?? "-");
+        Yaz(AlanPolis, s?.PolisKaybi.ToString(Kultur) ?? "-");
+        Yaz(AlanTampon, s?.MinBosTampon.ToString(Kultur) ?? "-");
+
+        IReadOnlyList<bool>? d = a?.DiscreteGirisler;
+        Yaz(AlanDiEstop, Bit(d, Icd.DiEstopActive));
+        Yaz(AlanDiAriza, Bit(d, Icd.DiAnyFault));
+        Yaz(AlanDiOturum, Bit(d, Icd.DiSecureSessionReady) + " (F7: güvenli oturum)");
+        Yaz(AlanDiAcilis, Bit(d, Icd.DiLastBootWasFault));
+        Yaz(AlanIstek, a is null ? "-" : string.Format(Kultur, "{0:N0} / {1:N0}", a.IstekSayisi, a.IstisnaSayisi));
+        Yaz(AlanGecikme, (a?.SonGecikmeMs > 0) ? string.Format(Kultur, "{0:F2} ms", a.SonGecikmeMs) : "-");
+        Yaz(AlanYeniden, a is null ? "-" : $"{a.YenidenBaglanmaSayisi} / {a.OturumDegisimSayisi}");
+        Yaz(AlanHata, a?.SonHata ?? "-");
+    }
+
+    private void RobotlariGoster(Anlik? a)
+    {
+        robotlar = a?.Robotlar ?? [];
+        if (robotTablosu.RowCount != robotlar.Count)
+        {
+            robotTablosu.RowCount = robotlar.Count;
+        }
+        robotTablosu.Invalidate();
+    }
+
+    private void GuvenligiGoster(Anlik? a)
+    {
+        SistemBilgisi? s = a?.Sistem;
+        sistemDurumuEtiketi.Text = s is null ? "-" : Adlar.Sistemin(s.Durum);
+        sistemDurumuEtiketi.ForeColor = s?.Durum switch
+        {
+            SistemDurumu.Run => YesilRenk,
+            SistemDurumu.Estop => KirmiziRenk,
+            null => SystemColors.ControlText,
+            _ => TuruncuRenk,
+        };
+        depoModlariEtiketi.Text = "Depo modları: " + (s is null ? "-" : DepoModlari(s));
+
+        if (a?.Coiller is { } c)
+        {
+            telemetriKutusu.Checked = c[Icd.CoilTelemetryEnable];
+            logAkisiKutusu.Checked = c[Icd.CoilLogStreamEnable];
+        }
+        if (!ayarlarGeldi && (a?.Ayarlar is { } h))
+        {
+            AyarlariDoldur(h);
+            ayarlarGeldi = true;
+        }
+
+        bool bagli = a?.Durum == BaglantiDurumu.Bagli;
+        ayarYazDugmesi.Enabled = bagli;
+        ayarGetirDugmesi.Enabled = bagli;
+        telemetriKutusu.Enabled = bagli;
+        logAkisiKutusu.Enabled = bagli;
+        // E-STOP dugmesi hicbir durumda gizlenmez / pasif olmaz.
+    }
+
+    private void AyarlariDoldur(IReadOnlyList<ushort>? h)
+    {
+        if (h is null)
+        {
+            return;
+        }
+        telemKutusu.Value = Math.Clamp((int)h[Icd.HrTelemPeriodMs], Icd.TelemPeriyotAsgari, Icd.TelemPeriyotAzami);
+        logKutusu.SelectedIndex = h[Icd.HrLogLevel] < logKutusu.Items.Count ? h[Icd.HrLogLevel] : -1;
+        tohumKutusu.Text = $"{Cozucu.U32(h[Icd.HrRngSeed], h[Icd.HrRngSeed + 1]):X8}";
+    }
+
+    private void RobotHucresi(object? sender, DataGridViewCellValueEventArgs e)
+    {
+        if ((e.RowIndex < 0) || (e.RowIndex >= robotlar.Count))
+        {
+            return;
+        }
+        RobotKaydi r = robotlar[e.RowIndex];
+        e.Value = e.ColumnIndex switch
+        {
+            0 => $"0x{r.Id:X2}",
+            1 => Adlar.Tip(r.Tip),
+            2 => Adlar.Depo(r.Depo),
+            3 => Adlar.Durum(r.Durum),
+            4 => Adlar.Yetenekler(r.Yetenekler),
+            5 => Adlar.Yetenekler(r.EtkinYetenekler),
+            6 => r.XMm.ToString("N0", Kultur),
+            7 => r.YMm.ToString("N0", Kultur),
+            8 => r.ZMm.ToString("N0", Kultur),
+            9 => $"%{r.BataryaYuzde}",
+            10 => r.ArizaKodu == 0 ? "-" : $"0x{r.ArizaKodu:X2}",
+            11 => r.IsKimligi == 0 ? "-" : r.IsKimligi.ToString(Kultur),
+            12 => r.IsDonemi.ToString(Kultur),
+            13 => r.HbYasiMs.ToString(Kultur),
+            _ => null,
+        };
+    }
+
+    private void RobotSatirRengi(object? sender, DataGridViewCellFormattingEventArgs e)
+    {
+        if ((e.RowIndex < 0) || (e.RowIndex >= robotlar.Count) || (e.CellStyle is null))
+        {
+            return;
+        }
+        RobotKaydi r = robotlar[e.RowIndex];
+        if ((r.Durum == RobotDurumu.Fault) || (r.ArizaKodu != 0))
+        {
+            e.CellStyle.BackColor = ArizaSatirRengi;
+        }
+        if ((e.ColumnIndex == 9) && (r.BataryaYuzde < 20))
+        {
+            e.CellStyle.ForeColor = KirmiziRenk;
+        }
+    }
+
+    // ------------------------------------------------------------------ yardimcilar
+
+    private void Yaz(string alan, string deger)
+    {
+        ListViewItem.ListViewSubItem hucre = sistemSatirlari[alan].SubItems[1];
+        if (hucre.Text != deger)
+        {
+            hucre.Text = deger;
+        }
+    }
+
+    private static string Bit(IReadOnlyList<bool>? d, int i) => d is null ? "-" : d[i] ? "1" : "0";
+
+    /// <summary>Islem sonucunu durum cubugunda birkac saniye tutar (goruntu ezmesin).</summary>
+    private void Bildir(string mesaj)
+    {
+        islemMesaji = mesaj;
+        islemMesajiBitis = Environment.TickCount64 + MesajSuresiMs;
+        durumYazisi.Text = mesaj;
+    }
+
+    private static string DepoModlari(SistemBilgisi s) =>
+        string.Join(", ", s.DepoModlari.Select((m, i) => $"{Adlar.Depo((byte)i)}: {Adlar.Mod(m)}"));
+
+    private static string Sure(uint saniye)
+    {
+        TimeSpan t = TimeSpan.FromSeconds(saniye);
+        return string.Format(Kultur, "{0} g {1:D2}:{2:D2}:{3:D2} ({4:N0} s)",
+                             (int)t.TotalDays, t.Hours, t.Minutes, t.Seconds, saniye);
+    }
+
+    private static Label Etiket(string metin) =>
+        new() { Text = metin, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 6, 4, 4) };
+
+    private static Label Not(string metin) =>
+        new() { Text = metin, AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 8, 8, 4) };
+
+    private static FlowLayoutPanel Dikey() =>
+        new() { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
+
+    private static GroupBox Grup(string baslik, Control icerik)
+    {
+        GroupBox g = new() { Text = baslik, Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
+        g.Controls.Add(icerik);
+        return g;
+    }
+}

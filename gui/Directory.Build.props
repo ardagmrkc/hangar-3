@@ -1,0 +1,16 @@
+<Project>
+  <!-- Uc projenin ortak ayarlari -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+    <!-- packages.lock.json: paket surumleri ve icerik ozetleri sabitlenir;
+         CI kilitli modda (locked mode) farkli bir paket gelirse durur. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <Authors>HANGAR-3</Authors>
+    <Product>HANGAR-3</Product>
+  </PropertyGroup>
+</Project>

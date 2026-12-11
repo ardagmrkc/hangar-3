@@ -1,5 +1,6 @@
-/* FreeRTOS-Plus-TCP V4.4.2 yapilandirmasi - HANGAR-3 F0 (ag temeli).
- * IPv4 + UDP, statik IP (DHCP yok), ping cevabi. TCP F2'de (Modbus) acilacak.
+/* FreeRTOS-Plus-TCP V4.4.2 yapilandirmasi - HANGAR-3 F0 (ag temeli) + F2.
+ * IPv4 + UDP + TCP (Modbus TCP sunucusu, port 502), statik IP (DHCP yok),
+ * ping cevabi.
  *
  * Burada sadece varsayilandan farkli olan ayarlar, tasarim dokumaninin
  * "FreeRTOSIPConfig kritik ayarlar" listesi ve STM32 Ethernet surucusunun
@@ -18,7 +19,7 @@
 #define ipconfigUSE_IPv4                     1
 #define ipconfigUSE_IPv6                     0   /* IPv6 (ND, RA, DHCPv6) yok    */
 #define ipconfigUSE_RA                       0
-#define ipconfigUSE_TCP                      0   /* F2: Modbus TCP icin 1 olacak */
+#define ipconfigUSE_TCP                      1   /* F2: Modbus TCP sunucusu       */
 #define ipconfigUSE_DNS                      0   /* isim cozumleme gerekmiyor    */
 #define ipconfigREPLY_TO_INCOMING_PINGS      1   /* F0 kabul: 1000 ping kayipsiz */
 
@@ -93,5 +94,29 @@
 /* Yukaridaki tek bilincli tercih icin surucunun "Consider enabling ..."
  * #warning'ini bastir (diger uc oneri zaten acik). */
 #define ipconfigPORT_SUPPRESS_WARNING            1
+
+/* ------------------------------------------------------------------------- */
+/* TCP (F2: Modbus TCP)                                                       */
+/* ------------------------------------------------------------------------- */
+/* ModbusSrv tek gorevde bir dinleyen soket + en fazla 2 istemciyi
+ * FreeRTOS_select() ile bekler. */
+#define ipconfigSUPPORT_SELECT_FUNCTION          1
+
+/* Soket basina akis tamponlari (heap'ten, baglanti kurulunca). Modbus ADU'su
+ * en fazla 260 bayt oldugu icin 2 x MSS yeterli; varsayilan 4 x MSS'ti.
+ * 2 istemci x (RX + TX) x 2920 = ~12 KB heap. */
+#define ipconfigTCP_RX_BUFFER_LENGTH             ( 2U * ipconfigTCP_MSS )
+#define ipconfigTCP_TX_BUFFER_LENGTH             ( 2U * ipconfigTCP_MSS )
+
+/* Kayan pencere segment tanimlayicilari (tum TCP soketleri ortak, ilk TCP
+ * soketinde heap'ten bir kez ayrilir). Varsayilan 256 (~16 KB); iki kucuk
+ * Modbus baglantisi icin 32 fazlasiyla yeter. */
+#define ipconfigTCP_WIN_SEG_COUNT                32
+
+/* Kopan GUI'nin (kablo cekildi, PC uykuya gecti) baglantisi sonsuza kadar
+ * acik kalip iki istemci sinirini doldurmasin: 20 s sessizlikten sonra
+ * keep-alive yoklamasi, cevap gelmezse baglanti kapanir. */
+#define ipconfigTCP_KEEP_ALIVE                   1
+#define ipconfigTCP_KEEP_ALIVE_INTERVAL          20
 
 #endif /* FREERTOS_IP_CONFIG_H */

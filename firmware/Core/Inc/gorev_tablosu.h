@@ -6,7 +6,7 @@
  * configMAX_PRIORITIES = 13 -> 0..12). Yigin boyutlari KELIME (word)
  * cinsindendir; xTaskCreateStatic bayt degil kelime ister.
  *
- * Faz durumu: F0'da yalnizca isaretli (*) gorevler vardir; digerleri
+ * Faz durumu: yalnizca isaretli (*) gorevler var (F0 + F2); digerleri
  * ilgili fazda eklenecek, degerler simdiden burada sabit.
  *
  *   Onc. Gorev           Faz  Not
@@ -14,7 +14,7 @@
  *   11   EMAC_STM32  (*)  F0  Plus-TCP surucusu; bkz. ONCELIK_EMAC notu
  *   10   IP-task     (*)  F0  Plus-TCP (ipconfigIP_TASK_PRIORITY)
  *    9   Tmr Svc     (*)  F0  FreeRTOS timer gorevi (configTIMER_TASK_PRIORITY)
- *    8   ModbusSrv        F2
+ *    8   ModbusSrv   (*)  F2  Modbus TCP sunucusu (port 502)
  *    7   BusRouter        F3
  *    6   NetTx            F3  tek UDP soket sahibi
  *    6   UdpEcho     (*)  F0  gecici test araci, yalnizca debug derlemesi
@@ -52,6 +52,7 @@
  * = 1024 kelime (dokumandaki 512'den buyuk; fazlasi zararsiz). */
 #define YIGIN_IP                768U
 #define YIGIN_TMRSVC            384U
+#define YIGIN_MODBUS            1024U   /* dokuman: 1024 (Modbus TCP + GCM) */
 #define YIGIN_UDP_ECHO          512U
 #define YIGIN_NEFES             256U
 

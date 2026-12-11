@@ -1,0 +1,401 @@
+/*
+ * modbus_srv.c - ModbusSrv gorevi: Modbus TCP sunucusu (port 502)
+ *
+ * Yapi: tek gorev, bir dinleyen soket ve en fazla iki istemci soketi,
+ * hepsi tek bir FreeRTOS_select() kumesinde. Dinleyen soket kumedeyken
+ * Plus-TCP yeni istemci soketini de kumeye kendisi ekler (READ | EXCEPT).
+ * Backlog 2: ucuncu baglanti istegi yigin tarafindan RST ile reddedilir.
+ *
+ * Her istemcinin kendi tamponu vardir; TCP akisi parca parca gelse de
+ * modbus_adu_bul() tam ADU'yu ayirir. Her ADU bir jeton harcar (policer);
+ * jeton yoksa istek islenmez, exception 06 doner.
+ *
+ * HNG-R-01: sonsuz bekleme yok (select 1 s, alma DONTWAIT, gonderme 10 ms).
+ * HNG-R-02: gorev statik; soketler ve select kumesi Plus-TCP'nin heap'inden
+ * (dinamik bellek yalnizca Plus-TCP icin acik).
+ */
+#include "FreeRTOS.h"
+#include "task.h"
+#include "FreeRTOS_IP.h"
+#include "FreeRTOS_Sockets.h"
+#include "NetworkBufferManagement.h"
+#include "gorev_tablosu.h"
+#include "modbus_srv.h"
+#include "modbus_pdu.h"
+#include "regmap.h"
+#include "policer.h"
+#include "filo.h"
+
+#include <string.h>
+
+#define SECIM_BEKLEME_MS    1000U   /* olay yoksa en gec bu kadar sonra uyan   */
+#define KAPANIS_BEKLEME_MS  50U     /* kapanan istemci varken select suresi    */
+#define KAPANIS_SINIRI_MS   500U    /* FIN el sikismasi icin en fazla bekleme  */
+#define AG_BEKLEME_MS       1000U
+#define RNG_DENEME_AZAMI    16U
+/* Tampondaki tam ADU'larin hepsi tek turda islenir: en kisa ADU 8 bayttir. */
+#define ADU_TUR_AZAMI       ((MB_ADU_AZAMI / 8U) + 1U)
+/* Soketten okuma turu: tampon dolup bosaldikca tekrar okunur. */
+#define OKUMA_TUR_AZAMI     4U
+
+typedef struct
+{
+    Socket_t   soket;                   /* FREERTOS_INVALID_SOCKET: bos slot */
+    size_t     dolu;
+    uint8_t    kapaniyor;
+    TickType_t kapanis_basi;
+    uint8_t    tampon[MB_ADU_AZAMI];
+} istemci_t;
+
+modbus_durumu_t g_modbus;
+
+static StackType_t   modbus_yigini[YIGIN_MODBUS];
+static StaticTask_t  modbus_tcb;
+static TaskHandle_t  modbus_gorevi_h;
+static volatile uint32_t ag_hazir_bayragi;
+
+static SocketSet_t   kume;
+static Socket_t      dinleyici;
+static istemci_t     istemciler[MODBUS_ISTEMCI_AZAMI];
+static uint8_t       cevap[MB_ADU_AZAMI];
+
+static kova_t            kova;
+static regmap_goruntu_t  goruntu;
+static regmap_ayarlar_t  ayarlar;
+static uint16_t          sistem_durumu = HNG_SISTEM_INIT;
+
+/* ------------------------------------------------------------------------- */
+/* Register goruntusu                                                         */
+/* ------------------------------------------------------------------------- */
+
+static uint32_t rastgele32(void)
+{
+    uint32_t sayi = 0U;
+    uint32_t deneme;
+    BaseType_t tamam = pdFALSE;
+
+    for (deneme = 0U; (tamam == pdFALSE) && (deneme < RNG_DENEME_AZAMI); deneme++)
+    {
+        tamam = xApplicationGetRandomNumber(&sayi);
+    }
+    configASSERT(tamam != pdFALSE);
+    return sayi;
+}
+
+/* Her istekten once: degisen alanlar tazelenir. Robot kayitlari filo.c'de
+ * kritik bolumde kopyalanir. */
+static void goruntu_guncelle(void)
+{
+    uint8_t k;
+
+    if (ayarlar.estop_istendi != 0U)
+    {
+        sistem_durumu = HNG_SISTEM_ESTOP;
+    }
+
+    goruntu.sistem_durumu = sistem_durumu;
+    goruntu.calisma_s = (uint32_t)(xTaskGetTickCount() / (TickType_t)configTICK_RATE_HZ);
+    goruntu.polis_kaybi = (uint16_t)(kova.dusurulen & 0xFFFFU);
+    goruntu.min_bos_tampon = (uint16_t)uxGetMinimumFreeNetworkBuffers();
+    goruntu.robot_sayisi = filo_kopyala(goruntu.robotlar);
+
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        /* F5'te depo modu maskesi de eklenecek (safety/caps). */
+        goruntu.etkin_yetenek[k] = (uint16_t)(goruntu.robotlar[k].caps & goruntu.robotlar[k].caps_override);
+        goruntu.hb_yasi_ms[k] = 0U;     /* F3: heartbeat yazilimsal zamanlayicilari */
+    }
+
+    g_modbus.sistem_durumu = sistem_durumu;
+    /* Soketler ve TCP akis tamponlari heap'ten: kart testinde Live Watch ile izlenir. */
+    g_modbus.en_az_bos_heap = (uint32_t)xPortGetMinimumEverFreeHeapSize();
+}
+
+/* ------------------------------------------------------------------------- */
+/* Soketler                                                                   */
+/* ------------------------------------------------------------------------- */
+
+static void dinleyici_ac(void)
+{
+    struct freertos_sockaddr yerel;
+    TickType_t const bekleme_yok = 0U;
+    BaseType_t sonuc;
+
+    kume = FreeRTOS_CreateSocketSet();
+    configASSERT(kume != NULL);
+
+    dinleyici = FreeRTOS_socket(FREERTOS_AF_INET, FREERTOS_SOCK_STREAM, FREERTOS_IPPROTO_TCP);
+    configASSERT(dinleyici != FREERTOS_INVALID_SOCKET);
+
+    /* accept() ve istemcilerin recv()'i beklemesin: hepsi select ile uyanir.
+     * Istemci soketleri bu ayari dinleyiciden devralir. */
+    (void)FreeRTOS_setsockopt(dinleyici, 0, FREERTOS_SO_RCVTIMEO, &bekleme_yok, sizeof(bekleme_yok));
+
+    (void)memset(&yerel, 0, sizeof(yerel));
+    yerel.sin_len = (uint8_t)sizeof(yerel);
+    yerel.sin_family = FREERTOS_AF_INET;
+    yerel.sin_port = FreeRTOS_htons(MB_TCP_PORT);
+    yerel.sin_address.ulIP_IPv4 = FREERTOS_INADDR_ANY;
+    sonuc = FreeRTOS_bind(dinleyici, &yerel, (socklen_t)sizeof(yerel));
+    configASSERT(sonuc == 0);
+
+    sonuc = FreeRTOS_listen(dinleyici, (BaseType_t)MODBUS_ISTEMCI_AZAMI);
+    configASSERT(sonuc == 0);
+
+    FreeRTOS_FD_SET(dinleyici, kume, eSELECT_READ);
+}
+
+/* Bekleyen baglantiyi alir. 1: yeni istemci alindi, 0: bekleyen yok. */
+static uint32_t baglanti_kabul_et(void)
+{
+    struct freertos_sockaddr uzak;
+    socklen_t uzak_boyu = (socklen_t)sizeof(uzak);
+    Socket_t yeni = FreeRTOS_accept(dinleyici, &uzak, &uzak_boyu);
+    uint32_t alindi = 0U;
+
+    if ((yeni != NULL) && (yeni != FREERTOS_INVALID_SOCKET))
+    {
+        alindi = 1U;
+        uint32_t i;
+        istemci_t *bos = NULL;
+
+        for (i = 0U; i < MODBUS_ISTEMCI_AZAMI; i++)
+        {
+            if ((bos == NULL) && (istemciler[i].soket == FREERTOS_INVALID_SOCKET))
+            {
+                bos = &istemciler[i];
+            }
+        }
+
+        if (bos != NULL)
+        {
+            bos->soket = yeni;
+            bos->dolu = 0U;
+            bos->kapaniyor = 0U;
+            g_modbus.baglanti++;
+            g_modbus.aktif_istemci++;
+            /* Plus-TCP istemciyi kumeye READ | EXCEPT ile zaten ekledi. */
+            FreeRTOS_FD_SET(yeni, kume, (EventBits_t)(eSELECT_READ | eSELECT_EXCEPT));
+        }
+        else
+        {
+            /* Backlog 2 oldugu icin olmamali; yine de bos slot yoksa kapat. */
+            (void)FreeRTOS_closesocket(yeni);
+        }
+    }
+    return alindi;
+}
+
+static void kapatmaya_basla(istemci_t *c)
+{
+    /* ESTABLISHED degilse (karsi taraf zaten kapattiysa) hata doner; onemsiz. */
+    (void)FreeRTOS_shutdown(c->soket, FREERTOS_SHUT_RDWR);
+    c->kapaniyor = 1U;
+    c->kapanis_basi = xTaskGetTickCount();
+    c->dolu = 0U;
+}
+
+static void kapat(istemci_t *c)
+{
+    FreeRTOS_FD_CLR(c->soket, kume, eSELECT_ALL);
+    (void)FreeRTOS_closesocket(c->soket);
+    c->soket = FREERTOS_INVALID_SOCKET;
+    c->kapaniyor = 0U;
+    c->dolu = 0U;
+    if (g_modbus.aktif_istemci > 0U)
+    {
+        g_modbus.aktif_istemci--;
+    }
+}
+
+/* Tampondaki tam ADU'lari isler. 0: baglanti saglam, 1: kapatilmali. */
+static uint32_t adulari_isle(istemci_t *c)
+{
+    modbus_baglam_t const baglam = { &goruntu, &ayarlar };
+    uint32_t kapat_gerek = 0U;
+    uint32_t tur;
+
+    for (tur = 0U; (tur < ADU_TUR_AZAMI) && (kapat_gerek == 0U); tur++)
+    {
+        size_t adu_boyu = 0U;
+        mb_adu_t const durum = modbus_adu_bul(c->tampon, c->dolu, &adu_boyu);
+
+        if (durum == MB_ADU_EKSIK)
+        {
+            break;
+        }
+        else if (durum == MB_ADU_GECERSIZ)
+        {
+            g_modbus.gecersiz_cerceve++;
+            kapat_gerek = 1U;
+        }
+        else
+        {
+            int const izin = kova_izin(&kova, (uint32_t)xTaskGetTickCount());
+            size_t cevap_boyu;
+
+            goruntu_guncelle();
+            cevap_boyu = modbus_isle(c->tampon, adu_boyu, cevap, &baglam, (izin != 0) ? 0 : 1);
+            goruntu_guncelle();     /* E-STOP coil'i yazildiysa durum hemen gorunsun */
+
+            g_modbus.istek++;
+            if (izin == 0)
+            {
+                g_modbus.polis_dusurulen++;
+            }
+            if ((cevap_boyu > MB_MBAP_BOYU) && ((cevap[MB_MBAP_BOYU] & 0x80U) != 0U))
+            {
+                g_modbus.istisna++;
+            }
+
+            if (cevap_boyu > 0U)
+            {
+                BaseType_t const gonderilen = FreeRTOS_send(c->soket, cevap, cevap_boyu, 0);
+
+                if (gonderilen != (BaseType_t)cevap_boyu)
+                {
+                    g_modbus.gonderme_hatasi++;
+                    kapat_gerek = 1U;
+                }
+            }
+
+            /* Islenen ADU'yu tampondan cikar. */
+            c->dolu -= adu_boyu;
+            (void)memmove(c->tampon, &c->tampon[adu_boyu], c->dolu);
+        }
+    }
+
+    return kapat_gerek;
+}
+
+static void istemciye_hizmet(istemci_t *c)
+{
+    if (c->kapaniyor != 0U)
+    {
+        uint8_t cop[16];
+        BaseType_t const r = FreeRTOS_recv(c->soket, cop, sizeof(cop), FREERTOS_MSG_DONTWAIT);
+
+        if ((r < 0) || ((xTaskGetTickCount() - c->kapanis_basi) >= pdMS_TO_TICKS(KAPANIS_SINIRI_MS)))
+        {
+            kapat(c);
+        }
+    }
+    else
+    {
+        uint32_t kapat_gerek = 0U;
+        uint32_t tur;
+
+        for (tur = 0U; (tur < OKUMA_TUR_AZAMI) && (kapat_gerek == 0U); tur++)
+        {
+            BaseType_t const alinan = FreeRTOS_recv(c->soket, &c->tampon[c->dolu],
+                                                    sizeof(c->tampon) - c->dolu,
+                                                    FREERTOS_MSG_DONTWAIT);
+            if (alinan < 0)
+            {
+                kapat_gerek = 1U;       /* karsi taraf kapatti veya hata */
+            }
+            else if (alinan == 0)
+            {
+                break;                  /* okunacak veri kalmadi */
+            }
+            else
+            {
+                c->dolu += (size_t)alinan;
+                kapat_gerek = adulari_isle(c);
+            }
+        }
+
+        if (kapat_gerek != 0U)
+        {
+            kapatmaya_basla(c);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Gorev                                                                      */
+/* ------------------------------------------------------------------------- */
+
+static void modbus_gorevi(void *parametre)
+{
+    (void)parametre;
+
+    while (ag_hazir_bayragi == 0U)
+    {
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(AG_BEKLEME_MS));
+    }
+
+    dinleyici_ac();
+    kova_baslat(&kova, MODBUS_ORAN_HZ, MODBUS_PATLAMA, (uint32_t)xTaskGetTickCount());
+    sistem_durumu = HNG_SISTEM_RUN;
+    goruntu_guncelle();
+
+    for (;;)
+    {
+        TickType_t bekleme = pdMS_TO_TICKS(SECIM_BEKLEME_MS);
+        uint32_t i;
+
+        for (i = 0U; i < MODBUS_ISTEMCI_AZAMI; i++)
+        {
+            if ((istemciler[i].soket != FREERTOS_INVALID_SOCKET) && (istemciler[i].kapaniyor != 0U))
+            {
+                bekleme = pdMS_TO_TICKS(KAPANIS_BEKLEME_MS);
+            }
+        }
+
+        (void)FreeRTOS_select(kume, bekleme);
+
+        /* accept() beklemez (RCVTIMEO 0): her uyanista bekleyenler alinir.
+         * Iki baglanti ayni anda gelirse dinleyicinin READ olayi tek kez
+         * gorunebilir; bu yuzden olay bitine bakmadan bosalana kadar denenir. */
+        for (i = 0U; i < MODBUS_ISTEMCI_AZAMI; i++)
+        {
+            if (baglanti_kabul_et() == 0U)
+            {
+                break;
+            }
+        }
+
+        for (i = 0U; i < MODBUS_ISTEMCI_AZAMI; i++)
+        {
+            if (istemciler[i].soket != FREERTOS_INVALID_SOCKET)
+            {
+                istemciye_hizmet(&istemciler[i]);
+            }
+        }
+    }
+}
+
+void modbus_srv_init(uint16_t son_reset)
+{
+    uint32_t const ust = rastgele32();
+    uint32_t const alt = rastgele32();
+    uint32_t i;
+
+    for (i = 0U; i < MODBUS_ISTEMCI_AZAMI; i++)
+    {
+        istemciler[i].soket = FREERTOS_INVALID_SOCKET;
+    }
+
+    regmap_ayarlar_varsayilan(&ayarlar);
+    (void)memset(&goruntu, 0, sizeof(goruntu));
+    goruntu.son_reset = son_reset;
+    /* SESSION_ID: her acilista yeni (F7: nonce'un ilk 7 bayti buradan). */
+    goruntu.oturum[0] = (uint16_t)(ust >> 16U);
+    goruntu.oturum[1] = (uint16_t)(ust & 0xFFFFU);
+    goruntu.oturum[2] = (uint16_t)(alt >> 16U);
+    goruntu.oturum[3] = (uint16_t)(alt & 0xFFFFU);
+
+    modbus_gorevi_h = xTaskCreateStatic(modbus_gorevi, "ModbusSrv", YIGIN_MODBUS, NULL,
+                                        ONCELIK_MODBUS, modbus_yigini, &modbus_tcb);
+    configASSERT(modbus_gorevi_h != NULL);
+}
+
+void modbus_srv_ag_hazir(void)
+{
+    ag_hazir_bayragi = 1U;
+    if (modbus_gorevi_h != NULL)
+    {
+        (void)xTaskNotifyGive(modbus_gorevi_h);
+    }
+}

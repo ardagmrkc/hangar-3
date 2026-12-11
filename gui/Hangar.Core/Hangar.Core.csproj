@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Arayuzden bagimsiz katman: ICD sabitleri, register cozumu, ModbusWorker.
+       WinForms'a bagli degildir; NUnit testleri Linux CI'da da kosar. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Hangar.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- EasyModbusTCP yalnizca net40 derlemesi icerir; .NET 10'da calisir
+         ama NuGet NU1701 uyarisi verir (uyarilar hata sayildigi icin susturulur). -->
+    <PackageReference Include="EasyModbusTCP" Version="5.6.0" NoWarn="NU1701" />
+    <!-- EasyModbus seri port destegi icin System.IO.Ports'u ister; .NET 10'da
+         bu artik ayri bir paket (yoksa ModbusClient olusturulurken
+         FileNotFoundException). Seri port kullanilmaz. -->
+    <PackageReference Include="System.IO.Ports" Version="10.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hangar.Tests" />
+  </ItemGroup>
+</Project>

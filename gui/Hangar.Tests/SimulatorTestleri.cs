@@ -1,0 +1,297 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+
+namespace Hangar.Tests;
+
+/// <summary>
+/// tests/host/sim/modbus_sim'i (firmware'in regmap + modbus_pdu + policer +
+/// fleet_gen kodu, TCP arkasinda) baslatir. Yol: HANGAR_SIM ortam degiskeni
+/// veya build/host/modbus_sim(.exe). Bulunamazsa testler atlanir; HANGAR_SIM
+/// verilmis ama dosya yoksa (CI) basarisiz olur.
+/// </summary>
+internal sealed class SimSureci : IDisposable
+{
+    public const uint Tohum = 12345;
+
+    private static readonly string[] Adlar = ["modbus_sim.exe", "modbus_sim"];
+
+    private readonly Process surec;
+
+    private SimSureci(Process surec, int port)
+    {
+        this.surec = surec;
+        Port = port;
+    }
+
+    public int Port { get; }
+
+    public static SimSureci Baslat()
+    {
+        string? yol = Environment.GetEnvironmentVariable("HANGAR_SIM");
+        bool zorunlu = !string.IsNullOrEmpty(yol);
+        if (!zorunlu)
+        {
+            string kok = DepoKoku.Bul();
+            yol = Adlar
+                .Select(a => Path.Combine(kok, "build", "host", a))
+                .FirstOrDefault(File.Exists);
+        }
+        if ((yol is null) || !File.Exists(yol))
+        {
+            if (zorunlu)
+            {
+                Assert.Fail($"HANGAR_SIM={yol} bulunamadi");
+            }
+            Assert.Ignore("modbus_sim yok: once host testlerini derleyin (cmake --build build/host)");
+        }
+
+        int port = BosPort();
+        Process p = new()
+        {
+            StartInfo = new ProcessStartInfo(yol!, $"{port} {Tohum}")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            },
+        };
+        p.Start();
+        Task<string?> satir = p.StandardOutput.ReadLineAsync();
+        if (!satir.Wait(TimeSpan.FromSeconds(5)) || (satir.Result?.Contains("hazir", StringComparison.Ordinal) != true))
+        {
+            p.Kill();
+            p.Dispose();
+            Assert.Fail($"modbus_sim baslamadi: {(satir.IsCompleted ? satir.Result : "zaman asimi")}");
+        }
+        return new SimSureci(p, port);
+    }
+
+    public void Dispose()
+    {
+        if (!surec.HasExited)
+        {
+            surec.Kill();
+            surec.WaitForExit(2000);
+        }
+        surec.Dispose();
+    }
+
+    private static int BosPort()
+    {
+        TcpListener l = new(IPAddress.Loopback, 0);
+        l.Start();
+        int port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+}
+
+/// <summary>EasyModbusBaglanti'nin gercek bir Modbus TCP sunucusuna karsi testleri.</summary>
+[TestFixture]
+[Category("Sim")]
+[NonParallelizable]
+public class SimulatorTestleri
+{
+    private SimSureci sim = null!;
+    private EasyModbusBaglanti m = null!;
+
+    [OneTimeSetUp]
+    public void SimBaslat() => sim = SimSureci.Baslat();
+
+    [OneTimeTearDown]
+    public void SimDurdur() => sim?.Dispose();
+
+    [SetUp]
+    public void Baglan()
+    {
+        m = new EasyModbusBaglanti();
+        m.Baglan("127.0.0.1", sim.Port, 1000);
+    }
+
+    [TearDown]
+    public void Kes()
+    {
+        m.Dispose();
+        Thread.Sleep(250);      // policer kovasi dolsun (100/s, 20 patlama)
+    }
+
+    [Test]
+    public void Sistem_blogu_tek_istekte_okunur()
+    {
+        SistemBilgisi s = Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu));
+
+        Assert.That(s.FwSurumu, Is.EqualTo(Icd.FwSurumu));
+        Assert.That(s.Durum, Is.EqualTo(SistemDurumu.Run));
+        Assert.That(s.RobotSayisi, Is.EqualTo(12));             // tohum 12345
+        Assert.That(s.OturumKimligi, Is.EqualTo(0x0000_3039_51A1_0001UL));
+        Assert.That(s.SonReset, Is.EqualTo(ResetNedeni.Por));
+    }
+
+    [Test]
+    public void Robot_tablosu_uc_istekte_okunur_ve_cozulur()
+    {
+        ushort[] alan = new ushort[Icd.InRobotBoyu];
+        foreach ((int adres, int adet) in Icd.RobotOkumalari)
+        {
+            m.InputOku(adres, adet).CopyTo(alan, adres - Icd.InRobotTaban);
+        }
+        RobotKaydi[] r = Cozucu.Robotlar(alan, 12);
+
+        // fleet_gen: ilk alti robot her depoya bir TASIYICI + bir YUKLEYICI
+        Assert.That(r[0].Id, Is.EqualTo(0x10));
+        Assert.That(r[0].Tip, Is.EqualTo(RobotTipi.Tasiyici));
+        Assert.That(r[0].Depo, Is.EqualTo(0));
+        Assert.That(r[0].Yetenekler, Is.EqualTo(Yetenek.Move | Yetenek.Scan | Yetenek.Carry));
+        Assert.That(r[0].XMm, Is.EqualTo(14000));
+        Assert.That(r[0].YMm, Is.EqualTo(2000));
+        Assert.That(r[1].Tip, Is.EqualTo(RobotTipi.Yukleyici));
+        Assert.That(r[5].Depo, Is.EqualTo(2));
+        for (int k = 0; k < r.Length; k++)
+        {
+            Assert.That(r[k].Id, Is.EqualTo(0x10 + k));
+            Assert.That(r[k].BataryaYuzde, Is.InRange(60, 100));
+            Assert.That(r[k].XMm - (40000 * r[k].Depo), Is.InRange(2000, 22000));
+        }
+    }
+
+    [Test]
+    public void Yazilan_0xCAFE_negatif_degil_isaretsiz_okunur()
+    {
+        ushort[] eski = m.HoldingOku(0, Icd.HrSayisi);
+        try
+        {
+            m.HoldingYaz(Icd.HrRngSeed, [0xCAFE, 0xF00D]);
+            Assert.That(m.HoldingOku(Icd.HrRngSeed, 2), Is.EqualTo(new ushort[] { 0xCAFE, 0xF00D }));
+        }
+        finally
+        {
+            m.HoldingYaz(0, eski);
+        }
+        Assert.That(m.HoldingOku(0, Icd.HrSayisi), Is.EqualTo(eski));
+    }
+
+    [Test]
+    public void Gecersiz_adres_02_ve_gecersiz_deger_03()
+    {
+        ModbusIstisnasi a = Assert.Throws<ModbusIstisnasi>(() => m.InputOku(22, 1))!;
+        Assert.That(a.Kod, Is.EqualTo(Icd.HataAdres));
+        Assert.That(a.Fonksiyon, Is.EqualTo(0x04));
+
+        ModbusIstisnasi d = Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrTelemPeriodMs, [49]))!;
+        Assert.That(d.Kod, Is.EqualTo(Icd.HataDeger));
+        Assert.That(m.Bagli, Is.True, "exception baglantiyi koparmamali");
+    }
+
+    [Test]
+    public void Unit_id_yanlissa_0B_sessizce_0_donmez()
+    {
+        // EasyModbus tek basina bu cevaba 0 dondurur; sarmalayici yakalar.
+        using EasyModbusBaglanti yanlis = new(unitId: 2);
+        m.Kes();                                // sim en fazla 2 istemci kabul eder
+        yanlis.Baglan("127.0.0.1", sim.Port, 1000);
+        ModbusIstisnasi e = Assert.Throws<ModbusIstisnasi>(() => yanlis.InputOku(0, 1))!;
+        Assert.That(e.Kod, Is.EqualTo(Icd.HataHedefYok));
+    }
+
+    [Test]
+    public void Mesgul_06_yakalanir_hicbir_okuma_sahte_sifir_donmez()
+    {
+        int normal = 0;
+        int mesgul = 0;
+        for (int i = 0; i < 80; i++)
+        {
+            try
+            {
+                ushort[] r = m.InputOku(Icd.InFwVersion, 1);
+                Assert.That(r[0], Is.EqualTo(Icd.FwSurumu), "06 cevabi veri sanildi");
+                normal++;
+            }
+            catch (ModbusIstisnasi e) when (e.Kod == Icd.HataMesgul)
+            {
+                mesgul++;
+            }
+        }
+        Assert.That(mesgul, Is.GreaterThan(0));
+        Assert.That(normal, Is.GreaterThanOrEqualTo(20));
+        Assert.That(m.Bagli, Is.True);
+    }
+
+    [Test]
+    public void Ucuncu_istemci_reddedilir()
+    {
+        using EasyModbusBaglanti ikinci = new();
+        using EasyModbusBaglanti ucuncu = new();
+        ikinci.Baglan("127.0.0.1", sim.Port, 1000);
+        Assert.That(ikinci.InputOku(0, 1), Is.EqualTo(new ushort[] { Icd.FwSurumu }));
+
+        // Kartta (backlog 2) ucuncu SYN'e RST doner; simulatorde baglanti
+        // kabul edilip hemen kapatilir. Iki durumda da BaglantiHatasi.
+        Assert.Throws<BaglantiHatasi>(() =>
+        {
+            ucuncu.Baglan("127.0.0.1", sim.Port, 1000);
+            ucuncu.InputOku(0, 1);
+        });
+        Assert.That(ucuncu.Bagli, Is.False);
+    }
+
+    [Test]
+    public async Task Worker_uctan_uca_robotlari_okur_ve_ayar_yazar()
+    {
+        m.Kes();
+        Toplayici t = new();
+        await using ModbusWorker w = new(new EasyModbusBaglanti(), "127.0.0.1", sim.Port, t);
+        w.Baslat();
+        await BekleAsync(() => t.Son?.Robotlar.Count == 12 && t.Son.Ayarlar is not null);
+
+        Anlik a = t.Son!;
+        Assert.That(a.Durum, Is.EqualTo(BaglantiDurumu.Bagli));
+        Assert.That(a.Sistem!.FwSurumu, Is.EqualTo(Icd.FwSurumu));
+        Assert.That(a.SonGecikmeMs, Is.GreaterThan(0));
+
+        ushort[] eski = [.. a.Ayarlar!];
+        Assert.That(await w.Calistir(new HoldingYazKomutu(0, [250, 3, 0, 0])), Is.Null);
+        await BekleAsync(() => t.Son?.Ayarlar?[0] == 250);
+        Assert.That(await w.Calistir(new HoldingYazKomutu(0, eski)), Is.Null);
+        Assert.That(await w.Calistir(new HoldingYazKomutu(0, [10])), Does.Contain("(03)"));
+        Assert.That(t.Son!.IstisnaSayisi, Is.EqualTo(1));
+    }
+
+    internal static async Task BekleAsync(Func<bool> kosul, int ms = 3000)
+    {
+        DateTime son = DateTime.UtcNow.AddMilliseconds(ms);
+        while (!kosul())
+        {
+            if (DateTime.UtcNow > son)
+            {
+                Assert.Fail("kosul zamaninda saglanmadi");
+            }
+            await Task.Delay(20);
+        }
+    }
+}
+
+/// <summary>E-STOP ayri bir simulatorde denenir (E-STOP kalicidir).</summary>
+[TestFixture]
+[Category("Sim")]
+[NonParallelizable]
+public class SimulatorEstopTestleri
+{
+    [Test]
+    public async Task Estop_kurulur_ESTOP_durumu_gorulur_Modbus_ile_kaldirilamaz()
+    {
+        using SimSureci sim = SimSureci.Baslat();
+        Toplayici t = new();
+        await using ModbusWorker w = new(new EasyModbusBaglanti(), "127.0.0.1", sim.Port, t);
+        w.Baslat();
+        await SimulatorTestleri.BekleAsync(() => t.Son?.Sistem?.Durum == SistemDurumu.Run);
+
+        Assert.That(await w.Calistir(ModbusKomut.EstopKur), Is.Null);
+        await SimulatorTestleri.BekleAsync(() => t.Son?.Sistem?.Durum == SistemDurumu.Estop);
+        await SimulatorTestleri.BekleAsync(() => t.Son?.DiscreteGirisler?[Icd.DiEstopActive] == true);
+
+        string? kaldir = await w.Calistir(new CoilYazKomutu(Icd.CoilEstopEngage, false));
+        Assert.That(kaldir, Does.Contain("(03)"));
+        Assert.That(t.Son!.Sistem!.Durum, Is.EqualTo(SistemDurumu.Estop));
+    }
+}
