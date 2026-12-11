@@ -613,7 +613,7 @@ GUI v1 açıkken üç Wireshark yakalaması (dosyalar PC'nin MAC adresini ve ad�
 | CRC / LEN hatası | 0 | 0 | 0 |
 | Modbus | 1.554 istek, 0 exception, cevap medyan 0,39 ms | 1.957 istek, 0 exception | 1.816 istek, 0 exception, medyan 0,33 / en çok 0,85 ms |
 | E-STOP (coil 0) | — | 5002'de 8,4 ms sonra; 15 robot STOPPED | 5002'de 3,2 ms sonra; 13 robot STOPPED, konumlar donuk |
-| Kart saati | **+%0,84** (ST-LINK MCO 8 MHz, RC) | +%0,22 (HSI yedeği) | **−%0,001** (ST-LINK HSE/5 = 5 MHz) |
+| Kart saati | **+%0,87** (ST-LINK MCO 8 MHz, RC) | +%0,22 (HSI yedeği) | **−%0,001** (ST-LINK HSE/5 = 5 MHz) |
 | ARP duyurusu (nominal 30 s) | 29,74 s | 29,93 s | 30,000 s |
 
 - Deney 1'de robot robot denetlendi: bütün konumlar sınırlar içinde, hızlar tip sınırlarında, sıçrama
@@ -621,8 +621,10 @@ GUI v1 açıkken üç Wireshark yakalaması (dosyalar PC'nin MAC adresini ve ad�
   RST ve ICMP yok.
 - E-STOP'un 5002 aynası 3–8 ms gecikir: NetTx aynayı 10 ms'lik turlarla boşaltır (`NET_TX_TUR_MS`).
   Robotlar E-STOP'u iç otobüsten alır; yazmadan sonraki ilk heartbeat'lerinin hepsi STOPPED.
-- Saat sapması `tools/saat_olcumu.py` ile NTP'ye karşı da ölçüldü: +%0,843 → +%0,226 → +%0,006 ± %0,054
-  (bkz. "ST-LINK saat çıkışı").
+- Tablodaki saat sapması yakalamadaki ilk ve son SEQ'ten, PC'nin saatine göre hesaplandı.
+  `tools/saat_olcumu.py` ile ayrı zamanlarda NTP'ye karşı canlı da ölçüldü: +%0,843 → +%0,226 →
+  +%0,006 ± %0,054 (bkz. "ST-LINK saat çıkışı"). İlk aşamadaki %0,03'lük fark büyük olasılıkla
+  ST-LINK'in RC osilatörünün sıcaklıkla oynamasından.
 
 ## Bellek haritası ve MPU
 
