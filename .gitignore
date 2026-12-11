@@ -1,0 +1,16 @@
+# Derleme ciktilari
+build/
+firmware/EWARM/Debug/
+firmware/EWARM/Release/
+
+# IAR oturum dosyalari: her acilista yeniden uretilir ve bilgisayara ozgu
+# mutlak yollar icerir.
+firmware/EWARM/settings/
+*.dep
+
+# Gizli anahtarlar (F7). Repoda yalnizca secrets.example.h bulunur.
+secrets.h
+
+# Python
+__pycache__/
+*.pyc

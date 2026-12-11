@@ -1,0 +1,4 @@
+# Dosyalar diskteki satir sonlariyla saklanir; git CRLF/LF donusumu yapmaz.
+# Kopyalanan kutuphaneler (FreeRTOS, CMSIS, ST HAL, Unity) orijinal
+# arsivlerle bayt bayt ayni kalmali; IAR dosyalari CRLF, uygulama kodu LF.
+* -text

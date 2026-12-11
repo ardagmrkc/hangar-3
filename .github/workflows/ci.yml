@@ -1,0 +1,104 @@
+# HANGAR-3 CI: her push ve pull request'te host birim testleri, kapsama ve
+# statik analiz. Firmware IAR ile derlendigi icin burada derlenmez (IAR
+# GitHub sunucularinda yok); karta giden donanimdan bagimsiz kod
+# (firmware/App) burada GCC ile derlenip test edilir.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-testleri:
+    name: Host testleri (ASan + UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Araclari kur
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+
+      - name: Yapilandir
+        run: cmake -S tests/host -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug -DHNG_SANITIZE=ON
+
+      - name: Derle (-Wall -Wextra -Werror -Wconversion)
+        run: cmake --build build/host
+
+      - name: Testleri calistir
+        run: ctest --test-dir build/host --output-on-failure --verbose
+
+  kapsama:
+    name: Kapsama (gcovr)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Araclari kur
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build gcovr
+
+      - name: Kapsama bilgisiyle derle ve calistir
+        run: |
+          cmake -S tests/host -B build/cov -G Ninja -DCMAKE_BUILD_TYPE=Debug -DHNG_COVERAGE=ON
+          cmake --build build/cov
+          ctest --test-dir build/cov --output-on-failure
+
+      # Dokuman: guvenlik acisindan kritik olmayan modullerde en az %85 satir
+      # kapsamasi. Kritik moduller (caps, failover, crypto, safety) %100 dal
+      # kapsamasi ister; onlar eklendikce burada ayri esik tanimlanacak.
+      - name: Kapsama esigi (%85 satir)
+        run: |
+          mkdir -p build/rapor
+          gcovr --root . --object-directory build/cov --filter 'firmware/App/' \
+                --print-summary --txt \
+                --html-details build/rapor/kapsama.html \
+                --fail-under-line 85
+
+      - name: Kapsama raporunu sakla
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kapsama-raporu
+          path: build/rapor/
+          if-no-files-found: ignore
+
+  statik-analiz:
+    name: Statik analiz (cppcheck)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Araclari kur
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cppcheck
+
+      # Hata ve uyari sinifi bulgular CI'i kirmizi yapar.
+      - name: cppcheck (engelleyici)
+        run: |
+          cppcheck --version
+          cppcheck --std=c11 --enable=warning,portability --error-exitcode=1 \
+                   --inline-suppr --suppress=missingIncludeSystem \
+                   -I firmware/App/proto firmware/App
+
+      # MISRA C:2012 eklentisi su an yalnizca rapor uretir. Sapmalar
+      # docs/misra-deviations.md'ye gerekceleriyle yazildiktan sonra bu adim
+      # da engelleyici yapilacak.
+      - name: cppcheck stil + MISRA C:2012 raporu (simdilik engellemez)
+        run: |
+          mkdir -p build/rapor
+          cppcheck --std=c11 --enable=style,performance --addon=misra \
+                   --inline-suppr --suppress=missingIncludeSystem \
+                   -I firmware/App/proto firmware/App 2> build/rapor/cppcheck-misra.txt || true
+          echo "Bulgu sayisi: $(grep -c '\]$' build/rapor/cppcheck-misra.txt || true)"
+          cat build/rapor/cppcheck-misra.txt
+
+      - name: Analiz raporunu sakla
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: statik-analiz-raporu
+          path: build/rapor/
+          if-no-files-found: ignore
