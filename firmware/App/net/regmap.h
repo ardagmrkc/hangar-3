@@ -118,9 +118,10 @@
 #define REG_DSP_KAYNAK_RED          36U /* semafor bos: alinamadi              */
 #define REG_DSP_FENCING_RED         37U /* epoch uyusmadi: robot yazmasi reddedildi */
 #define REG_DSP_REZ_ENGELLENEN      38U /* baskasinin hucresine takilan deneme */
-                                        /* 39 yedek                            */
+#define REG_DSP_ASKIYA              39U /* askiya alinan is (preemption)       */
 #define REG_DSP_STOK                40U /* 40-45: cesit basina siparise verilebilir urun */
-                                        /* 46-47 yedek                         */
+#define REG_DSP_YASLANMA            46U /* yaslanmayla kazanilan oncelik kademesi */
+#define REG_DSP_EN_UZUN_HAZMAT_S    47U /* HAZMAT isinin en uzun beklemesi, s  */
 
 /* Siparis tablosu 650-761: slot i = 650 + 7i, i = 0..15 (tek istek). */
 #define REG_IN_SIPARIS_TABAN        650U
@@ -154,6 +155,9 @@
 #define REG_IS_ID                   0U
 #define REG_IS_TUR_DURUM            1U  /* tur (ust), IS_* durum (alt)         */
 #define REG_IS_SAHIP_ONCELIK        2U  /* sahip robot (ust, 0 yok), oncelik (alt) */
+/* Oncelik bayti: ust 4 bit temel, alt 4 bit etkin (yaslanmayla yukselir). */
+#define REG_IS_ONCELIK_KAYMA        4U
+#define REG_IS_ONCELIK_MASKE        0x0FU
 #define REG_IS_SIPARIS              3U
 #define REG_IS_URUN                 4U
 #define REG_IS_YAS_S                5U  /* olusturuldugundan beri, s           */
@@ -237,6 +241,7 @@ typedef struct
     uint32_t fencing_red;
     uint32_t rez_engellenen;
     uint32_t komut_dusen;
+    uint32_t askiya;            /* is tablosu: robotun askiya aldigi is */
 } regmap_f4_ek_t;
 
 typedef struct

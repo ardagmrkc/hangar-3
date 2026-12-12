@@ -2,10 +2,13 @@
  * fiziksel sinirlar icinde kalir ve yalnizca gecilebilir hucrelerde
  * bulunur; E-STOP robotlari ayni adimda durdurur; arizali ya da MOVE'u
  * kaldirilmis robot yatayda gitmez; batarya yolla azalir, dusukte robot
- * sarja gider; ayni tohum ayni hareketi verir. */
+ * sarja gider; ayni tohum ayni hareketi verir; Dispatcher isin
+ * birakilmasini isterse (preemption) robot urunu almadiysa hucre merkezinde
+ * birakir, aldiysa reddeder; askiya alinan siparis yine teslim edilir. */
 #include "unity.h"
 #include "dunya_host.h"
 #include "dispatcher.h"
+#include "is_tablosu.h"
 #include "envanter.h"
 #include "harita.h"
 #include "kilit.h"
@@ -492,6 +495,229 @@ static void test_parametreler(void)
     TEST_ASSERT_TRUE(d.rng != 0U);
 }
 
+/* ---- Preemption (robot tarafi) ------------------------------------------ */
+
+#define LEHINE_ID       60000U      /* testin bekleyen isi: kimse yapamaz */
+
+static is_t *is_bul(is_tablosu_t *t, uint16_t id)
+{
+    uint32_t i;
+    is_t *j = NULL;
+
+    for (i = 0U; (i < IS_AZAMI) && (j == NULL); i++)
+    {
+        if ((id != 0U) && (t->isler[i].id == id))
+        {
+            j = &t->isler[i];
+        }
+    }
+    return j;
+}
+
+static is_t is_kopya(uint16_t id)
+{
+    is_tablosu_t *const t = is_tablosu_kilitle();
+    is_t k;
+    is_t const *j;
+
+    (void)memset(&k, 0, sizeof(k));
+    TEST_ASSERT_NOT_NULL(t);
+    j = is_bul(t, id);
+    if (j != NULL)
+    {
+        k = *j;
+    }
+    is_tablosu_birak();
+    return k;
+}
+
+/* Dispatcher'in istegini taklit eder: kimsenin yapamayacagi bekleyen bir
+ * is (sayim onceligi: kendisi kimseyi kesmez) ve x'te onun lehine istek. */
+static void istek_yaz(uint16_t x)
+{
+    is_tablosu_t *const t = is_tablosu_kilitle();
+    uint32_t i;
+    uint32_t yazildi = 0U;
+
+    TEST_ASSERT_NOT_NULL(t);
+    for (i = 0U; (i < IS_AZAMI) && (yazildi == 0U); i++)
+    {
+        is_t *const j = &t->isler[i];
+
+        if (j->id == 0U)
+        {
+            (void)memset(j, 0, sizeof(*j));
+            j->id = LEHINE_ID;
+            j->tur = IS_TUR_COUNT;
+            j->durum = IS_PENDING;
+            j->oncelik = IS_ONC_SAYIM;
+            j->etkin_oncelik = IS_ONC_SAYIM;
+            j->req_caps = (uint16_t)(HNG_CAP_LOAD | HNG_CAP_INSPECT | HNG_CAP_HAZMAT | HNG_CAP_HEAVY);
+            j->kaynak = harita_kontrol();
+            j->hedef = harita_kontrol();
+            j->t_olusma_ms = w.simdi_ms;
+            yazildi = 1U;
+        }
+    }
+    TEST_ASSERT_TRUE(yazildi);
+    is_bul(t, x)->askiya_lehine = LEHINE_ID;
+    is_tablosu_birak();
+}
+
+static void lehine_sil(void)
+{
+    is_tablosu_t *const t = is_tablosu_kilitle();
+    is_t *j;
+
+    TEST_ASSERT_NOT_NULL(t);
+    j = is_bul(t, LEHINE_ID);
+    if (j != NULL)
+    {
+        (void)memset(j, 0, sizeof(*j));
+    }
+    is_tablosu_birak();
+}
+
+/* Tek siparis verir; siparis isini (urun alinmis ya da alinmamis) suren
+ * robotu bekler. Dondurur: robot sirasi. */
+static uint8_t siparis_isi_suren(uint32_t urunlu)
+{
+    uint32_t const bitis = w.simdi_ms + 600000U;
+    uint8_t bulunan = 0xFFU;
+
+    TEST_ASSERT_EQUAL_UINT8(DSP_SONUC_TAMAM, dispatcher_komut(DSP_KOMUT_SIPARIS, 1U, 20U, w.simdi_ms));
+    while ((bulunan == 0xFFU) && (w.simdi_ms < bitis))
+    {
+        uint8_t k;
+
+        adim(1U);
+        for (k = 0U; k < w.adet; k++)
+        {
+            davranis_t const *const d = &w.davranis[k];
+
+            if ((davranis_sabit(w.robotlar[k].type) == 0U) && (d->is_var != 0U) &&
+                (d->mod == DV_MOD_IS) && (d->urun_alindi == urunlu) && (d->parca_aktif != 0U) &&
+                (is_kopya(d->is.is_id).durum == IS_IN_PROGRESS) && (is_kopya(d->is.is_id).siparis_id != 0U))
+            {
+                bulunan = k;
+            }
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT8(0xFFU, bulunan);
+    return bulunan;
+}
+
+static void siparis_teslim_bekle(void)
+{
+    uint32_t const bitis = w.simdi_ms + 1200000U;
+    dsp_ozet_t o;
+
+    do
+    {
+        adim(1U);
+        TEST_ASSERT_TRUE(dispatcher_ozet(&o));
+    } while ((o.siparis_teslim == 0U) && (o.siparis_basarisiz == 0U) && (w.simdi_ms < bitis));
+    TEST_ASSERT_EQUAL_UINT32(1U, o.siparis_teslim);
+}
+
+static void test_askiya_istegi_guvenli_noktada_birakilir(void)
+{
+    uint8_t k;
+    uint16_t x;
+    uint32_t const bitis_sinir = DSP_ASKIYA_BEKLEME_MS;
+    uint32_t bas;
+    robot_t const *r;
+
+    kur(21U);
+    dispatcher_otomatik_stok(0U);
+    k = siparis_isi_suren(0U);
+    r = &w.robotlar[k];
+    x = w.davranis[k].is.is_id;
+    istek_yaz(x);
+    davranis_askiya_iste(&w.davranis[k]);
+    TEST_ASSERT_EQUAL_UINT8(1U, w.davranis[k].askiya_istendi);
+
+    /* Parca (hucre arasi hareket) yarida kesilmez: robot hucre merkezinde
+     * isi birakir. */
+    bas = w.simdi_ms;
+    while ((w.davranis[k].sayac.askiya == 0U) && ((w.simdi_ms - bas) < bitis_sinir))
+    {
+        adim(1U);
+    }
+    TEST_ASSERT_EQUAL_UINT32(1U, w.davranis[k].sayac.askiya);
+    TEST_ASSERT_EQUAL_UINT8(0U, w.davranis[k].askiya_istendi);
+    TEST_ASSERT_EQUAL_UINT8(0U, w.davranis[k].parca_aktif);
+    TEST_ASSERT_EQUAL_UINT8(0U, w.davranis[k].urun_alindi);
+    TEST_ASSERT_EQUAL_INT32(harita_merkez(harita_konumdan(r->pos)).x_mm, r->pos.x_mm);
+    TEST_ASSERT_EQUAL_INT32(harita_merkez(harita_konumdan(r->pos)).y_mm, r->pos.y_mm);
+    TEST_ASSERT_EQUAL_UINT8(1U, is_kopya(x).askiya_sayisi);
+    TEST_ASSERT_EQUAL_UINT16(0U, is_kopya(x).askiya_lehine);
+    /* ayni adimda Dispatcher yeniden atamis olabilir */
+    TEST_ASSERT_TRUE((is_kopya(x).durum == IS_SUSPENDED) || (is_kopya(x).durum == IS_ASSIGNED) ||
+                     (is_kopya(x).durum == IS_IN_PROGRESS));
+
+    /* Askidaki is yeniden atanir, siparis teslim edilir. */
+    lehine_sil();
+    siparis_teslim_bekle();
+    dispatcher_otomatik_stok(1U);
+}
+
+static void test_urun_robottayken_askiya_reddedilir(void)
+{
+    uint8_t k;
+    uint16_t x;
+
+    kur(22U);
+    dispatcher_otomatik_stok(0U);
+    k = siparis_isi_suren(1U);
+    x = w.davranis[k].is.is_id;
+    istek_yaz(x);
+    davranis_askiya_iste(&w.davranis[k]);
+    adim(1U);
+    TEST_ASSERT_EQUAL_UINT32(1U, w.davranis[k].sayac.askiya_red);
+    TEST_ASSERT_EQUAL_UINT32(0U, w.davranis[k].sayac.askiya);
+    TEST_ASSERT_EQUAL_UINT16(0U, is_kopya(x).askiya_lehine);
+    TEST_ASSERT_EQUAL_UINT8(IS_IN_PROGRESS, is_kopya(x).durum);
+    TEST_ASSERT_EQUAL_UINT16(x, w.robotlar[k].job_id);
+    TEST_ASSERT_EQUAL_UINT8(1U, w.davranis[k].urun_alindi);
+
+    lehine_sil();
+    siparis_teslim_bekle();
+    dispatcher_otomatik_stok(1U);
+}
+
+/* Istek Dispatcher'da geri alinmis (tabloda istek yok): robot guvenli
+ * noktada is_askiya_al'i reddedilir, isine devam eder. */
+static void test_geri_alinan_istekte_robot_devam_eder(void)
+{
+    uint8_t k;
+    uint16_t x;
+
+    kur(23U);
+    dispatcher_otomatik_stok(0U);
+    k = siparis_isi_suren(0U);
+    x = w.davranis[k].is.is_id;
+    davranis_askiya_iste(&w.davranis[k]);
+    {
+        /* Robot ilk guvenli noktada (Dispatcher'in bekleme suresi icinde)
+         * tetige bakar ve temizler. */
+        uint32_t const bas = w.simdi_ms;
+
+        while ((w.davranis[k].askiya_istendi != 0U) && ((w.simdi_ms - bas) < DSP_ASKIYA_BEKLEME_MS))
+        {
+            adim(1U);
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT8(0U, w.davranis[k].askiya_istendi);
+    TEST_ASSERT_EQUAL_UINT32(0U, w.davranis[k].sayac.askiya);
+    TEST_ASSERT_EQUAL_UINT8(0U, is_kopya(x).askiya_sayisi);
+    TEST_ASSERT_EQUAL_UINT16(x, w.robotlar[k].job_id);
+    davranis_askiya_iste(NULL);         /* NULL guvenli */
+
+    siparis_teslim_bekle();
+    dispatcher_otomatik_stok(1U);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -503,5 +729,8 @@ int main(void)
     RUN_TEST(test_dusuk_bataryali_bos_robot_sarja_gider);
     RUN_TEST(test_ayni_tohum_ayni_hareket);
     RUN_TEST(test_parametreler);
+    RUN_TEST(test_askiya_istegi_guvenli_noktada_birakilir);
+    RUN_TEST(test_urun_robottayken_askiya_reddedilir);
+    RUN_TEST(test_geri_alinan_istekte_robot_devam_eder);
     return UNITY_END();
 }

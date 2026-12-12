@@ -53,7 +53,7 @@ RAMPA_BOS, SARJ_BOS_A = 19, 20
 URUN_AKTIF, URUN_RAFTA, URUN_TASINAN, URUN_KONTROLDE, URUN_RAMPADA, URUN_GIRISTE = 23, 24, 25, 26, 27, 28
 K_DOLU, ENV_TUTARLI, URUN_GELEN, URUN_IADE, BOZUK_BILDIRIM = 29, 30, 31, 32, 33
 KILIT_ZAMAN_ASIMI, KILIT_SIRA_IHLALI, KAYNAK_RED, FENCING_RED, REZ_ENGELLENEN = 34, 35, 36, 37, 38
-STOK = 40
+ASKIYA, STOK, YASLANMA, EN_UZUN_HAZMAT_S = 39, 40, 46, 47
 
 SIPARIS_TABLOSU, SIP_AZAMI, SIP_BLOK = 650, 16, 7
 SIP_DURUM = {0: "BOS", 1: "ALINDI", 2: "STOK_BEKLIYOR", 3: "HAZIRLANIYOR",
@@ -291,6 +291,8 @@ def main():
               f"fencing red {iz.fark(FENCING_RED)}, kaynak red {iz.fark(KAYNAK_RED)}, "
               f"rez engellenen {iz.fark(REZ_ENGELLENEN)}, kilit zaman asimi {iz.fark(KILIT_ZAMAN_ASIMI)}, "
               f"gonderim dusen {iz.fark(GONDERIM_DUSEN)}")
+        print(f"  oncelik: yaslanma {iz.fark(YASLANMA)} kademe, askiya alinan {iz.fark(ASKIYA)} is, "
+              f"en uzun bekleme {son[EN_UZUN_BEKLEME_S]} s (HAZMAT {son[EN_UZUN_HAZMAT_S]} s)")
         print(f"  tablo dolu yeniden deneme {dolu}, cevapsiz komut {cevapsiz}, {iz.ornek} ornek")
 
         teslim, basarisiz = iz.fark(SIP_TESLIM), iz.fark(SIP_BASARISIZ)

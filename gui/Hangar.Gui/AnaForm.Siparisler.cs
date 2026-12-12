@@ -28,6 +28,7 @@ internal sealed partial class AnaForm
     private const string OzAlarm = "30 s'den uzun bekleyen iş alarmı / en uzun bekleme";
     private const string OzKilit = "Kilit zaman aşımı / kilit sırası ihlali";
     private const string OzRed = "Kaynak reddi / fencing reddi / rezervasyon engeli";
+    private const string OzOncelik = "Askıya alınan iş / yaşlanma kademesi / en uzun HAZMAT bekleme";
     private const string OzKomut = "Komut: işlenen / düşen / son sonuç";
     private const string OzOto = "Otomatik stok (AUTO_RESTOCK)";
 
@@ -93,7 +94,9 @@ internal sealed partial class AnaForm
         new Sutun<IsKaydi>("Tür", 80, j => Adlar.IsTurAdi(j.Tur)),
         new Sutun<IsKaydi>("Durum", 80, j => Adlar.IsDurumAdi(j.Durum)),
         new Sutun<IsKaydi>("Robot", 50, j => j.Sahip == 0 ? "-" : $"0x{j.Sahip:X2}"),
-        new Sutun<IsKaydi>("Öncelik", 70, j => Adlar.Oncelik(j.Oncelik)),
+        new Sutun<IsKaydi>("Öncelik", 120, j => j.Yaslandi
+            ? $"{Adlar.Oncelik(j.TemelOncelik)} → {Adlar.Oncelik(j.Oncelik)} (yaşlandı)"
+            : Adlar.Oncelik(j.Oncelik)),
         new Sutun<IsKaydi>("Sipariş", 55, j => j.Siparis == 0 ? "-" : $"#{j.Siparis}", true),
         new Sutun<IsKaydi>("Ürün", 50, j => j.Urun == 0 ? "-" : $"#{j.Urun}", true),
         new Sutun<IsKaydi>("Yaş", 50, j => $"{j.YasS} s", true))
@@ -155,7 +158,7 @@ internal sealed partial class AnaForm
         string[] alanlar =
         [
             OzSiparis, OzKargo, OzAktif, OzTutarli, OzUrun, OzKontrol, OzStok, OzGelen, OzIade,
-            OzSemafor, OzAtama, OzAlarm, OzKilit, OzRed, OzKomut, OzOto,
+            OzSemafor, OzAtama, OzAlarm, OzOncelik, OzKilit, OzRed, OzKomut, OzOto,
         ];
         foreach (string alan in alanlar)
         {
@@ -256,6 +259,8 @@ internal sealed partial class AnaForm
         OzetYaz(OzAtama, o is null ? "-" : $"{o.Atama} / {o.Tekrar} / {o.GonderimDusen}");
         OzetYaz(OzAlarm, o is null ? "-" : $"{o.Alarm} / {o.EnUzunBeklemeS} s",
                 o is { Alarm: > 0 } ? TuruncuRenk : null);
+        OzetYaz(OzOncelik, o is null ? "-" : $"{o.Askiya} / {o.Yaslanma} / {o.EnUzunHazmatBeklemeS} s",
+                o is { EnUzunHazmatBeklemeS: > 30 } ? TuruncuRenk : null);
         OzetYaz(OzKilit, o is null ? "-" : $"{o.KilitZamanAsimi} / {o.KilitSiraIhlali}",
                 o is { KilitSiraIhlali: > 0 } ? KirmiziRenk : null);
         OzetYaz(OzRed, o is null ? "-" : $"{o.KaynakRed} / {o.FencingRed} / {o.RezEngellenen}");

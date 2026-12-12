@@ -10,6 +10,32 @@
 
 #include <string.h>
 
+static dunya_t *etkin_dunya;
+static uint32_t uyari_sayisi;
+static uint8_t son_uyarilan;
+
+/* dispatcher.h: kartta robot gorevine task notification. */
+void dsp_robot_uyar(uint8_t robot_id)
+{
+    uyari_sayisi++;
+    son_uyarilan = robot_id;
+    if ((etkin_dunya != NULL) && (robot_id >= HNG_DUGUM_ROBOT_ILK) &&
+        (robot_id < (HNG_DUGUM_ROBOT_ILK + etkin_dunya->adet)))
+    {
+        davranis_askiya_iste(&etkin_dunya->davranis[robot_id - HNG_DUGUM_ROBOT_ILK]);
+    }
+}
+
+uint32_t dunya_uyari_sayisi(void)
+{
+    return uyari_sayisi;
+}
+
+uint8_t dunya_son_uyarilan(void)
+{
+    return son_uyarilan;
+}
+
 static void otobus(dunya_t *w, dunya_ayna_t ayna)
 {
     bus_mesaj_t m;
@@ -42,6 +68,7 @@ void dunya_kur(dunya_t *w, uint32_t tohum)
     uint8_t k;
 
     (void)memset(w, 0, sizeof(*w));
+    etkin_dunya = w;
     w->tohum = tohum;
     kilit_baslat();
     bus_host_temizle();

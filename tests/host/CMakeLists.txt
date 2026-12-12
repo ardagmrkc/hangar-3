@@ -117,6 +117,7 @@ hng_test(test_harita test_harita.c)
 hng_test(test_rezervasyon test_rezervasyon.c)
 hng_test(test_envanter test_envanter.c)
 hng_test(test_siparis_agaci test_siparis_agaci.c)
+hng_test(test_dispatcher test_dispatcher.c)
 hng_test(test_kilit test_kilit.c)
 hng_test(test_senaryo test_senaryo.c)
 

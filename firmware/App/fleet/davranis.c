@@ -479,13 +479,11 @@ static uint32_t dongu_sirasi(const davranis_t *d, const robot_t *r, uint8_t *onc
     return sonuc;
 }
 
-/* Beni bekleyen robotun (bekleyen; REZ_BOS ise beni bekleyen ilk robot)
- * yolu uzerinde olmayan en yakin bos hucreye cekil.
- * 1: geri cekilme yolu kuruldu. */
-static uint32_t geri_cekil(davranis_t *d, const robot_t *r, uint8_t bekleyen)
+/* Hucremi bekleyen ilk robot (yoksa REZ_BOS). */
+static uint8_t beni_bekleyen(const robot_t *r)
 {
     uint32_t k;
-    uint32_t kuruldu = 0U;
+    uint8_t bekleyen = REZ_BOS;
 
     for (k = 0U; (k < HNG_AZAMI_ROBOT) && (bekleyen == REZ_BOS); k++)
     {
@@ -495,6 +493,21 @@ static uint32_t geri_cekil(davranis_t *d, const robot_t *r, uint8_t bekleyen)
         {
             bekleyen = id;
         }
+    }
+    return bekleyen;
+}
+
+/* Beni bekleyen robotun (bekleyen; REZ_BOS ise beni bekleyen ilk robot)
+ * yolu uzerinde olmayan en yakin bos hucreye cekil.
+ * 1: geri cekilme yolu kuruldu. */
+static uint32_t geri_cekil(davranis_t *d, const robot_t *r, uint8_t bekleyen)
+{
+    uint32_t k;
+    uint32_t kuruldu = 0U;
+
+    if (bekleyen == REZ_BOS)
+    {
+        bekleyen = beni_bekleyen(r);
     }
 
     rez_engeller(r->id, d->katman, d->isaret);      /* 1 = YOL_ISARET_ENGEL */
@@ -717,11 +730,31 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
 
         if ((d->parca_aktif == 0U) && (son <= d->yol_ind))
         {
-            hiz_sifirla(r);             /* rampa yuvasi bekleniyor */
+            /* Rampa yuvasi bekleniyor: robot bir robotu degil semaforu
+             * bekler (bekleme zincirinde yer almaz). Rampanin onu dar
+             * olabilir: hucremi bekleyen biri varsa (rampadan cikan robot)
+             * 2 s sonra yolundan cekilirim, yoksa o cikamaz, yuvayi tutan
+             * robot da rampaya giremez (yuva hic bosalmaz). */
+            hiz_sifirla(r);
+            rez_bekleme_sil(r->id);
+            d->engelleyen = REZ_BOS;
             if (d->geri_cekiliyor != 0U)
             {
                 d->geri_cekiliyor = 0U; /* geri cekilme yolu rampadan geciyordu */
                 (void)planla(d, r, 0U);
+            }
+            else if (beni_bekleyen(r) == REZ_BOS)
+            {
+                d->bekleme_ms = 0U;
+            }
+            else
+            {
+                d->bekleme_ms += dt_ms;
+                if (d->bekleme_ms >= DV_YENIDEN_PLAN_MS)
+                {
+                    d->bekleme_ms = 0U;
+                    (void)geri_cekil(d, r, REZ_BOS);
+                }
             }
         }
         else if (d->parca_aktif == 0U)
@@ -1096,6 +1129,76 @@ static void program_iptal(davranis_t *d, robot_t *r, uint8_t sonuc)
     }
 }
 
+/* Is birakilabilir mi: hucre merkezinde (parca yok), yer robotunda catal
+ * asagida; is programinda GIT arasinda ya da islem baslamadan once (Z, AL
+ * yarida kesilmez). Program kurulmadiysa (park yolunda bekleyen is) parca
+ * bitince. */
+static uint32_t guvenli_nokta(const davranis_t *d, const robot_t *r)
+{
+    uint32_t guvenli = 0U;
+
+    if ((d->parca_aktif == 0U) && ((ucan(r) != 0U) || (r->pos.z_mm == 0)))
+    {
+        if ((d->mod == DV_MOD_IS) && (d->op_ind < d->op_sayisi))
+        {
+            guvenli = ((d->op_basladi == 0U) || (d->program[d->op_ind].tur == DV_OP_GIT)) ? 1U : 0U;
+        }
+        else
+        {
+            guvenli = 1U;
+        }
+    }
+    return guvenli;
+}
+
+/* Is askiya alindi: urun alinmamis, DockSem tutulmuyor. Robot yol
+ * rezervasyonlarini birakir ve bos kalir (park yolundaysa parka devam). */
+static void askiya_birak(davranis_t *d, robot_t *r)
+{
+    done_gonder(d, r, IS_SONUC_ASKIYA);     /* bilgi (5002 aynasi) */
+    d->is_var = 0U;
+    d->is_bekliyor = 0U;
+    d->bitis_bekliyor = 0U;
+    r->job_id = 0U;
+    if (d->mod != DV_MOD_PARK)
+    {
+        fazla_rezervasyonu_birak(d, r);
+        rez_bekleme_sil(r->id);
+        hiz_sifirla(r);
+        r->hedef_dugum = 0xFFFFU;
+        r->state = HNG_RDURUM_IDLE;
+        program_temizle(d, DV_MOD_BOS);
+        d->bos_ms = 0U;     /* hemen parka gitmesin: yeni is gelecek */
+    }
+}
+
+static void askiya_denetle(davranis_t *d, robot_t *r)
+{
+    if ((d->is_var == 0U) || (d->bitis_bekliyor != 0U))
+    {
+        d->askiya_istendi = 0U;     /* is yok ya da bitiyor: eski tetik */
+    }
+    else if ((d->urun_alindi != 0U) || (d->dock_alindi != 0U))
+    {
+        (void)is_askiya_reddet(d->is.is_id, d->is.epoch, r->id);
+        d->askiya_istendi = 0U;
+        d->sayac.askiya_red++;
+    }
+    else if (guvenli_nokta(d, r) != 0U)
+    {
+        if (is_askiya_al(d->is.is_id, d->is.epoch, r->id, d->op_ind) != 0U)
+        {
+            askiya_birak(d, r);
+            d->sayac.askiya++;
+        }
+        d->askiya_istendi = 0U;
+    }
+    else
+    {
+        /* parca suruyor: hucre merkezinde yeniden bakilir */
+    }
+}
+
 static uint32_t park_baslat(davranis_t *d, const robot_t *r)
 {
     uint8_t const adet = harita_park_sayisi();
@@ -1335,6 +1438,14 @@ void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek, const bus
     }
 }
 
+void davranis_askiya_iste(davranis_t *d)
+{
+    if (d != NULL)
+    {
+        d->askiya_istendi = 1U;
+    }
+}
+
 void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
                    uint32_t hareket_izni, uint32_t dt_ms)
 {
@@ -1361,6 +1472,11 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
     }
     else
     {
+        if (d->askiya_istendi != 0U)
+        {
+            askiya_denetle(d, r);
+        }
+
         if ((d->mod == DV_MOD_PARK) && (d->is_bekliyor != 0U) && (d->parca_aktif == 0U) &&
             ((d->op_basladi == 0U) || (d->program[d->op_ind].tur == DV_OP_GIT)))
         {

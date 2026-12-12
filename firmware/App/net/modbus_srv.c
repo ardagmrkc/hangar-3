@@ -144,6 +144,7 @@ static void f4_guncelle(void)
     ek.fencing_red = g_is.fencing_red;
     ek.rez_engellenen = g_rez.engellenen;
     ek.komut_dusen = komut_dusen;
+    ek.askiya = g_is.askiya;
 
     regmap_f4_kodla(&goruntu, &dsp_kopya, &is_kopya, urun_kopya, &env_kopya, &ek,
                     (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount()));

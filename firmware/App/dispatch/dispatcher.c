@@ -3,7 +3,7 @@
  *
  * Kilit: tur boyunca JobTable (1) tutulur; envanter fonksiyonlari icerde
  * Inventory (3) alir (1 -> 3 sirasina uygun). Rezervasyon (2) alinmaz.
- * Mesajlar kilit icinde hazirlanir, sonra gonderilir.
+ * Mesajlar ve robot uyarilari kilit icinde hazirlanir, sonra gonderilir.
  *
  * Butun donguler sabit ust sinirlidir: 64 is, 16 siparis, 32 urun, 16 robot.
  */
@@ -48,6 +48,8 @@ static uint8_t      tur_adet;
 static uint8_t      k_sku[ENV_SKU_SAYISI];      /* tablada yeri ayrili siparis urunu */
 static uint8_t      k_bu_tur;                   /* bu turda ayrilan tabla yeri */
 static uint8_t      giris_acil;                 /* kapi doluyor: kapidan rafa isler once */
+static uint8_t      uyarilacak[HNG_AZAMI_ROBOT];    /* isini birakmasi istenen robotlar */
+static uint8_t      uyari_adet;
 
 static uint32_t xorshift32(uint32_t *d)
 {
@@ -90,6 +92,12 @@ static is_t *is_bul(is_tablosu_t *t, uint16_t id)
 static uint32_t is_suruyor(const is_t *j)
 {
     return ((j->durum == IS_ASSIGNED) || (j->durum == IS_IN_PROGRESS)) ? 1U : 0U;
+}
+
+/* Atanmayi bekliyor: PENDING ya da askiya alinmis (SUSPENDED). */
+static uint32_t is_bekliyor(const is_t *j)
+{
+    return ((j->durum == IS_PENDING) || (j->durum == IS_SUSPENDED)) ? 1U : 0U;
 }
 
 static uint32_t robot_mesgul(const is_tablosu_t *t, uint8_t id)
@@ -138,6 +146,13 @@ static uint16_t is_yetenegi(uint8_t tur, uint8_t sku)
     return caps;
 }
 
+/* Oncelik (dokuman: 0 tahliye, 1 hazmat, 2 normal siparis, 3 sayim).
+ * HAZMAT onceligi tehlikeli urunun siparis tasimalari (PICK, TRANSFER) ve
+ * bozuk tehlikeli urunun iadesi (sizinti riski) icindir. Kapidan rafa
+ * yerlestirme dokumanda yok (F4 eki): HAZMAT yetenegi ister ama normal
+ * onceliklidir; yoksa az sayidaki HAZMAT robotunu stok yerlestirme isleri
+ * doldurur ve tehlikeli urun siparisi ayni oncelikte oldugu icin onlari
+ * kesemeyip bekler. */
 static uint8_t is_onceligi(uint8_t tur, uint8_t sku)
 {
     uint8_t o = IS_ONC_NORMAL;
@@ -146,7 +161,8 @@ static uint8_t is_onceligi(uint8_t tur, uint8_t sku)
     {
         o = IS_ONC_SAYIM;
     }
-    else if ((tur != IS_TUR_INSPECT) && (tur != IS_TUR_LOAD) && (env_sku(sku).tehlikeli != 0U))
+    else if ((tur != IS_TUR_INSPECT) && (tur != IS_TUR_LOAD) && (tur != IS_TUR_YERLESTIR) &&
+             (env_sku(sku).tehlikeli != 0U))
     {
         o = IS_ONC_HAZMAT;
     }
@@ -182,6 +198,7 @@ static is_t *is_olustur(is_tablosu_t *t, uint8_t tur, uint16_t siparis, uint16_t
         j->id = t->son_is_id;
         j->tur = tur;
         j->oncelik = is_onceligi(tur, sku);
+        j->etkin_oncelik = j->oncelik;
         j->req_caps = is_yetenegi(tur, sku);
         j->siparis_id = siparis;
         j->urun_id = urun;
@@ -398,7 +415,7 @@ static uint32_t kapidan_yerlestirme_iptal(is_tablosu_t *t, uint8_t sku)
         is_t *j = &t->isler[i];
         urun_t x;
 
-        if ((j->tur == IS_TUR_YERLESTIR) && (j->durum == IS_PENDING) &&
+        if ((j->tur == IS_TUR_YERLESTIR) && (is_bekliyor(j) != 0U) &&
             (env_urun(j->urun_id, &x) != 0U) && (x.durum == URUN_GIRISTE) && (x.sku == sku) &&
             (x.siparis == 0U))
         {
@@ -442,9 +459,10 @@ static void siparis_isle(is_tablosu_t *t, siparis_t *s, uint32_t simdi)
         }
         else
         {
-            /* Is suruyor. Henuz atanmamis bir raf isinin urunu bu arada bozuk
-             * bildirildiyse is iptal edilir, baska urun aranir. */
-            if ((j->durum == IS_PENDING) && (harita_tur(j->kaynak) == HRT_RAF) &&
+            /* Is suruyor. Henuz atanmamis (ya da askidaki) bir raf isinin
+             * urunu bu arada bozuk bildirildiyse is iptal edilir, baska urun
+             * aranir. */
+            if ((is_bekliyor(j) != 0U) && (harita_tur(j->kaynak) == HRT_RAF) &&
                 (env_urun(s->urun_id, &u) != 0U) && ((u.bayrak & ENV_B_BOZUK_BILINEN) != 0U))
             {
                 env_k_birak(s->urun_id);
@@ -773,7 +791,7 @@ static void devriye_isleri(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROB
     }
     for (i = 0U; i < IS_AZAMI; i++)
     {
-        if ((t->isler[i].tur == IS_TUR_COUNT) && (t->isler[i].durum == IS_PENDING))
+        if ((t->isler[i].tur == IS_TUR_COUNT) && (is_bekliyor(&t->isler[i]) != 0U))
         {
             bekleyen++;
         }
@@ -797,6 +815,65 @@ static void devriye_isleri(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROB
 
 /* ---- Robot secimi ve atama ------------------------------------------------ */
 
+/* Robot bu isi yapabilir mi (yetenek, istasyon konumu, yukseklik, batarya);
+ * mesguliyet haric (askiya alma adayinda da kullanilir). Uygunsa puan
+ * (dokuman: kucuk olan kazanir), degilse -1. */
+static int32_t robot_puani(const is_t *j, const robot_t *r)
+{
+    uint16_t const eff = (uint16_t)(r->caps & r->caps_override);
+    dugum_t const konum = harita_konumdan(r->pos);
+    int32_t const z_gerek = (j->kaynak_z > j->hedef_z) ? j->kaynak_z : j->hedef_z;
+    dugum_t const ikinci = (j->hedef != (dugum_t)HRT_YOK) ? j->hedef : harita_rampa(0U);
+    int32_t mesafe_mm = 0;
+    int32_t puan = -1;
+    uint32_t uygun = 1U;
+
+    if ((r->id == 0U) || ((eff & j->req_caps) != j->req_caps) ||
+        (r->state == HNG_RDURUM_FAULT) || (r->state == HNG_RDURUM_STOPPED) ||
+        (davranis_tip(r->type).z_azami < z_gerek))
+    {
+        uygun = 0U;
+    }
+    else if ((j->tur == IS_TUR_COUNT) && (devriyeci(r) == 0U))
+    {
+        uygun = 0U;     /* devriye yalnizca tasiyici olmayan tarayicilara */
+    }
+    else if (((j->tur == IS_TUR_INSPECT) && (konum != harita_kontrol())) ||
+             ((j->tur == IS_TUR_LOAD) && (konum != j->hedef)))
+    {
+        uygun = 0U;     /* sabit istasyon robotu kendi yerinde olmali */
+    }
+    else if (davranis_sabit(r->type) == 0U)
+    {
+        mesafe_mm = harita_uzaklik_mm(konum, j->kaynak) + harita_uzaklik_mm(j->kaynak, ikinci);
+        if (mesafe_mm < 0)
+        {
+            mesafe_mm = 0x7FFFFF;
+        }
+        /* dokuman: batarya >= tahmini enerji + %20 */
+        if ((int32_t)r->battery_pct <
+            ((mesafe_mm / (int32_t)DV_MESAFE_BASINA_YUZDE) + (int32_t)DSP_BATARYA_PAYI))
+        {
+            uygun = 0U;
+        }
+    }
+    else
+    {
+        /* sabit robot: mesafe 0 */
+    }
+
+    if (uygun != 0U)
+    {
+        /* dokuman: puan = mesafe_m + (100 - batarya) / 2 + (baska depo ? 50 : 0);
+         * ek: isin istemedigi nadir yetenek (HEAVY, HAZMAT) tasiyan robota
+         * ceza, o robot kendi sinifinin islerine bos kalsin. */
+        puan = (mesafe_mm / 1000) + ((100 - (int32_t)r->battery_pct) / 2) +
+               ((r->depot != harita_depo(j->kaynak)) ? 50 : 0) +
+               ((((eff & NADIR_YETENEK) & (uint16_t)(~j->req_caps)) != 0U) ? NADIR_CEZA : 0);
+    }
+    return puan;
+}
+
 static uint32_t robot_sec(const is_tablosu_t *t, const is_t *j,
                           const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet,
                           uint16_t secilenler)
@@ -804,67 +881,95 @@ static uint32_t robot_sec(const is_tablosu_t *t, const is_t *j,
     uint32_t en_iyi = HNG_AZAMI_ROBOT;
     int32_t en_iyi_puan = 0x7FFFFFFF;
     uint32_t k;
-    int32_t const z_gerek = (j->kaynak_z > j->hedef_z) ? j->kaynak_z : j->hedef_z;
-    dugum_t const ikinci = (j->hedef != (dugum_t)HRT_YOK) ? j->hedef : harita_rampa(0U);
 
     for (k = 0U; k < adet; k++)
     {
         robot_t const *r = &robotlar[k];
-        uint16_t const eff = (uint16_t)(r->caps & r->caps_override);
         uint16_t const bit = robot_biti(r->id);
-        dugum_t const konum = harita_konumdan(r->pos);
-        uint32_t const sabit = davranis_sabit(r->type);
-        int32_t mesafe_mm;
         int32_t puan;
 
         if ((r->id == 0U) || ((secilenler & bit) != 0U) || ((j->red_maskesi & bit) != 0U) ||
-            ((eff & j->req_caps) != j->req_caps) || (r->job_id != 0U) ||
-            (r->state == HNG_RDURUM_FAULT) || (r->state == HNG_RDURUM_STOPPED) ||
-            (r->state == HNG_RDURUM_CHARGING) || (robot_mesgul(t, r->id) != 0U) ||
-            (davranis_tip(r->type).z_azami < z_gerek))
+            (r->job_id != 0U) || (r->state == HNG_RDURUM_CHARGING) ||
+            (robot_mesgul(t, r->id) != 0U))
         {
             continue;
         }
-        if ((j->tur == IS_TUR_COUNT) && (devriyeci(r) == 0U))
-        {
-            continue;       /* devriye yalnizca tasiyici olmayan tarayicilara */
-        }
-        if (((j->tur == IS_TUR_INSPECT) && (konum != harita_kontrol())) ||
-            ((j->tur == IS_TUR_LOAD) && (konum != j->hedef)))
-        {
-            continue;       /* sabit istasyon robotu kendi yerinde olmali */
-        }
-
-        mesafe_mm = 0;
-        if (sabit == 0U)
-        {
-            int32_t gerek;
-
-            mesafe_mm = harita_uzaklik_mm(konum, j->kaynak) + harita_uzaklik_mm(j->kaynak, ikinci);
-            if (mesafe_mm < 0)
-            {
-                mesafe_mm = 0x7FFFFF;
-            }
-            /* dokuman: batarya >= tahmini enerji + %20 */
-            gerek = (mesafe_mm / (int32_t)DV_MESAFE_BASINA_YUZDE) + (int32_t)DSP_BATARYA_PAYI;
-            if ((int32_t)r->battery_pct < gerek)
-            {
-                continue;
-            }
-        }
-        /* dokuman: puan = mesafe_m + (100 - batarya) / 2 + (baska depo ? 50 : 0);
-         * ek: isin istemedigi nadir yetenek (HEAVY, HAZMAT) tasiyan robota
-         * ceza, o robot kendi sinifinin islerine bos kalsin. */
-        puan = (mesafe_mm / 1000) + ((100 - (int32_t)r->battery_pct) / 2) +
-               ((r->depot != harita_depo(j->kaynak)) ? 50 : 0) +
-               ((((eff & NADIR_YETENEK) & (uint16_t)(~j->req_caps)) != 0U) ? NADIR_CEZA : 0);
-        if (puan < en_iyi_puan)
+        puan = robot_puani(j, r);
+        if ((puan >= 0) && (puan < en_iyi_puan))
         {
             en_iyi_puan = puan;
             en_iyi = k;
         }
     }
     return en_iyi;
+}
+
+static const robot_t *robot_kaydi(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint8_t id)
+{
+    uint32_t k;
+    const robot_t *r = NULL;
+
+    for (k = 0U; (k < adet) && (r == NULL); k++)
+    {
+        if ((id != 0U) && (robotlar[k].id == id))
+        {
+            r = &robotlar[k];
+        }
+    }
+    return r;
+}
+
+/* Urun bir robotun ustunde mi (turun envanter kopyasina gore). */
+static uint32_t urun_robotta(uint16_t urun)
+{
+    uint32_t i;
+    uint32_t robotta = 0U;
+
+    for (i = 0U; (i < ENV_URUN_AZAMI) && (urun != 0U); i++)
+    {
+        if ((urunler[i].id == urun) && (urunler[i].durum == URUN_TASINIYOR))
+        {
+            robotta = 1U;
+        }
+    }
+    return robotta;
+}
+
+/* Bekleyen isin etkin onceligi: her DSP_YASLANMA_MS beklemede bir kademe,
+ * en cok HAZMAT kademesine kadar. HAZMAT ve tahliye yaslanmaz. */
+static uint8_t yasli_oncelik(const is_t *j, uint32_t simdi)
+{
+    uint8_t e = j->oncelik;
+
+    if (j->oncelik > IS_ONC_HAZMAT)
+    {
+        uint32_t const kademe = (simdi - j->t_olusma_ms) / DSP_YASLANMA_MS;
+        uint32_t const pay = (uint32_t)j->oncelik - IS_ONC_HAZMAT;
+
+        e = (uint8_t)((uint32_t)j->oncelik - ((kademe < pay) ? kademe : pay));
+    }
+    return e;
+}
+
+static void yaslandir(is_tablosu_t *t, uint32_t simdi)
+{
+    uint32_t i;
+
+    for (i = 0U; i < IS_AZAMI; i++)
+    {
+        is_t *j = &t->isler[i];
+
+        if (is_bekliyor(j) != 0U)
+        {
+            uint8_t const e = yasli_oncelik(j, simdi);
+
+            if (e < j->etkin_oncelik)
+            {
+                ozet.yaslanma += (uint32_t)j->etkin_oncelik - e;
+                j->etkin_oncelik = e;
+            }
+        }
+    }
 }
 
 /* Kapi doluyorsa kapidan rafa yerlestirme isi siparis isi kadar oncelikli:
@@ -875,19 +980,30 @@ static uint32_t kapi_isi(const is_t *j)
             (j->kaynak == harita_giris())) ? 1U : 0U;
 }
 
-/* Atama sirasi: oncelik (dokuman: 0 tahliye .. 3 sayim), ayni oncelikte
- * once nadir yetenek isteyen is (genel is ozel robotu kapmasin), sonra
- * siparise bagli is (rafa yerlestirme/iade beklesin; kapi doluyorsa
- * kapidan yerlestirme de bu sinifta), sonra en eski. */
+/* Atama sirasi (once gelen 1):
+ *  1. etkin oncelik (dokuman: 0 tahliye .. 3 sayim; bekledikce yukselir),
+ *  2. temel oncelik: yaslanarak bir kademeye cikan is o kademenin asil
+ *     islerinin (ornek: HAZMAT siparisi) onune gecmez, normal islerin
+ *     onune gecer,
+ *  3. nadir yetenek isteyen is (genel is ozel robotu kapmasin),
+ *  4. siparise bagli is (rafa yerlestirme/iade beklesin; kapi doluyorsa
+ *     kapidan yerlestirme de bu sinifta); ikisi de yaslandiysa bu kural
+ *     atlanir, siparisler yaslanan isi sonsuza dek bekletemez,
+ *  5. en eski. */
 static uint32_t once_atanir(const is_t *a, const is_t *b)
 {
     uint32_t const na = ((a->req_caps & NADIR_YETENEK) != 0U) ? 1U : 0U;
     uint32_t const nb = ((b->req_caps & NADIR_YETENEK) != 0U) ? 1U : 0U;
     uint32_t const sa = ((a->siparis_id != 0U) || (kapi_isi(a) != 0U)) ? 1U : 0U;
     uint32_t const sb = ((b->siparis_id != 0U) || (kapi_isi(b) != 0U)) ? 1U : 0U;
+    uint32_t const yasli = (a->etkin_oncelik < a->oncelik) ? 1U : 0U;
     uint32_t once;
 
-    if (a->oncelik != b->oncelik)
+    if (a->etkin_oncelik != b->etkin_oncelik)
+    {
+        once = (a->etkin_oncelik < b->etkin_oncelik) ? 1U : 0U;
+    }
+    else if (a->oncelik != b->oncelik)
     {
         once = (a->oncelik < b->oncelik) ? 1U : 0U;
     }
@@ -895,15 +1011,81 @@ static uint32_t once_atanir(const is_t *a, const is_t *b)
     {
         once = (na > nb) ? 1U : 0U;
     }
-    else if (sa != sb)
+    else if ((yasli == 0U) && (sa != sb))
     {
-        once = (sa > sb) ? 1U : 0U;
+        once = (sa > sb) ? 1U : 0U;     /* temel ve etkin esit: ikisi de yasli ya da degil */
     }
     else
     {
-        once = (a->t_olusma_ms < b->t_olusma_ms) ? 1U : 0U;
+        once = ((int32_t)(a->t_olusma_ms - b->t_olusma_ms) < 0) ? 1U : 0U;
     }
     return once;
+}
+
+/* Bekleyen j icin robot yok: temel onceligi j'ninkinden dusuk suren bir
+ * isin robotundan isi birakmasi istenir (dokuman: preemption). Kosullar:
+ *  - j atama sirasinda da o isin onunde (once_atanir): yaslanarak j'nin
+ *    ustune cikmis is (ornek: uzun bekleyen sayim, yeni normal is) kesilmez;
+ *    kesilseydi bir sonraki turda sirada one gecip robotu geri isterdi,
+ *  - robot j'yi yapabilir (yetenek, batarya, yukseklik),
+ *  - suren isin urunu henuz alinmadi (robot urunu birakacak yer bulamaz),
+ *  - sabit istasyon isleri (INSPECT, LOAD) kesilmez,
+ *  - is en fazla DSP_ASKIYA_AZAMI kez askiya alinir (kesilen is de biter),
+ *  - j icin zaten bir istek yok.
+ * Once en dusuk oncelikli is, esitse robotu j'ye en uygun (puan) olan. */
+static void askiya_iste(is_tablosu_t *t, const is_t *j, const robot_t robotlar[HNG_AZAMI_ROBOT],
+                        uint8_t adet, uint16_t *secilenler, uint32_t simdi)
+{
+    is_t *kurban = NULL;
+    int32_t kurban_puan = 0x7FFFFFFF;
+    uint32_t istek_var = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < IS_AZAMI; i++)
+    {
+        if (t->isler[i].askiya_lehine == j->id)
+        {
+            istek_var = 1U;
+        }
+    }
+    for (i = 0U; (i < IS_AZAMI) && (istek_var == 0U) && (j->oncelik < IS_ONC_SAYIM); i++)
+    {
+        is_t *x = &t->isler[i];
+        robot_t const *r;
+        uint16_t bit;
+        int32_t puan;
+
+        if ((x->durum != IS_IN_PROGRESS) || (x->oncelik <= j->oncelik) || (once_atanir(j, x) == 0U) ||
+            (x->askiya_lehine != 0U) ||
+            (x->askiya_sayisi >= DSP_ASKIYA_AZAMI) || (x->tur == IS_TUR_INSPECT) ||
+            (x->tur == IS_TUR_LOAD) || (urun_robotta(x->urun_id) != 0U))
+        {
+            continue;
+        }
+        r = robot_kaydi(robotlar, adet, x->sahip);
+        bit = robot_biti(x->sahip);
+        if ((r == NULL) || ((*secilenler & bit) != 0U) || ((j->red_maskesi & bit) != 0U))
+        {
+            continue;
+        }
+        puan = robot_puani(j, r);
+        if ((puan >= 0) &&
+            ((kurban == NULL) || (x->oncelik > kurban->oncelik) ||
+             ((x->oncelik == kurban->oncelik) && (puan < kurban_puan))))
+        {
+            kurban = x;
+            kurban_puan = puan;
+        }
+    }
+    if ((kurban != NULL) && (uyari_adet < HNG_AZAMI_ROBOT))
+    {
+        kurban->askiya_lehine = j->id;
+        kurban->t_askiya_ms = simdi;
+        *secilenler |= robot_biti(kurban->sahip);   /* bu turda baska ise verilmez */
+        uyarilacak[uyari_adet] = kurban->sahip;
+        uyari_adet++;
+        ozet.askiya_istek++;
+    }
 }
 
 static void atamalar(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet,
@@ -927,7 +1109,7 @@ static void atamalar(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROBOT], u
         {
             transfer++;
         }
-        if (j->durum == IS_PENDING)
+        if (is_bekliyor(j) != 0U)
         {
             uint32_t k = bekleyen;
 
@@ -966,6 +1148,10 @@ static void atamalar(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROBOT], u
             atama_mesaji(j, siparis_km(t, j->siparis_id));
             ozet.atama++;
         }
+        else
+        {
+            askiya_iste(t, j, robotlar, adet, &secilenler, simdi);
+        }
     }
 }
 
@@ -976,6 +1162,7 @@ static void is_takibi(is_tablosu_t *t, uint32_t simdi)
     uint16_t aktif = 0U;
     uint16_t bekleyen = 0U;
     uint32_t en_uzun = 0U;
+    uint32_t en_uzun_hazmat = 0U;
 
     for (i = 0U; i < IS_AZAMI; i++)
     {
@@ -1001,7 +1188,22 @@ static void is_takibi(is_tablosu_t *t, uint32_t simdi)
                 j->t_gonderim_ms = simdi;
             }
         }
-        if (j->durum == IS_PENDING)
+        if (j->askiya_lehine != 0U)
+        {
+            /* Askiya alma istegi: robot kabul etmeden is bittiyse, bekleyen
+             * is baska robot bulduysa ya da robot guvenli noktaya zamaninda
+             * varmadiysa geri alinir (robot is_askiya_al'da istegi bulamaz,
+             * isine devam eder). */
+            is_t const *const lehine = is_bul(t, j->askiya_lehine);
+
+            if ((j->durum != IS_IN_PROGRESS) || (lehine == NULL) || (is_bekliyor(lehine) == 0U) ||
+                ((simdi - j->t_askiya_ms) >= DSP_ASKIYA_BEKLEME_MS))
+            {
+                j->askiya_lehine = 0U;
+                ozet.askiya_geri++;
+            }
+        }
+        if (is_bekliyor(j) != 0U)
         {
             uint32_t const bekleme = simdi - j->t_olusma_ms;
 
@@ -1017,6 +1219,10 @@ static void is_takibi(is_tablosu_t *t, uint32_t simdi)
             if (bekleme > en_uzun)
             {
                 en_uzun = bekleme;
+            }
+            if ((j->oncelik == IS_ONC_HAZMAT) && (bekleme > en_uzun_hazmat))
+            {
+                en_uzun_hazmat = bekleme;
             }
             bekleyen++;
         }
@@ -1034,6 +1240,10 @@ static void is_takibi(is_tablosu_t *t, uint32_t simdi)
     if (en_uzun > ozet.en_uzun_bekleme_ms)
     {
         ozet.en_uzun_bekleme_ms = en_uzun;
+    }
+    if (en_uzun_hazmat > ozet.en_uzun_hazmat_bekleme_ms)
+    {
+        ozet.en_uzun_hazmat_bekleme_ms = en_uzun_hazmat;
     }
 }
 
@@ -1077,6 +1287,11 @@ static void gonder(void)
         }
     }
     giden_adet = 0U;
+    for (i = 0U; i < uyari_adet; i++)
+    {
+        dsp_robot_uyar(uyarilacak[i]);
+    }
+    uyari_adet = 0U;
 }
 
 /* ---- Genel arayuz ----------------------------------------------------------- */
@@ -1101,6 +1316,7 @@ void dispatcher_baslat(uint32_t tohum)
     (void)memset(giris_oldu, 0, sizeof(giris_oldu));
     (void)memset(giris_tikali, 0, sizeof(giris_tikali));
     giden_adet = 0U;
+    uyari_adet = 0U;
     rng = tohum ^ DSP_TOHUM_KARISTIR;
     if (rng == 0U)
     {
@@ -1272,6 +1488,7 @@ void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint
         envanter_isleri(t, simdi_ms);
         otomatik_giris(t, simdi_ms);
         devriye_isleri(t, robotlar, n, simdi_ms);
+        yaslandir(t, simdi_ms);
         atamalar(t, robotlar, n, simdi_ms);
         is_takibi(t, simdi_ms);
         ozet.aktif_siparis = aktif_siparis;

@@ -31,6 +31,40 @@
 
 static dunya_t w;
 
+/* Olcum (kabul kosulu degil):
+ *  - teslim edilen siparislerin suresi, tehlikeli (HAZMAT) urun siparisleri
+ *    ayri,
+ *  - her isin atanana kadar bekleme suresi (olusturuldugundan beri,
+ *    PENDING/SUSPENDED iken gorulen en buyuk deger): butun isler ve
+ *    siparise bagli HAZMAT isleri (PICK, TRANSFER) ayri. */
+#define OLCUM_ID_MASKE      1023U
+#define OLC_TUM             0U
+#define OLC_HAZMAT          1U
+typedef struct
+{
+    uint32_t adet;
+    uint32_t toplam_ms;
+    uint32_t azami_ms;
+    uint32_t asan_60;
+    uint32_t asan_120;
+    uint32_t asan_300;
+} bekleme_olcum_t;
+
+typedef struct
+{
+    uint8_t  sayildi[OLCUM_ID_MASKE + 1U];
+    uint32_t adet[2];               /* 0 diger, 1 hazmat */
+    uint32_t toplam_s[2];
+    uint32_t azami_s[2];
+    uint16_t yuva_id[IS_AZAMI];     /* tablo yuvasindaki izlenen is */
+    uint8_t  yuva_hazmat[IS_AZAMI];
+    uint32_t yuva_bekleme_ms[IS_AZAMI];
+    bekleme_olcum_t bekleme[2];     /* OLC_TUM, OLC_HAZMAT */
+} olcum_t;
+
+static olcum_t olc;
+static is_tablosu_t tablo_kopya;
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -91,6 +125,92 @@ static uint32_t kaynaklar_tutarli(void)
     return tamam;
 }
 
+static void bekleme_ekle(bekleme_olcum_t *b, uint32_t ms)
+{
+    b->adet++;
+    b->toplam_ms += ms;
+    b->azami_ms = (ms > b->azami_ms) ? ms : b->azami_ms;
+    b->asan_60 += (ms > 60000U) ? 1U : 0U;
+    b->asan_120 += (ms > 120000U) ? 1U : 0U;
+    b->asan_300 += (ms > 300000U) ? 1U : 0U;
+}
+
+/* Yuvadaki izlenen is bitti ya da yerine baska is geldi. */
+static void bekleme_kapat(uint32_t i)
+{
+    if (olc.yuva_id[i] != 0U)
+    {
+        bekleme_ekle(&olc.bekleme[OLC_TUM], olc.yuva_bekleme_ms[i]);
+        if (olc.yuva_hazmat[i] != 0U)
+        {
+            bekleme_ekle(&olc.bekleme[OLC_HAZMAT], olc.yuva_bekleme_ms[i]);
+        }
+    }
+    olc.yuva_bekleme_ms[i] = 0U;
+}
+
+static void olc_guncelle(void)
+{
+    uint32_t i;
+
+    if (is_tablosu_kopyala(&tablo_kopya) == 0U)
+    {
+        return;
+    }
+    for (i = 0U; i < SIP_AZAMI; i++)
+    {
+        siparis_t const *s = &tablo_kopya.siparisler[i];
+        uint32_t const id = (uint32_t)s->id & OLCUM_ID_MASKE;
+
+        if ((s->durum == SIP_TESLIM_EDILDI) && (olc.sayildi[id] == 0U))
+        {
+            uint32_t const sinif = (env_sku(s->sku).tehlikeli != 0U) ? 1U : 0U;
+            uint32_t const sure = (s->t_bitti_ms - s->t_alindi_ms) / 1000U;
+
+            olc.sayildi[id] = 1U;
+            olc.adet[sinif]++;
+            olc.toplam_s[sinif] += sure;
+            if (sure > olc.azami_s[sinif])
+            {
+                olc.azami_s[sinif] = sure;
+            }
+        }
+    }
+    for (i = 0U; i < IS_AZAMI; i++)
+    {
+        is_t const *j = &tablo_kopya.isler[i];
+
+        if (j->id != olc.yuva_id[i])
+        {
+            bekleme_kapat(i);
+            olc.yuva_id[i] = j->id;
+            olc.yuva_hazmat[i] = (((j->req_caps & HNG_CAP_HAZMAT) != 0U) && (j->siparis_id != 0U)) ? 1U : 0U;
+        }
+        if ((j->id != 0U) && ((j->durum == IS_PENDING) || (j->durum == IS_SUSPENDED)) &&
+            ((w.simdi_ms - j->t_olusma_ms) > olc.yuva_bekleme_ms[i]))
+        {
+            olc.yuva_bekleme_ms[i] = w.simdi_ms - j->t_olusma_ms;
+        }
+    }
+}
+
+static void olc_bitir(void)
+{
+    uint32_t i;
+
+    olc_guncelle();
+    for (i = 0U; i < IS_AZAMI; i++)
+    {
+        bekleme_kapat(i);
+        olc.yuva_id[i] = 0U;
+    }
+}
+
+static uint32_t ortalama(uint32_t toplam, uint32_t adet)
+{
+    return (adet > 0U) ? (toplam / adet) : 0U;
+}
+
 /* Hareketli iki robot ayni hucrede ve ayni katmanda mi? */
 static uint32_t carpisma_var(void)
 {
@@ -125,11 +245,14 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
     uint32_t tutarsiz = 0U;
     uint32_t carpisma = 0U;
     uint32_t kaynak_hatasi = 0U;
+    uint32_t const askiya0 = g_is.askiya;           /* sayaclar kosular boyunca birikir */
+    uint32_t const askiya_red0 = g_is.askiya_red;
     dsp_ozet_t o;
 
     dunya_kur(&w, tohum);
     dispatcher_otomatik_stok((uint8_t)otomatik);
     memset(&o, 0, sizeof(o));
+    memset(&olc, 0, sizeof(olc));
 
     while (w.simdi_ms < SURE_AZAMI_MS)
     {
@@ -146,6 +269,10 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
                                     dispatcher_komut(DSP_KOMUT_SIPARIS, sku, km, w.simdi_ms));
             verilen++;
             son_siparis = w.simdi_ms;
+        }
+        if ((w.simdi_ms % 250U) == 0U)
+        {
+            olc_guncelle();
         }
         if ((w.simdi_ms % 1000U) == 0U)
         {
@@ -170,6 +297,7 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
         env_ozet_t e;
         uint8_t k;
 
+        olc_bitir();
         (void)env_kopyala(NULL, &e);
         printf("tohum %lu otomatik %lu: %lu robot, t=%lu s, teslim %lu (arda %lu, baska %lu), "
                "basarisiz %lu, atama %lu, tekrar %lu, alarm %lu, en uzun bekleme %lu ms\n",
@@ -188,6 +316,26 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
                (unsigned long)g_is.fencing_red, (unsigned long)g_kilit.zaman_asimi,
                (unsigned long)g_kilit.kaynak_red, (unsigned long)g_rez.engellenen,
                (unsigned long)bus_host_dusen());
+        printf("  siparis suresi: hazmat %lu ort %lu s en uzun %lu s | diger %lu ort %lu s en uzun %lu s\n",
+               (unsigned long)olc.adet[1], (unsigned long)ortalama(olc.toplam_s[1], olc.adet[1]),
+               (unsigned long)olc.azami_s[1], (unsigned long)olc.adet[0],
+               (unsigned long)ortalama(olc.toplam_s[0], olc.adet[0]), (unsigned long)olc.azami_s[0]);
+        for (k = 0U; k < 2U; k++)
+        {
+            bekleme_olcum_t const *b = &olc.bekleme[k];
+
+            printf("  is bekleme (%s): %lu is, ort %lu.%lu s, >60 s %lu, >120 s %lu, >300 s %lu, "
+                   "en uzun %lu s\n", (k == OLC_TUM) ? "tum" : "hazmat siparis",
+                   (unsigned long)b->adet, (unsigned long)(ortalama(b->toplam_ms, b->adet) / 1000U),
+                   (unsigned long)((ortalama(b->toplam_ms, b->adet) % 1000U) / 100U),
+                   (unsigned long)b->asan_60, (unsigned long)b->asan_120, (unsigned long)b->asan_300,
+                   (unsigned long)(b->azami_ms / 1000U));
+        }
+        printf("  oncelik: yaslanma %lu kademe, askiya istek %lu, askiya alinan %lu, red %lu, "
+               "geri alinan %lu\n",
+               (unsigned long)o.yaslanma, (unsigned long)o.askiya_istek,
+               (unsigned long)(g_is.askiya - askiya0), (unsigned long)(g_is.askiya_red - askiya_red0),
+               (unsigned long)o.askiya_geri);
         for (k = 0U; k < w.adet; k++)
         {
             dv_sayac_t const *s = &w.davranis[k].sayac;

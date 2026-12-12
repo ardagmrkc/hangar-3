@@ -325,6 +325,8 @@ static void test_f4_bloklari(void)
     o.teslim_arda = 2U;
     o.teslim_baska = 3U;
     o.en_uzun_bekleme_ms = 61999U;
+    o.en_uzun_hazmat_bekleme_ms = 45999U;
+    o.yaslanma = 7U;
     o.aktif_is = 9U;
     o.bekleyen_is = 2U;
     o.son_komut_sonucu = DSP_SONUC_DOLU;
@@ -336,6 +338,7 @@ static void test_f4_bloklari(void)
     ek.rampa_bos = 1U;
     ek.sarj_bos[2] = 2U;
     ek.rez_engellenen = 100000U;        /* doyar */
+    ek.askiya = 3U;
 
     t.siparisler[3].id = 41U;
     t.siparisler[3].sku = 2U;
@@ -356,6 +359,7 @@ static void test_f4_bloklari(void)
     t.isler[10].durum = IS_IN_PROGRESS;
     t.isler[10].sahip = 0x1AU;
     t.isler[10].oncelik = IS_ONC_NORMAL;
+    t.isler[10].etkin_oncelik = IS_ONC_HAZMAT;     /* yaslandi: 2 -> 1 */
     t.isler[10].siparis_id = 42U;
     t.isler[10].urun_id = 12U;
     t.isler[10].t_olusma_ms = 50000U;
@@ -398,6 +402,9 @@ static void test_f4_bloklari(void)
     TEST_ASSERT_EQUAL_UINT16(25U, r[REG_DSP_URUN_GELEN]);
     TEST_ASSERT_EQUAL_HEX16(0xFFFFU, r[REG_DSP_REZ_ENGELLENEN]);
     TEST_ASSERT_EQUAL_UINT16(4U, r[REG_DSP_STOK + 5U]);
+    TEST_ASSERT_EQUAL_UINT16(3U, r[REG_DSP_ASKIYA]);
+    TEST_ASSERT_EQUAL_UINT16(7U, r[REG_DSP_YASLANMA]);
+    TEST_ASSERT_EQUAL_UINT16(45U, r[REG_DSP_EN_UZUN_HAZMAT_S]);
 
     /* siparis tablosu tek istekte (112) */
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_SIPARIS_TABAN, REG_IN_SIPARIS_BOYU, r));
@@ -429,7 +436,9 @@ static void test_f4_bloklari(void)
     TEST_ASSERT_EQUAL_HEX16((uint16_t)((IS_TUR_COUNT << 8U) | IS_PENDING), r[1U + REG_IS_TUR_DURUM]);
     TEST_ASSERT_EQUAL_UINT16(10U, r[1U + REG_IS_YAS_S]);
     TEST_ASSERT_EQUAL_UINT16(300U, r[7U + REG_IS_ID]);
-    TEST_ASSERT_EQUAL_HEX16((uint16_t)((0x1AU << 8U) | IS_ONC_NORMAL), r[7U + REG_IS_SAHIP_ONCELIK]);
+    /* sahip | temel oncelik (ust 4 bit) | etkin oncelik (alt 4 bit) */
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)((0x1AU << 8U) | (IS_ONC_NORMAL << REG_IS_ONCELIK_KAYMA) | IS_ONC_HAZMAT),
+                            r[7U + REG_IS_SAHIP_ONCELIK]);
     TEST_ASSERT_EQUAL_UINT16(42U, r[7U + REG_IS_SIPARIS]);
     TEST_ASSERT_EQUAL_UINT16(12U, r[7U + REG_IS_URUN]);
     TEST_ASSERT_EQUAL_UINT16(50U, r[7U + REG_IS_YAS_S]);

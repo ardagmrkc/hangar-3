@@ -14,12 +14,25 @@
  *  4. otomatik urun girisi: bir urun cesidinin stogu bitince kapiya yeni
  *     parti gelir (AUTO_RESTOCK coil'i),
  *  5. bos tarayici robotlara devriye (COUNT) isi verir,
- *  6. bekleyen isleri robotlara atar: (eff_caps & req_caps) == req_caps,
- *     durum bosta, batarya >= tahmini enerji + %20; puan = mesafe_m +
- *     (100 - batarya) / 2 + (baska depo ? 50 : 0), en dusuk kazanir.
- *     Robot yoksa is bekler; 30 s'den uzun bekleyen is alarm sayilir.
+ *  6. bekleyen (ve askidaki) isleri robotlara atar: (eff_caps & req_caps)
+ *     == req_caps, durum bosta, batarya >= tahmini enerji + %20; puan =
+ *     mesafe_m + (100 - batarya) / 2 + (baska depo ? 50 : 0), en dusuk
+ *     kazanir. Atama sirasi etkin oncelige gore: bekleyen isin onceligi her
+ *     DSP_YASLANMA_MS'de bir kademe yukselir (yaslanma), en cok HAZMAT
+ *     kademesine kadar (tahliye guvenlige ayrilmis); ayni kademede temel
+ *     onceligi yuksek is once (yaslanan normal is HAZMAT siparisinin onune
+ *     gecmez, yeni normal islerin onune gecer),
+ *  7. robot yoksa ve isin temel onceligi suren bir isinkinden yuksekse
+ *     (ornek: HAZMAT siparisi, HAZMAT robotu normal iste), o isin robotuna
+ *     isi birakmasi soylenir (dokuman: preemption, task notification).
+ *     Robot urunu almadiysa bir sonraki guvenli noktada isi birakir, is
+ *     SUSPENDED olur ve sonra yeniden atanir. Yaslanma tek basina robot
+ *     elinden almaz (temel oncelik gerekir): yoksa askiya alinan is de
+ *     yaslandiginda geri almaya kalkar, iki is birbirini keserdi. Robot
+ *     yine yoksa is bekler; 30 s'den uzun bekleyen is alarm sayilir.
  * TASK_ASSIGN mesajlari kilit icinde hazirlanir, kilit birakildiktan sonra
  * bloklamadan gonderilir (dokuman, kural: mutex tutarken bloklama yok).
+ * Robot uyarilari da kilit birakildiktan sonra gider.
  *
  * Modul donanimdan bagimsizdir; firmware'de Dispatcher gorevi
  * (dispatcher_gorevi.c), PC'de simulator ve host testleri cagirir.
@@ -48,6 +61,15 @@
 #define DSP_DEVRIYE_AZAMI       2U      /* ayni anda suren devriye (COUNT) isi */
 #define DSP_BOZUK_GIRIS_ORAN    10U     /* gelen urunlerin ~1/10'u bozuk */
 #define DSP_KM_AZAMI            2000U
+/* Yaslanma: PENDING / SUSPENDED is olusturuldugundan beri her bu kadar
+ * beklemede bir kademe oncelik kazanir (alarm esigiyle ayni). */
+#define DSP_YASLANMA_MS         30000U
+/* Preemption: robot istegi bu sure icinde guvenli noktada (hucre merkezi,
+ * urun almadan) kabul etmezse istek geri alinir. Duz yol parcasi 3 hucre
+ * (DV_ONDEN_AYIR), en yavas tasiyici 0,8 m/s: ~10 s. */
+#define DSP_ASKIYA_BEKLEME_MS   15000U
+/* Ayni is en fazla bu kadar askiya alinir; sonra kesilmez (o da biter). */
+#define DSP_ASKIYA_AZAMI        2U
 
 /* Komutlar (CmdQueue, ORDER_NEW yukunun ilk bayti) */
 #define DSP_KOMUT_SIPARIS       1U
@@ -74,6 +96,10 @@ typedef struct
     uint32_t urun_girisi;           /* komutla gelen */
     uint32_t oto_giris;             /* otomatik gelen */
     uint32_t en_uzun_bekleme_ms;    /* PENDING'de en uzun kalan is */
+    uint32_t en_uzun_hazmat_bekleme_ms; /* ayni, HAZMAT oncelikli isler */
+    uint32_t yaslanma;              /* yaslanmayla kazanilan oncelik kademesi */
+    uint32_t askiya_istek;          /* robottan isi birakmasi istendi */
+    uint32_t askiya_geri;           /* istek geri alindi (sure doldu, gerek kalmadi) */
     uint16_t aktif_is;              /* ACTIVE_JOBS: ASSIGNED + IN_PROGRESS */
     uint16_t bekleyen_is;           /* PENDING_JOBS */
     uint16_t aktif_siparis;
@@ -103,5 +129,11 @@ void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint
 
 /* Sayaclarin kopyasi (JobTable kilidi altinda). 1: tamam. */
 uint32_t dispatcher_ozet(dsp_ozet_t *o);
+
+/* Platform: robota "isini birak" tetigi (dokuman: task notification,
+ * Dispatcher -> Robot, is iptali). Kartta robot_gorevi.c (xTaskNotifyGive;
+ * robot bir sonraki adiminda davranis_askiya_iste), PC'de dunya_host.c.
+ * Dispatcher JobTable kilidini biraktiktan sonra cagirir; bloklamaz. */
+void dsp_robot_uyar(uint8_t robot_id);
 
 #endif /* DISPATCHER_H */

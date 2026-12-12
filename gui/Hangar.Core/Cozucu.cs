@@ -75,7 +75,10 @@ public sealed record DispatcherOzeti(
     int KaynakRed,
     int FencingRed,
     int RezEngellenen,
-    int[] Stok);
+    int[] Stok,
+    int Askiya,
+    int Yaslanma,
+    int EnUzunHazmatBeklemeS);
 
 /// <summary>Bir siparis (7 register).</summary>
 public sealed record SiparisKaydi(
@@ -99,16 +102,24 @@ public sealed record UrunKaydi(
     UrunBayragi Bayrak,
     byte Tutan);
 
-/// <summary>Bir is (6 register). Sahip robot id'si (0 yok).</summary>
+/// <summary>
+/// Bir is (6 register). Sahip robot id'si (0 yok). Oncelik etkin (bekledikce
+/// yukselir, yaslanma), TemelOncelik isin kendi onceligi.
+/// </summary>
 public sealed record IsKaydi(
     ushort Id,
     IsTuru Tur,
     IsDurumu Durum,
     byte Sahip,
     IsOnceligi Oncelik,
+    IsOnceligi TemelOncelik,
     ushort Siparis,
     ushort Urun,
-    ushort YasS);
+    ushort YasS)
+{
+    /// <summary>Bekleyerek oncelik kazandi mi.</summary>
+    public bool Yaslandi => Oncelik < TemelOncelik;
+}
 
 /// <summary>Register dizilerini kayitlara cevirir. Donanimdan ve EasyModbus'tan bagimsiz.</summary>
 public static class Cozucu
@@ -254,7 +265,10 @@ public static class Cozucu
             KaynakRed: d[Icd.DspKaynakRed],
             FencingRed: d[Icd.DspFencingRed],
             RezEngellenen: d[Icd.DspRezEngellenen],
-            Stok: stok);
+            Stok: stok,
+            Askiya: d[Icd.DspAskiya],
+            Yaslanma: d[Icd.DspYaslanma],
+            EnUzunHazmatBeklemeS: d[Icd.DspEnUzunHazmatS]);
     }
 
     /// <summary>Siparis tablosunun dolu slotlari (id != 0), tablo sirasiyla.</summary>
@@ -327,7 +341,8 @@ public static class Cozucu
                 Tur: (IsTuru)Ust(b[Icd.IsTurDurum]),
                 Durum: (IsDurumu)Alt(b[Icd.IsTurDurum]),
                 Sahip: Ust(b[Icd.IsSahipOncelik]),
-                Oncelik: (IsOnceligi)Alt(b[Icd.IsSahipOncelik]),
+                Oncelik: (IsOnceligi)(Alt(b[Icd.IsSahipOncelik]) & Icd.IsOncelikMaske),
+                TemelOncelik: (IsOnceligi)((Alt(b[Icd.IsSahipOncelik]) >> Icd.IsOncelikKayma) & Icd.IsOncelikMaske),
                 Siparis: b[Icd.IsSiparis],
                 Urun: b[Icd.IsUrun],
                 YasS: b[Icd.IsYasS]);

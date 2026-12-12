@@ -144,6 +144,9 @@ public class CozucuTestleri
         Assert.That(o.EnvanterTutarli, Is.False);
         Assert.That(o.RezEngellenen, Is.EqualTo(138));
         Assert.That(o.Stok, Is.EqualTo(new[] { 140, 141, 142, 143, 144, 145 }));
+        Assert.That(o.Askiya, Is.EqualTo(139));
+        Assert.That(o.Yaslanma, Is.EqualTo(146));
+        Assert.That(o.EnUzunHazmatBeklemeS, Is.EqualTo(147));
         Assert.Throws<ArgumentException>(() => Cozucu.Ozet(new ushort[Icd.InDspBoyu - 1]));
     }
 
@@ -198,7 +201,8 @@ public class CozucuTestleri
             int t = 1 + (i * Icd.IsBlokBoyu);
             alan[t + Icd.IsId] = (ushort)(500 + i);
             alan[t + Icd.IsTurDurum] = ((ushort)IsTuru.Pick << 8) | (ushort)IsDurumu.Assigned;
-            alan[t + Icd.IsSahipOncelik] = (0x14 << 8) | (ushort)IsOnceligi.Normal;
+            alan[t + Icd.IsSahipOncelik] = (ushort)((0x14 << 8) | ((int)IsOnceligi.Normal << Icd.IsOncelikKayma)
+                                                    | (int)((i == 29) ? IsOnceligi.Hazmat : IsOnceligi.Normal));
             alan[t + Icd.IsSiparis] = 3;
             alan[t + Icd.IsUrun] = 11;
             alan[t + Icd.IsYasS] = (ushort)i;
@@ -208,7 +212,10 @@ public class CozucuTestleri
         IsKaydi[] kisa = Cozucu.Isler(alan.AsSpan(0, Icd.RegOkumaAzami));
 
         Assert.That(tam, Has.Length.EqualTo(30));
-        Assert.That(tam[29], Is.EqualTo(new IsKaydi(529, IsTuru.Pick, IsDurumu.Assigned, 0x14, IsOnceligi.Normal, 3, 11, 29)));
+        Assert.That(tam[29], Is.EqualTo(new IsKaydi(529, IsTuru.Pick, IsDurumu.Assigned, 0x14, IsOnceligi.Hazmat,
+                                                    IsOnceligi.Normal, 3, 11, 29)));
+        Assert.That(tam[29].Yaslandi, Is.True, "normal is bekleyip HAZMAT kademesine cikti");
+        Assert.That(tam[28].Yaslandi, Is.False);
         Assert.That(kisa, Has.Length.EqualTo(20), "ilk istek (125 register) 20 is tasir");
         Assert.That(Cozucu.Isler([]), Is.Empty);
     }

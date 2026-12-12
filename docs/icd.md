@@ -160,9 +160,9 @@ Sayaçlar açılıştan (ya da filo yeniden üretiminden) beri, 16 bit, 0xFFFF't
 | 606 | aktif sipariş | henüz bitmemiş |
 | 607 / 608 | atama / yeniden gönderim | TASK_ASSIGN ilk gönderim; 500 ms'de ACK gelmeyince tekrar |
 | 609 | gönderim düşen | BusQueue dolu |
-| 610 | alarm | 30 s'den uzun PENDING kalan iş (dokuman) |
+| 610 | alarm | 30 s'den uzun PENDING / SUSPENDED kalan iş (dokuman) |
 | 611 / 612 | ürün girişi: komutla / otomatik | |
-| 613 | en uzun bekleme | s, bir işin PENDING'de en uzun kaldığı süre |
+| 613 | en uzun bekleme | s, bir işin PENDING / SUSPENDED'da en uzun kaldığı süre (oluşturulduğundan beri) |
 | 614 | `KOMUT_SAYACI` | Dispatcher'ın işlediği komut; komutun işlendiğini anlamak için |
 | 615 | son sipariş | son kabul edilen siparişin id'si |
 | 616 | son sonuç | son komutun sonucu: YOK 0, TAMAM 1, DOLU 2, GECERSIZ 3 |
@@ -178,8 +178,20 @@ Sayaçlar açılıştan (ya da filo yeniden üretiminden) beri, 16 bit, 0xFFFF't
 | 636 | kaynak red | semafor boş: alınamadı (bloklamaz, sonra yeniden) |
 | 637 | fencing red | epoch uyuşmadı: robotun eski işe yazması reddedildi |
 | 638 | rezervasyon engellenen | başka robotun hücresine takılan deneme |
+| 639 | askıya alınan | robotun preemption isteğini kabul edip SUSPENDED yaptığı iş |
 | 640–645 | stok | çeşit başına siparişe verilebilir ürün (raf + kapı) |
-| 639, 646–647 | — | ayrılmış, 0 |
+| 646 | yaşlanma | bekleyen işlerin yaşlanmayla kazandığı öncelik kademesi (toplam) |
+| 647 | en uzun HAZMAT bekleme | s, temel önceliği HAZMAT olan işin PENDING / SUSPENDED en uzun beklemesi |
+
+**Yaşlanma ve preemption (F4):** PENDING / SUSPENDED iş oluşturulduğundan beri her 30 s'de bir
+öncelik kademesi kazanır, en çok HAZMAT (1) kademesine kadar (TAHLIYE 0 güvenliğe ayrılmış).
+Atama sırası: etkin öncelik, eşitse temel öncelik (yaşlanan normal iş HAZMAT işinin önüne geçmez),
+nadir yetenek, siparişe bağlı iş (ikisi de yaşlıysa atlanır), en eski. Uygun robot yoksa ve işin
+temel önceliği süren bir işinkinden yüksekse Dispatcher o işin robotuna task notification ile
+"işini bırak" der; ürünü henüz almamış robot bir sonraki güvenli noktada (hücre merkezi, çatal
+aşağıda) işi bırakır (TASK_DONE sonucu ASKIYA 7), iş SUSPENDED olur ve yeniden atanır. Ürün
+robottaysa istek reddedilir; robot 15 s'de kabul etmezse ya da bekleyen iş başka robot bulursa
+istek geri alınır. Sabit istasyon işleri (INSPECT, LOAD) ve iki kez askıya alınmış iş kesilmez.
 
 ### Sipariş tablosu 650–761 (F4)
 
@@ -226,7 +238,7 @@ istasyonunun bulduğu bozukluk (0x02) görünür.
 |---|---|---|
 | +0 | id | |
 | +1 | tür / durum | üst bayt tür, alt bayt durum |
-| +2 | sahip / öncelik | üst bayt sahip robot (0 = yok), alt bayt öncelik |
+| +2 | sahip / öncelik | üst bayt sahip robot (0 = yok); alt bayt: üst 4 bit temel öncelik, alt 4 bit etkin (yaşlanmış) öncelik |
 | +3 | sipariş | 0 = siparişsiz (yerleştirme, iade, devriye) |
 | +4 | ürün | |
 | +5 | yaş | s, oluşturulduğundan beri |
@@ -341,7 +353,8 @@ mesajları buna saniyede birkaç çerçeve ekler.
 | 16 / 18 / 20 | 2 / 2 / 2 | sipariş, req_caps, km |
 
 - **İş sonucu (TASK_DONE sonucu, TASK_ACK nedeni):** TAMAM 0, HASARLI 1 (INSPECT: ürün bozuk),
-  YOL_YOK 2, URUN_YOK 3, KAYNAK_YOK 4 (DockSem / rampa yuvası yok), MESGUL 5, YETENEK 6.
+  YOL_YOK 2, URUN_YOK 3, KAYNAK_YOK 4 (DockSem / rampa yuvası yok), MESGUL 5, YETENEK 6,
+  ASKIYA 7 (Dispatcher isteğiyle bırakıldı, iş SUSPENDED; yalnızca TASK_DONE).
 - **PROGRESS işlemi:** GIT 1, Z 2, BEKLE 3, AL 4, BIRAK 5, KONTROL 6, SEVK 7, SARJ 8, KALK 9, IN 10.
 - **INVENTORY olayı:** BOZUK_BILDIRIM 1, GIRIS 2, SEVK_ARDA 3, SEVK_BASKA 4, IADE 5, KONTROL_BOZUK 6.
   F4'te kabloya yalnızca robotların bozuk bildirimi (1) çıkar; diğerleri ayrılmıştır.

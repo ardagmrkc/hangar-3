@@ -99,6 +99,7 @@ def ornek_paketler():
     envanter = cerceve(0x60, 0x19, 0x01, 7, struct.pack(">HBH", 21, 1, raf))
     siparis = cerceve(0x11, 0x01, 0x00, 301, struct.pack(">HBBBBHHB", 4, 4, 5, 0, 1, 17, 235, 2))
     kisa_ack = cerceve(0x21, 0x15, 0x01, 44, bytes([0, 9, 0]))
+    askiya = cerceve(0x22, 0x18, 0x01, 45, struct.pack(">HHBH", 240, 3, 7, 0))
     return [
         paket(tlm16, 5001),                         # 1 telemetri, 16 robot
         paket(hb, 5002, yayin=True),                # 2 heartbeat robot 0x13
@@ -116,6 +117,7 @@ def ornek_paketler():
         paket(envanter, 5002, yayin=True),          # 14 INVENTORY bozuk bildirimi (3, 4)
         paket(siparis, 5002, yayin=True),           # 15 ORDER_STATUS teslim edildi
         paket(kisa_ack, 5002, yayin=True),          # 16 TASK_ACK yuku kisa
+        paket(askiya, 5002, yayin=True),            # 17 TASK_DONE ASKIYA (preemption)
     ]
 
 
@@ -205,7 +207,7 @@ def main():
         denetle("hangar.crc.bad -> yalnizca bozuk CRC", t.kareler("hangar.crc.bad") == [4])
         denetle("hangar.len.bad -> kisa cerceve", t.kareler("hangar.len.bad") == [6])
         denetle("HANGAR olmayan UDP 5003 paketi cozulmez",
-                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 17)])
+                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 18)])
         denetle("dokumandaki E-STOP CRC'si 0xEE34 ve gecerli",
                 t.alanlar("frame.number == 3", "hangar.crc")[0][0].lower() == "0xee34"
                 and 3 not in t.kareler("hangar.crc.bad"))
@@ -247,7 +249,8 @@ def main():
                 t.kareler("hangar.is.id == 233") == [9, 10, 11, 12])
         a = t.alanlar("frame.number == 10", "hangar.is.kabul", "hangar.is.sonuc")[0]
         denetle("TASK_ACK: red, neden MESGUL (5)", a == ["0", "5"], f"({a})")
-        denetle("hangar.is.sonuc != 0 -> yalnizca red", t.kareler("hangar.is.sonuc != 0") == [10])
+        denetle("hangar.is.sonuc != 0 -> red ve askiya", t.kareler("hangar.is.sonuc != 0") == [10, 17])
+        denetle("hangar.is.sonuc == 7 -> askiya alinan is", t.kareler("hangar.is.sonuc == 7") == [17])
         pr = t.alanlar("frame.number == 12", "hangar.prog.adim", "hangar.prog.islem", "hangar.prog.dugum",
                        "hangar.prog.batarya")[0]
         denetle("PROGRESS: adim 2 GIT rampa 0 %64", pr == ["2", "1", str(dugum(24, 0)), "64"], f"({pr})")
@@ -265,7 +268,7 @@ def main():
                                      (10, "is 233 RED (MESGUL)"), (11, "is 233 TAMAM"),
                                      (12, "adim 2 GIT (24, 0)"), (13, "urun 17 BIRAK (24, 0) z=1500"),
                                      (14, "urun 21 BOZUK_BILDIRIM (3, 4)"),
-                                     (15, "siparis 4 TESLIM_EDILDI BITTI")):
+                                     (15, "siparis 4 TESLIM_EDILDI BITTI"), (17, "is 240 ASKIYA")):
             denetle(f"Info sutunu {kare}: {beklenen_metin}", beklenen_metin in bilgi[kare], f"({bilgi[kare]})")
 
         denetle("tshark/Lua hata vermedi", not t.hatalar, f"({t.hatalar[:2]})")

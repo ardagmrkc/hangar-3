@@ -101,7 +101,7 @@ local IS_TUR = { [1] = "PICK", [2] = "INSPECT", [3] = "TRANSFER", [4] = "LOAD", 
                  [6] = "RESCUE", [7] = "CHARGE", [8] = "EVAC", [9] = "IADE", [10] = "YERLESTIR" }
 local ONCELIK = { [0] = "TAHLIYE", [1] = "HAZMAT", [2] = "NORMAL", [3] = "SAYIM" }
 local IS_SONUC = { [0] = "TAMAM", [1] = "HASARLI", [2] = "YOL_YOK", [3] = "URUN_YOK",
-                   [4] = "KAYNAK_YOK", [5] = "MESGUL", [6] = "YETENEK" }
+                   [4] = "KAYNAK_YOK", [5] = "MESGUL", [6] = "YETENEK", [7] = "ASKIYA" }
 local KABUL = { [0] = "RED", [1] = "KABUL" }
 local ISLEM = { [1] = "GIT", [2] = "Z", [3] = "BEKLE", [4] = "AL", [5] = "BIRAK", [6] = "KONTROL",
                 [7] = "SEVK", [8] = "SARJ", [9] = "KALK", [10] = "IN" }

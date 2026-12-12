@@ -171,6 +171,55 @@ uint32_t is_reddet(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc)
     return tamam;
 }
 
+uint32_t is_askiya_al(uint16_t id, uint16_t epoch, uint8_t robot, uint16_t adim)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        is_t *j = sahipli_is(id, epoch, robot);
+
+        /* Yalnizca istek hala duruyorsa: Dispatcher istegi geri aldiysa
+         * (bekleyen is baska robot buldu) robot isine devam eder. */
+        if ((j != NULL) && (j->askiya_lehine != 0U))
+        {
+            j->adim = adim;
+            j->durum = IS_SUSPENDED;
+            j->sahip = IS_YOK_ROBOT;
+            j->epoch++;
+            j->askiya_lehine = 0U;
+            j->gonderim = 0U;
+            if (j->askiya_sayisi < 0xFFU)
+            {
+                j->askiya_sayisi++;
+            }
+            g_is.askiya++;
+            tamam = 1U;
+        }
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+    return tamam;
+}
+
+uint32_t is_askiya_reddet(uint16_t id, uint16_t epoch, uint8_t robot)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        is_t *j = sahipli_is(id, epoch, robot);
+
+        if ((j != NULL) && (j->askiya_lehine != 0U))
+        {
+            j->askiya_lehine = 0U;
+            g_is.askiya_red++;
+            tamam = 1U;
+        }
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+    return tamam;
+}
+
 uint32_t is_gecerli(uint16_t id, uint16_t epoch, uint8_t robot)
 {
     uint32_t gecerli = 0U;

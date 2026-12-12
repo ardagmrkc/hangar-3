@@ -6,7 +6,9 @@
  * kuyruklar statik.
  *
  * F4: TASK_ASSIGN davranis_mesaj'a gider (kabul / ret, is tablosuna fencing
- * denetimli yazma). Filo yeniden uretilirken (durak) gorev adim atmaz ve
+ * denetimli yazma). Dispatcher'in "isini birak" tetigi (preemption) task
+ * notification'dir (dokuman: Dispatcher -> Robot, is iptali): robot bir
+ * sonraki adiminda bloklamadan bakar ve davranis_askiya_iste'yi cagirir. Filo yeniden uretilirken (durak) gorev adim atmaz ve
  * gelen mesajlari atar; dunya sifirlaninca yeni nesille bastan kurulur.
  * Filoda olmayan slotun rezervasyonlari dunya sifirlanirken silinir.
  */
@@ -17,6 +19,7 @@
 #include "robot_gorevi.h"
 #include "filo.h"
 #include "davranis.h"
+#include "dispatcher.h"
 #include "bus_router.h"
 #include "sys_olaylar.h"
 #include "kilit.h"
@@ -50,6 +53,7 @@ static StaticTask_t  tcb[HNG_AZAMI_ROBOT];
 static StaticQueue_t inbox_tcb[HNG_AZAMI_ROBOT];
 static __no_init uint8_t inbox_alani[HNG_AZAMI_ROBOT][ROBOT_INBOX_DERINLIGI * sizeof(bus_mesaj_t)] @ ".axi_sram";
 static QueueHandle_t inbox[HNG_AZAMI_ROBOT];
+static TaskHandle_t  gorev_h[HNG_AZAMI_ROBOT];
 static __no_init robot_baglam_t baglam[HNG_AZAMI_ROBOT] @ ".axi_sram";
 
 static const char gorev_adi[HNG_AZAMI_ROBOT][8] =
@@ -99,6 +103,10 @@ static void heartbeat_gonder(robot_baglam_t *b)
 
 static void adim_at(robot_baglam_t *b)
 {
+    if (ulTaskNotifyTake(pdTRUE, 0U) != 0U)
+    {
+        davranis_askiya_iste(&b->d);    /* Dispatcher: isini birak */
+    }
     davranis_adim(&b->d, &b->r, etkin_yetenek(&b->r), hareket_izni(), KIN_ADIM_MS);
     filo_robot_yaz(b->k, &b->r, b->nesil);
 
@@ -216,6 +224,20 @@ void robot_gorevleri_init(void)
         h = xTaskCreateStatic(robot_gorevi, gorev_adi[k], YIGIN_ROBOT, &baglam[k],
                               ONCELIK_ROBOT, yiginlar[k], &tcb[k]);
         configASSERT(h != NULL);
+        gorev_h[k] = h;
+    }
+}
+
+void dsp_robot_uyar(uint8_t robot_id)
+{
+    if ((robot_id >= HNG_DUGUM_ROBOT_ILK) && (robot_id <= HNG_DUGUM_ROBOT_SON))
+    {
+        TaskHandle_t const h = gorev_h[robot_id - HNG_DUGUM_ROBOT_ILK];
+
+        if (h != NULL)
+        {
+            (void)xTaskNotifyGive(h);
+        }
     }
 }
 

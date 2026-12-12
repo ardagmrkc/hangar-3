@@ -8,6 +8,13 @@
  * IN_PROGRESS -> (SUSPENDED) -> DONE / FAILED, oncelikler 0 tahliye,
  * 1 hazmat, 2 normal, 3 sayim/devriye.
  *
+ * SUSPENDED (dokuman: preemption): Dispatcher yuksek oncelikli bir is icin
+ * robot bulamazsa dusuk oncelikli suren bir isin robotundan isi birakmasini
+ * ister (askiya_lehine). Robot bir sonraki guvenli noktada is_askiya_al ile
+ * isi birakir: durum SUSPENDED, sahip yok, epoch artar, adim (checkpoint)
+ * yazilir. Askidaki is beklemedeki is gibi yeniden atanir. Urunu almis
+ * robot istegi is_askiya_reddet ile geri cevirir.
+ *
  * Yazanlar:
  *  - Dispatcher: is_tablosu_kilitle() ile tablonun tamamina erisir
  *    (olusturma, atama, bitenleri toplama, siparis adimlari).
@@ -64,6 +71,7 @@
 #define IS_SONUC_KAYNAK_YOK     4U      /* DockSem / rampa yuvasi yok      */
 #define IS_SONUC_MESGUL         5U      /* robot isi kabul edemedi         */
 #define IS_SONUC_YETENEK        6U      /* yetenek / konum uygun degil     */
+#define IS_SONUC_ASKIYA         7U      /* is askiya alindi (preemption)   */
 
 #define IS_YOK_ROBOT            0U
 
@@ -88,7 +96,12 @@ typedef struct
     uint8_t  gonderim;      /* TASK_ASSIGN gonderim sayisi              */
     uint8_t  rsv;
     uint16_t red_maskesi;   /* bu isi reddeden robotlar (bit k)         */
+    uint8_t  etkin_oncelik; /* bekledikce yukselir (yaslanma), IS_ONC_* */
+    uint8_t  askiya_sayisi; /* kac kez askiya alindi                    */
+    uint16_t askiya_lehine; /* robotundan birakmasi istenen: kimin icin
+                             * (bekleyen isin id'si, 0 istek yok)       */
     uint32_t t_olusma_ms;
+    uint32_t t_askiya_ms;   /* askiya alma isteginin zamani             */
     uint32_t t_gonderim_ms; /* son TASK_ASSIGN                          */
     uint32_t lease_deadline_ms;     /* F6 */
 } is_t;
@@ -144,6 +157,8 @@ typedef struct
 {
     uint32_t fencing_red;   /* epoch uyusmadi: robot yazmasi reddedildi */
     uint32_t kilit_hatasi;
+    uint32_t askiya;        /* robotun birakip askiya aldigi is         */
+    uint32_t askiya_red;    /* urun robottaydi: istek geri cevrildi     */
 } is_sayac_t;
 
 extern is_sayac_t g_is;
@@ -165,6 +180,15 @@ uint32_t is_kabul(uint16_t id, uint16_t epoch, uint8_t robot);
 uint32_t is_ilerleme(uint16_t id, uint16_t epoch, uint8_t robot, uint16_t adim);
 uint32_t is_bitir(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc);
 uint32_t is_reddet(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc);
+
+/* Dispatcher isin birakilmasini istediyse is SUSPENDED olur (adim:
+ * checkpoint). 1: askiya alindi, robot bosalir; 0: istek yok (geri
+ * alindi), is baskasina gecti ya da kilit alinamadi; robot devam eder. */
+uint32_t is_askiya_al(uint16_t id, uint16_t epoch, uint8_t robot, uint16_t adim);
+
+/* Robot urunu aldi, isi birakamaz: istek silinir (Dispatcher baska robota
+ * bakar). 1: istek vardi ve silindi. */
+uint32_t is_askiya_reddet(uint16_t id, uint16_t epoch, uint8_t robot);
 
 /* Robot hala bu isin sahibi mi (epoch ayni, durum ASSIGNED/IN_PROGRESS). */
 uint32_t is_gecerli(uint16_t id, uint16_t epoch, uint8_t robot);

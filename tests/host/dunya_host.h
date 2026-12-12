@@ -8,6 +8,9 @@
  *   2. otobus: robota giden mesaj davranis_mesaj'a, digerleri aynaya,
  *   3. dispatcher_adim (ayni anlik robot kopyasiyla),
  *   4. otobus tekrar.
+ * Dispatcher'in robot uyarisi (dsp_robot_uyar; kartta task notification)
+ * burada robotun davranisina hemen yazilir; robot bir sonraki adiminda
+ * gorur (kartta da bir sonraki 50 ms adiminda).
  */
 #ifndef DUNYA_HOST_H
 #define DUNYA_HOST_H
@@ -35,5 +38,10 @@ void dunya_kur(dunya_t *w, uint32_t tohum);
 
 /* 50 ms. izin: 0 ise robotlar durur (E-STOP). ayna NULL olabilir. */
 void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna);
+
+/* Testler: dsp_robot_uyar cagri sayisi ve son uyarilan robot (dunya
+ * kurulmadan Dispatcher tek basina calistirildiginda da sayilir). */
+uint32_t dunya_uyari_sayisi(void);
+uint8_t dunya_son_uyarilan(void);
 
 #endif /* DUNYA_HOST_H */

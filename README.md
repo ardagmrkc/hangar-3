@@ -17,7 +17,8 @@ HANGAR-3 sistem tasarım dokümanının ilk beş fazı:
 - **F4 Sipariş ve paylaşılan kaynaklar:** üç bitişik depolu yeni harita, `Dispatcher` görevi (karar
   ağacı, robot seçimi, iş tablosu), envanter, hücre rezervasyonu, sıra denetimli mutex'ler
   (JobTable → Reservation → Inventory) ve sayan semaforlar (ChargeSem, DockSem); Modbus'tan sipariş
-  verme ve sipariş / ürün / iş tabloları; GUI'de **Siparişler** sekmesi; 50 siparişlik kabul betiği.
+  verme ve sipariş / ürün / iş tabloları; GUI'de **Siparişler** sekmesi; 50 siparişlik kabul betiği;
+  bekleyen işin önceliğinin zamanla yükselmesi (yaşlanma) ve SUSPENDED ile **preemption**.
 
 F0 donanımı:
 
@@ -32,7 +33,7 @@ F0 donanımı:
 | F0 | 1000 ping kayıpsız, UDP echo çalışıyor | **Geçti** (11.12.2026, kartta): `ping_test.py` 1000/1000; `udp_echo_test.py -n 1000 -s 1472` 1000/1000, RTT 0,5–1,0 ms |
 | F1 | CI yeşil, CRC test vektörü geçiyor | **Geçti** (11.12.2026): GitHub Actions'taki ilk çalışmada üç iş de başarılı (host testleri ASan + UBSan ile, kapsama, cppcheck); `0x29B1` vektörü ve dokümandaki E-STOP çerçevesi testlerde |
 | F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Geçti** (11.12.2026, kartta): `modbus_test.py` 36/36, `--hiz` 39/39; Wireshark'ta FC03/04/16 doğru ayrıştı, 12 bilinçli hatalı isteğin 12'si doğru exception koduyla döndü, hatalı paket yok; GUI v0 27 dakikada 43.359 isteği exception'sız okudu (ayrıntılar: "Kartta alınan sonuçlar") |
-| F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 143 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 36/36, IAR Debug/Release 0 hata / 0 uyarı. **Kartta 50 siparişlik koşu henüz yapılmadı** (adımlar: "Kart testi (F4)") |
+| F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 154 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 38/38, IAR Debug/Release 0 hata / 0 uyarı. **Kartta 50 siparişlik koşu henüz yapılmadı** (adımlar: "Kart testi (F4)") |
 | F3 | 16 robot 10 Hz konum yayınlıyor, harita canlı | **Geçti** (11.12.2026, kartta): 3 Wireshark yakalamasında 16 / 15 / 13 robotluk filolar (tohuma göre), telemetri 100,000 ms (Modbus'tan 250 / 500 ms'ye geçti), robot başına 10 Hz heartbeat, SEQ kaybı ve CRC/LEN hatası 0, Modbus'ta 0 exception; E-STOP 3–8 ms'de otobüste, bütün robotlar bir sonraki heartbeat'te STOPPED. Testte bulunan saat hatası (+%0,84, ST-LINK MCO) giderildi: −%0,001 (ayrıntılar: "Kartta alınan sonuçlar (F3)"). PC'de: simülatörde `telemetri_test.py` 27/27, NUnit 44/44, host 99 test, IAR Debug/Release 0 hata / 0 uyarı |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
@@ -682,11 +683,12 @@ Her sipariş sonlu sürede biter (HNG-F-03): bir adımın işi 5 kez başarısı
 **Robot seçimi** (`dispatch/dispatcher.c`, dokümandaki kural): `(eff_caps & req_caps) == req_caps`,
 robot boşta, batarya ≥ tahmini enerji + %20; puan = mesafe (m) + (100 − batarya) / 2 + (başka depo
 ise 50), en düşük kazanır. Ağır ürün HEAVY, tehlikeli ürün HAZMAT ister. Uygun robot yoksa iş
-PENDING bekler; 30 s'den uzun bekleyen iş **alarm** sayılır. TASK_ASSIGN'a 500 ms'de ACK gelmezse
+PENDING bekler (bekledikçe önceliği yükselir, gerekirse daha düşük öncelikli bir işin robotu alınır;
+bkz. "F4: öncelik, yaşlanma ve askıya alma"); 30 s'den uzun bekleyen iş **alarm** sayılır. TASK_ASSIGN'a 500 ms'de ACK gelmezse
 yeniden gönderilir (en çok 4 kez), sonra iş beklemeye döner ve başka robota verilebilir.
 
 **İş tablosu ve fencing** (`dispatch/is_tablosu.c`, `g_jobs[64]`): durumlar PENDING → ASSIGNED →
-IN_PROGRESS → DONE / FAILED. Robot yalnızca kendi işinin durumunu, TASK_ASSIGN'daki **epoch**'la
+IN_PROGRESS → DONE / FAILED; askıya alınan iş IN_PROGRESS → SUSPENDED → ASSIGNED. Robot yalnızca kendi işinin durumunu, TASK_ASSIGN'daki **epoch**'la
 yazar; iş başka robota devredilince epoch artar ve eski sahibin geç kalan yazması reddedilir.
 
 **Envanter** (`dispatch/envanter.c`): 32 ürün yuvası, 6 çeşit (Elektronik, Gıda, Kimyasal-tehlikeli,
@@ -699,6 +701,63 @@ giriş tabloları ürünlerle bire bir (`env_tutarli`, Modbus 630).
 
 Boştaki işler: kapıya gelen ürünü rafa **YERLEŞTİR**, bilinen bozuk ürünü **İADE**, boşta kalan
 tarayıcılara **devriye** (COUNT, aynı anda en çok 2). Bataryası %30'un altındaki boş robot şarja gider.
+
+### F4: öncelik, yaşlanma ve askıya alma
+
+Dokümandaki öncelikler TAHLIYE 0, HAZMAT 1, NORMAL 2, SAYIM 3 (küçük olan önce). Önceki sürümde
+öncelik yalnızca sıralamaydı: düşük öncelikli iş robot bulamazsa süresiz bekleyebiliyor, robotlar uzun
+işlerle doluyken HAZMAT siparişinin işi de sırasını bekliyordu ve `IS_SUSPENDED` kodda tanımlı olduğu
+halde hiç kullanılmıyordu. Şimdi (`dispatch/dispatcher.c`, `fleet/davranis.c`, `fleet/robot_gorevi.c`):
+
+- **Yaşlanma:** PENDING / SUSPENDED iş oluşturulduğundan beri her **30 s**'de bir öncelik kademesi
+  kazanır: `etkin = temel − min(bekleme / 30 s, temel − HAZMAT)`. En çok HAZMAT (1) kademesine
+  çıkar; TAHLIYE (0) güvenliğe ayrıldığı için yaşlanmayla ulaşılmaz, HAZMAT ve TAHLIYE yaşlanmaz.
+  Böylece SAYIM işi en geç 60 s, NORMAL iş 30 s sonra HAZMAT kademesinde sıraya girer.
+- **Atama sırası:** etkin öncelik → eşitse **temel öncelik** (yaşlanıp HAZMAT kademesine çıkan normal
+  iş, gerçek HAZMAT işinin önüne geçmez) → nadir yetenek isteyen iş → siparişe bağlı iş (yaşlı işlerde
+  atlanır; bekleyen yerleştirme işi sipariş işlerinin arkasında kalmasın) → en eski.
+- **Preemption** (dokümanın 3. kuralı): bekleyen iş için uygun robot yoksa ve işin temel önceliği
+  süren bir işinkinden yüksekse, Dispatcher en düşük öncelikli kurbanı seçer ve robotuna FreeRTOS
+  **task notification** ile "işini bırak" der (bildirim JobTable kilidi bırakıldıktan sonra gider).
+  Kurban şartları: IN_PROGRESS, bekleyen iş sırada ondan önce, robotu bekleyen işe uygun, daha önce en
+  fazla 1 kez askıya alınmış, sabit istasyon işi değil (INSPECT, LOAD) ve ürünü henüz robotta değil.
+- **Robot tarafı (checkpoint):** robot isteği bir sonraki **güvenli noktada** uygular: hücre
+  merkezinde, hareket parçası bitmiş, çatal aşağıda (drone için uçarken de olur) ve bir işlemin
+  ortasında değil. Hücre rezervasyonlarını bırakır, TASK_DONE'u **ASKIYA (7)** sonucuyla gönderir;
+  iş SUSPENDED olur, robotun kaldığı işlem (checkpoint) iş kaydında saklanır, epoch artar (eski
+  sahibin geç kalan mesajı fencing ile reddedilir) ve iş yeni robota atanır; ürün henüz alınmadığı
+  için yeni robot işe baştan başlar. Ürün robottaysa ya da rampa yuvası (DockSem) alınmışsa robot
+  isteği **reddeder** ve işine devam eder.
+- **Geri alma:** robot 15 s içinde bırakmazsa, kurban IN_PROGRESS değilse ya da bekleyen iş bu arada
+  başka robot bulduysa istek geri alınır. Robotun işi bırakması isteğin durduğunu aynı JobTable
+  kilidi içinde denetler: istek geri alındıysa robot bırakmaz, işine devam eder.
+- **Kayıt:** SUSPENDED iş her yerde bekleyen sayılır (30 s alarmı, en uzun bekleme, kapı / iade
+  denetimleri). Modbus: 639 askıya alınan, 646 yaşlanma kademesi, 647 en uzun HAZMAT bekleme; iş
+  tablosunda öncelik baytı `temel << 4 | etkin`. GUI'de iş satırı "NORMAL → HAZMAT (yaşlandı)" gösterir.
+
+**HAZMAT bekleme sorunu ve sonucu.** 12 robotluk filolarda tek HAZMAT robotu vardır; kapıdan gelen
+kimyasal ürünü rafa koyan YERLEŞTİR işi de HAZMAT ister ve önceden siparişin işiyle aynı sıradaydı.
+Önce / sonra (`test_senaryo`, 50 sipariş, simülasyon zamanı; "HAZMAT işi" = HAZMAT siparişinin işleri):
+
+| Tohum | HAZMAT işi bekleme ort / en uzun | Bütün işler ort / en uzun | > 300 s bekleyen iş | Alarm | Toplam süre |
+|---|---|---|---|---|---|
+| 12345 | 32,6 / 112 s → **4,3 / 55 s** | 17,0 / 1037 s → 15,4 / 408 s | 2 → 2 | 73 → 53 | 3486 → 2928 s |
+| 73 | 30,1 / 152 s → **1,7 / 7 s** | 7,0 / 213 s → 6,9 / 310 s | 0 → 1 | 38 → 29 | 2532 → 2252 s |
+| 1 | 24,7 / 131 s → **10,1 / 45 s** | 9,1 / 293 s → 10,0 / 438 s | 0 → 4 | 49 → 54 | 2691 → 2876 s |
+| 999 | 72,6 / 204 s → **41,7 / 147 s** | 16,7 / 346 s → 17,2 / 700 s | 3 → 5 | 66 → 56 | 2910 → 2922 s |
+
+HAZMAT siparişlerinin ortalama süresi 753 / 525 / 559 / 756 s'den 596 / 443 / 567 / 671 s'ye indi;
+4 tohumun 3'ünde 30 s alarmı azaldı. 50 koşuda askıya alma isteği 34, hepsi kabul edildi.
+
+**Bilinçli ödünler:**
+
+- Kapıdan gelen kimyasalın YERLEŞTİR işi temel öncelik olarak **NORMAL** alır (ürün kapıda güvende
+  bekler; siparişe HAZMAT önceliği yeter). Denendi: YERLEŞTİR'e HAZMAT önceliği verince bekleme kuyruğu
+  kısaldı ama tohum 1 ve 999'da HAZMAT siparişleri yeniden uzadı.
+- Tek HAZMAT robotlu filolarda bu YERLEŞTİR işleri HAZMAT siparişlerinin arkasında kalır; "en uzun
+  bekleme" kuyruğu tohum 1 ve 999'da uzadı (438 / 700 s). Bu bir kapasite sınırı: robot sayısı
+  artmadan biri bekler, öncelik HAZMAT siparişinden yana seçildi. Açlık eşiği (120 s'yi geçen işe
+  öncelik) de denendi; HAZMAT siparişlerini kötüleştirdiği için alınmadı.
 
 ### F4: paylaşılan kaynaklar
 
@@ -737,7 +796,7 @@ Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sı
 | `App/dispatch/siparis_agaci.c/.h` | sipariş karar ağacı (saf fonksiyon) |
 | `App/dispatch/is_tablosu.c/.h` | iş ve sipariş tabloları, fencing (epoch) |
 | `App/dispatch/envanter.c/.h` | ürünler, raf doluluğu, sayaçlar, tutarlılık |
-| `App/dispatch/dispatcher.c/.h` | Dispatcher çekirdeği: 50 ms tur, atama, ACK takibi, otomatik giriş, devriye |
+| `App/dispatch/dispatcher.c/.h` | Dispatcher çekirdeği: 50 ms tur, atama, yaşlanma, preemption, ACK takibi, otomatik giriş, devriye |
 | `App/dispatch/dispatcher_gorevi.c/.h` | `Dispatcher` görevi (öncelik 5, 768 kelime), CmdQueue |
 | `App/diag/kilit.c/.h` | sıra denetimli mutex'ler, sayan semaforlar |
 | `App/net/bus.c/.h` | F4 iş mesajlarının kodlanması (TASK_ASSIGN / ACK / DONE / PROGRESS / MOVE_PKG / INVENTORY / ORDER_STATUS) |
@@ -745,7 +804,7 @@ Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sı
 
 - **Robot kaydında ürün ve hedef** (Modbus robot bloğu +14 / +15) artık dolu; telemetri kaydı
   26 baytta kaldı.
-- IAR: Debug ve Release **0 hata / 0 uyarı**. Kod 95.413 / 81.554 bayt (F3'te 72.182 / 60.200).
+- IAR: Debug ve Release **0 hata / 0 uyarı**. Kod 97.073 / 82.706 bayt (F3'te 72.182 / 60.200).
 
 **Testlerde bulunup düzeltilen hatalar (F4):**
 
@@ -757,6 +816,11 @@ Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sı
 - **Drone şarj boşluğu:** devriye eşiği (%40) şarj eşiğinden (%30) büyüktü; bataryası %30–39 olan boş
   drone ne devriyeye ne şarja gidiyordu (kartta, haritada "sadece duran" robotlar). Eşik %30'a indi;
   `_Static_assert(DSP_DEVRIYE_BATARYA <= DV_SARJ_ESIGI)` ile bir daha açılamaz; `test_senaryo`'da test var.
+- **Rampa kavşağında kilitlenme** (`davranis.c`): DockSem bekleyen robot rampa girişindeki kavşak
+  hücresinde duruyor, rampadan çıkmak isteyen robot da o hücreyi bekliyordu; karşılıklı bekleme
+  "kimi bekliyorum" kayıtlarına girmediği için çözülmüyordu (tohum 73, preemption denemesinde 7200 s'de
+  27 teslimle kaldı; eski kodda da gizli duran hata). Artık rampa yuvası bekleyen robot bekleme kaydını
+  siler ve kendi hücresini bekleyen biri 2 s geçerse geri çekilip yolu açar.
 
 ### PC simülatörü (F4)
 
@@ -784,10 +848,11 @@ başlangıç değerini aşmadı, K tablasında en çok 4 ürün. `--oto-stok kap
 STOK_YOK ile bittiği de denenir. Sayaçlar farkla ölçülür; test sırasında arayüzden sipariş vermeyin.
 
 Bu bilgisayarda simülatöre karşı (20×, tohum 12345, 12 robot): **11 denetimin 11'i geçti**,
-50 siparişin 50'si teslim edildi (21 ArdaKargo, 29 diğer) — 143 s gerçek, ~2866 s robot zamanı;
-sipariş süresi en az 62 / medyan 630 / en çok 954 s; 47 ürün otomatik geldi, 6 bozuk ürün iade
-edildi, 4 bozukluğu robotlar taradı; 746 örneğin hepsinde envanter tutarlı. `--oto-stok kapali`:
-9 teslim + 41 STOK_YOK, 10/10 denetim.
+50 siparişin 50'si teslim edildi (21 ArdaKargo, 29 diğer) — 147 s gerçek, ~2950 s robot zamanı;
+sipariş süresi en az 76 / medyan 601 / en çok 1206 s; 45 ürün otomatik geldi, 4 bozuk ürün iade
+edildi, 2 bozukluğu robotlar taradı; 764 örneğin hepsinde envanter tutarlı. 11 iş askıya alındı,
+yaşlanma 56 kademe, en uzun HAZMAT beklemesi 46 s. `--oto-stok kapali`: 14 teslim + 36 STOK_YOK,
+10/10 denetim.
 
 ### Wireshark (F4 eklemeleri)
 
@@ -798,10 +863,12 @@ TASK_ACK, TASK_DONE, PROGRESS, MOVE_PKG, INVENTORY, ORDER_STATUS. Bilgi sütunun
 olur (`hangar.payload.short`).
 
 Örnek filtreler: `hangar.is.id == 233` (bir işin atama, ACK, ilerleme ve bitişi), `hangar.is.tur == 3`
-(TRANSFER atamaları), `hangar.is.sonuc != 0` (reddedilen / başarısız işler), `hangar.env.olay == 1`
+(TRANSFER atamaları), `hangar.is.sonuc != 0` (reddedilen / başarısız işler), `hangar.is.sonuc == 7`
+(askıya alınan işler, preemption), `hangar.env.olay == 1`
 (robotların bozuk ürün bildirimleri), `hangar.sip.durum == 4` (teslim edilen siparişler).
 
-`test_dissector.py` 8 F4 çerçevesi ekledi: **36 denetimin 36'sı geçti** (tshark 5.0.0). Kartın
+`test_dissector.py` 9 F4 çerçevesi ekledi (sonuncusu TASK_DONE ASKIYA): **38 denetimin 38'i geçti**
+(tshark 5.0.0). Kartın
 F4 deneme yakalamasındaki 31.058 HANGAR çerçevesinde (35 TASK_ASSIGN, 47 ORDER_STATUS, 129 PROGRESS,
 29 MOVE_PKG, 5 INVENTORY…) kısa yük, CRC ya da LEN hatası yok. Test, Wireshark'ın eklenti klasöründe
 eski bir `hangar.lua` kopyası olsa da depodakini yükler (`WIRESHARK_PLUGIN_DIR` boş bir klasöre
@@ -814,7 +881,9 @@ yönlendirilir); kurulu kopyayı güncellemeyi unutmayın.
   üstünde; robotun gittiği hücre kesikli çizgiyle. Fare bir hücrenin üstündeyken bilgisi alt satırda.
 - **Siparişler** sekmesi: çeşit ve km seçip **Sipariş ver** / **Girişe ürün getir** (HR 10–12, tek
   FC16), `AUTO_RESTOCK` kutusu, son komutun sonucu; sipariş, iş ve ürün tabloları ile Dispatcher
-  özeti (2 Hz). Tablolar sanal modda, çift tamponlu (`KayitTablosu`).
+  özeti (2 Hz). Tablolar sanal modda, çift tamponlu (`KayitTablosu`). İş tablosunda yaşlanan iş
+  "NORMAL → HAZMAT (yaşlandı)" diye görünür; özette askıya alınan iş / yaşlanma / en uzun HAZMAT
+  beklemesi satırı (30 s'yi geçince turuncu).
 - **Telemetri kaynak filtresi:** UDP yalnızca IP kutusundaki adresten kabul edilir (bağlanınca da
   o adres seçilir); başka adresten gelen paketler sayılıp durum satırında yazılır. Kart ve
   `modbus_sim` aynı anda yayın yaptığında GUI'deki robotlar artık karışmaz (bkz. "Notlar").
@@ -831,26 +900,27 @@ C başlıklarıyla karşılaştırır.
 |---|---|---|
 | `test_harita.c` | 9 | düğüm hesabı, özel hücreler, depo / mesafe, dış duvar ve kapılar, cep hücreleri, yer grafiği bağlı, her iş hücresine ulaşılır, raf seviyeleri |
 | `test_yol.c` (yeniden) | 7 | geçitler dışında depo değişmez, bütün çiftler (yer ve hava) ulaşılır ve sınıra sığar, drone dışarı çıkmaz, engeller |
-| `test_davranis.c` (yeniden) | 8 | siparişli dünyada her robot, her adımda: geçilebilir hücre, z ve hız sınırı, ivme, adım boyu (2 tohum, 600 s); E-STOP, arıza, MOVE'suz robot, batarya, şarj, belirlenimcilik |
+| `test_davranis.c` (yeniden) | 11 | siparişli dünyada her robot, her adımda: geçilebilir hücre, z ve hız sınırı, ivme, adım boyu (2 tohum, 600 s); E-STOP, arıza, MOVE'suz robot, batarya, şarj, belirlenimcilik; askıya alma: güvenli noktada bırakır, ürün robottayken reddeder, geri alınan istekte devam eder |
+| `test_dispatcher.c` | 8 | Dispatcher tek başına, yapay robot ve işlerle: robot seçimi (9 satırlık tablo), yaşlanma kademeleri (11 satır), atama sırası (7 satır), preemption akışı (istek → SUSPENDED → yeni robot, epoch, fencing), kurban şartları (11 satır), isteğin geri alınması (4 durum), HAZMAT bekleme ölçümü |
 | `test_fleet_gen.c` (yeniden) | 8 | F4 filo kuralları, hareketliler üç depoya dağılır |
 | `test_rezervasyon.c` | 7 | iki katman, parça ayırma, bırakma, engellenen sayacı, kilit sırası |
 | `test_envanter.c` | 10 | başlangıç envanteri, SKU tablosu, teslim akışı, 50 km kargo eşiği, taramada bulunan bozuk ürün, bozuk ürün teslim edilemez, K ve rampa kapasitesi, giriş ve yerleştirme |
 | `test_siparis_agaci.c` | 7 | karar ağacının bütün dalları |
 | `test_kilit.c` | 6 | sıra ihlali, zaman aşımı, semaforlar; 15 dk siparişli dünyada kilit sızıntısı yok |
-| `test_senaryo.c` | 3 | **F4 kabulü:** 4 tohumda 50/50 teslim; otomatik giriş kapalıyken STOK_YOK; boş tarayıcı beklemede kalmaz |
+| `test_senaryo.c` | 3 | **F4 kabulü:** 4 tohumda 50/50 teslim; otomatik giriş kapalıyken STOK_YOK; boş tarayıcı beklemede kalmaz. İş bekleme dağılımını (> 60 / 120 / 300 s), HAZMAT işlerini ve askıya alma sayaçlarını yazar |
 
-`test_modbus.c` coil 3 artık geçerli olduğu için coil 4'ü dener. Toplam **17 dosya, 143 test**, hepsi
-geçiyor. `firmware/App` satır kapsaması (gcov) **%95,9**: `harita.c`, `siparis_agaci.c` %100,
-`rezervasyon.c` %98,2, `envanter.c` %95,8, `dispatcher.c` %93,7, `davranis.c` %92,7, `is_tablosu.c` %83,5.
+`test_modbus.c` coil 3 artık geçerli olduğu için coil 4'ü dener. Toplam **18 dosya, 154 test**, hepsi
+geçiyor. `firmware/App` satır kapsaması (gcov) **%95,7**: `harita.c`, `siparis_agaci.c` %100,
+`rezervasyon.c` %98,2, `envanter.c` %95,8, `is_tablosu.c` %94,6, `dispatcher.c` %92,7, `davranis.c` %91,8.
 
 `test_senaryo` sonuçları (simülasyon zamanı, otomatik giriş açık):
 
 | Tohum | Robot | Süre | ArdaKargo / diğer | Atama | Alarm (> 30 s bekleyen iş) | En uzun bekleme |
 |---|---|---|---|---|---|---|
-| 12345 | 12 | 3486 s | 21 / 29 | 494 | 73 | 1038 s |
-| 73 | 16 | 2532 s | 17 / 33 | 503 | 38 | 213 s |
-| 1 | 16 | 2691 s | 20 / 30 | 527 | 49 | 293 s |
-| 999 | 12 | 2910 s | 15 / 35 | 421 | 66 | 346 s |
+| 12345 | 12 | 2928 s | 21 / 29 | 417 | 53 | 409 s |
+| 73 | 16 | 2252 s | 17 / 33 | 446 | 29 | 310 s |
+| 1 | 16 | 2876 s | 20 / 30 | 597 | 54 | 439 s |
+| 999 | 12 | 2922 s | 15 / 35 | 421 | 56 | 700 s |
 
 Darboğaz taşıyıcı sayısı: 12 robotluk filolarda işler daha uzun bekliyor (alarm sayısı yüksek); hiçbir
 sipariş başarısız olmuyor.

@@ -28,6 +28,10 @@
  *    raflari tarar; bozuk urun gorurse envantere bildirir (INVENTORY),
  *  - urunu aldiktan sonra robot isi birakmaz (urun yolda kalmasin): yol
  *    zaman asimi yalnizca urun alinmadan once isi basarisiz yapar,
+ *  - Dispatcher isin birakilmasini isterse (preemption, davranis_askiya_iste)
+ *    robot urunu almadiysa bir sonraki guvenli noktada (hucre merkezi, yer
+ *    robotunda catal asagida, GIT arasi ya da islem baslamadan) isi birakir
+ *    ve bos kalir; urunu aldiysa istegi geri cevirir,
  *  - hareket ancak hareket izni (E-STOP yok) VE efektif MOVE yetenegi
  *    varken uygulanir.
  *
@@ -113,6 +117,8 @@ typedef struct
     uint32_t bozuk_bildirim;
     uint32_t sarj;
     uint32_t hata;          /* beklenmeyen envanter cevabi    */
+    uint32_t askiya;        /* Dispatcher istedi, is birakildi */
+    uint32_t askiya_red;    /* urun robottaydi, birakilmadi   */
 } dv_sayac_t;
 
 typedef struct
@@ -137,6 +143,7 @@ typedef struct
     uint8_t      sarj_depo;
     uint8_t      is_bekliyor;   /* park yolunda is geldi             */
     uint8_t      bitis_bekliyor;/* is_bitir yazilamadi, tekrar       */
+    uint8_t      askiya_istendi;/* Dispatcher isi birakmasini istedi */
 
     dugum_t      yol[YOL_AZAMI_BOY];
     uint16_t     yol_boyu;
@@ -182,5 +189,11 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
 /* Otobusten gelen mesaj (TASK_ASSIGN). Digerleri yok sayilir. */
 void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
                     const bus_mesaj_t *m);
+
+/* Dispatcher'in "isini birak" tetigi (kartta robot gorevi task
+ * notification'i gorunce cagirir). Robot bir sonraki adimlarda guvenli
+ * noktada is_askiya_al ile isi birakir ya da urun robottaysa
+ * is_askiya_reddet ile geri cevirir. */
+void davranis_askiya_iste(davranis_t *d);
 
 #endif /* DAVRANIS_H */

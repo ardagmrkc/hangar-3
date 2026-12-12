@@ -151,6 +151,8 @@ static void dsp_kodla(uint16_t d[REG_IN_DSP_BOYU], const dsp_ozet_t *o, const en
         d[REG_DSP_GIRIS_KOMUT] = doymali16(o->urun_girisi);
         d[REG_DSP_GIRIS_OTO] = doymali16(o->oto_giris);
         d[REG_DSP_EN_UZUN_BEKLEME_S] = doymali16(o->en_uzun_bekleme_ms / MS_SANIYE);
+        d[REG_DSP_YASLANMA] = doymali16(o->yaslanma);
+        d[REG_DSP_EN_UZUN_HAZMAT_S] = doymali16(o->en_uzun_hazmat_bekleme_ms / MS_SANIYE);
         d[REG_DSP_KOMUT_SAYACI] = o->komut_sayaci;
         d[REG_DSP_SON_SIPARIS] = o->son_siparis_id;
         d[REG_DSP_SON_SONUC] = o->son_komut_sonucu;
@@ -187,6 +189,7 @@ static void dsp_kodla(uint16_t d[REG_IN_DSP_BOYU], const dsp_ozet_t *o, const en
         d[REG_DSP_KAYNAK_RED] = doymali16(ek->kaynak_red);
         d[REG_DSP_FENCING_RED] = doymali16(ek->fencing_red);
         d[REG_DSP_REZ_ENGELLENEN] = doymali16(ek->rez_engellenen);
+        d[REG_DSP_ASKIYA] = doymali16(ek->askiya);
     }
 }
 
@@ -252,7 +255,9 @@ static void is_kodla(uint16_t d[REG_IN_IS_BOYU], const is_tablosu_t *t, uint32_t
 
             b[REG_IS_ID] = j->id;
             b[REG_IS_TUR_DURUM] = bayt_cifti(j->tur, j->durum);
-            b[REG_IS_SAHIP_ONCELIK] = bayt_cifti(j->sahip, j->oncelik);
+            b[REG_IS_SAHIP_ONCELIK] = bayt_cifti(j->sahip,
+                (uint8_t)((((uint32_t)j->oncelik & REG_IS_ONCELIK_MASKE) << REG_IS_ONCELIK_KAYMA) |
+                          ((uint32_t)j->etkin_oncelik & REG_IS_ONCELIK_MASKE)));
             b[REG_IS_SIPARIS] = j->siparis_id;
             b[REG_IS_URUN] = j->urun_id;
             b[REG_IS_YAS_S] = doymali16((simdi_ms - j->t_olusma_ms) / MS_SANIYE);

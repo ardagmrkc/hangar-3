@@ -266,6 +266,7 @@ static void f4_guncelle(void)
     ek.kaynak_red = g_kilit.kaynak_red;
     ek.fencing_red = g_is.fencing_red;
     ek.rez_engellenen = g_rez.engellenen;
+    ek.askiya = g_is.askiya;
     regmap_f4_kodla(&goruntu, &o, &t, urunler, &e, &ek, filo.w.simdi_ms);
 }
 

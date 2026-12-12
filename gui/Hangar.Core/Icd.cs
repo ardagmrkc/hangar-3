@@ -113,7 +113,10 @@ public static class Icd
     public const int DspKaynakRed = 36;
     public const int DspFencingRed = 37;
     public const int DspRezEngellenen = 38;
+    public const int DspAskiya = 39;     // preemption: askiya alinan is
     public const int DspStok = 40;       // 40-45: cesit basina verilebilir urun
+    public const int DspYaslanma = 46;   // yaslanmayla kazanilan oncelik kademesi
+    public const int DspEnUzunHazmatS = 47;
 
     // F4 siparis tablosu 650-761 (16 x 7)
     public const int InSiparisTaban = 650;
@@ -145,7 +148,9 @@ public static class Icd
     public const int InIsBoyu = 1 + (IsBlokBoyu * IsAzami);
     public const int IsId = 0;
     public const int IsTurDurum = 1;
-    public const int IsSahipOncelik = 2;
+    public const int IsSahipOncelik = 2;  // alt bayt: ust 4 bit temel, alt 4 bit etkin oncelik
+    public const int IsOncelikKayma = 4;
+    public const int IsOncelikMaske = 0x0F;
     public const int IsSiparis = 3;
     public const int IsUrun = 4;
     public const int IsYasS = 5;
