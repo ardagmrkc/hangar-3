@@ -14,6 +14,10 @@
  *    bolumde kopyalanir (dokuman, "Robot tablosu okumasi").
  *  - regmap_ayarlar_t: Modbus'tan yazilan ayarlar (holding + coil). Tek
  *    sahibi ModbusSrv'dir.
+ *
+ * F4 bloklari (siparis ozeti, siparis / urun / is tablolari) register
+ * dizileri olarak goruntuye bir kez kodlanir (regmap_f4_kodla); okuma
+ * yalnizca diziden kopyalar.
  */
 #ifndef REGMAP_H
 #define REGMAP_H
@@ -21,6 +25,9 @@
 #include <stdint.h>
 #include "hangar_types.h"
 #include "robot.h"
+#include "dispatcher.h"
+#include "envanter.h"
+#include "is_tablosu.h"
 
 #define REG_FW_SURUMU               0x0200U
 
@@ -28,7 +35,8 @@
 #define REG_COIL_ESTOP_ENGAGE       0U  /* 1 yazilinca E-STOP; sifresiz (HNG-S-02) */
 #define REG_COIL_TELEMETRY_ENABLE   1U  /* UDP 5001 akisi (F3)                    */
 #define REG_COIL_LOG_STREAM_ENABLE  2U  /* UDP 5003 akisi (F5)                    */
-#define REG_COIL_SAYISI             3U
+#define REG_COIL_AUTO_RESTOCK       3U  /* stok bitince kapiya urun gelir (F4)    */
+#define REG_COIL_SAYISI             4U
 
 /* ---- Discrete input'lar (FC02) ------------------------------------------- */
 #define REG_DI_ESTOP_ACTIVE         0U
@@ -69,6 +77,87 @@
 #define REG_IN_SECURE_RESP          2000U   /* 2000-2071 (F7) */
 #define REG_IN_SECURE_RESP_BOYU     72U
 
+/* ---- F4: siparisler ------------------------------------------------------ */
+/* Ozet blogu 600-647. Sayaclar 16 bit, 0xFFFF'te doyar. */
+#define REG_IN_DSP_TABAN            600U
+#define REG_IN_DSP_BOYU             48U
+#define REG_DSP_SIP_ALINAN          0U  /* ORDERS_RECEIVED                    */
+#define REG_DSP_SIP_TESLIM          1U  /* ORDERS_DELIVERED                   */
+#define REG_DSP_SIP_BASARISIZ       2U  /* ORDERS_FAILED                      */
+#define REG_DSP_SIP_RED             3U  /* ORDERS_REJECTED (tablo dolu, gecersiz) */
+#define REG_DSP_TESLIM_ARDA         4U  /* ArdaKargo (<= 50 km)               */
+#define REG_DSP_TESLIM_BASKA        5U  /* diger kargo                        */
+#define REG_DSP_AKTIF_SIPARIS       6U
+#define REG_DSP_ATAMA               7U  /* TASK_ASSIGN (ilk gonderim)          */
+#define REG_DSP_TEKRAR              8U  /* ACK gelmedi: yeniden gonderim       */
+#define REG_DSP_GONDERIM_DUSEN      9U  /* BusQueue dolu                       */
+#define REG_DSP_ALARM               10U /* 30 s'den uzun bekleyen is           */
+#define REG_DSP_GIRIS_KOMUT         11U /* komutla gelen urun                  */
+#define REG_DSP_GIRIS_OTO           12U /* otomatik gelen urun                 */
+#define REG_DSP_EN_UZUN_BEKLEME_S   13U
+#define REG_DSP_KOMUT_SAYACI        14U /* Dispatcher'in isledigi komut        */
+#define REG_DSP_SON_SIPARIS         15U /* son kabul edilen siparisin id'si    */
+#define REG_DSP_SON_SONUC           16U /* DSP_SONUC_*                         */
+#define REG_DSP_OTOMATIK_STOK       17U
+#define REG_DSP_KOMUT_DUSEN         18U /* CmdQueue dolu: komut atildi         */
+#define REG_DSP_RAMPA_BOS           19U /* DockSem bos sayisi                  */
+#define REG_DSP_SARJ_BOS_A          20U /* 20-22: ChargeSem A, B, C            */
+#define REG_DSP_URUN_AKTIF          23U
+#define REG_DSP_URUN_RAFTA          24U
+#define REG_DSP_URUN_TASINAN        25U
+#define REG_DSP_URUN_KONTROLDE      26U
+#define REG_DSP_URUN_RAMPADA        27U
+#define REG_DSP_URUN_GIRISTE        28U
+#define REG_DSP_K_DOLU              29U /* kontrol tablasi: duran + ayrilan    */
+#define REG_DSP_ENV_TUTARLI         30U /* 1: envanter tutarli                 */
+#define REG_DSP_URUN_GELEN          31U /* baslangic + giris                   */
+#define REG_DSP_URUN_IADE           32U
+#define REG_DSP_BOZUK_BILDIRIM      33U
+#define REG_DSP_KILIT_ZAMAN_ASIMI   34U
+#define REG_DSP_KILIT_SIRA_IHLALI   35U
+#define REG_DSP_KAYNAK_RED          36U /* semafor bos: alinamadi              */
+#define REG_DSP_FENCING_RED         37U /* epoch uyusmadi: robot yazmasi reddedildi */
+#define REG_DSP_REZ_ENGELLENEN      38U /* baskasinin hucresine takilan deneme */
+                                        /* 39 yedek                            */
+#define REG_DSP_STOK                40U /* 40-45: cesit basina siparise verilebilir urun */
+                                        /* 46-47 yedek                         */
+
+/* Siparis tablosu 650-761: slot i = 650 + 7i, i = 0..15 (tek istek). */
+#define REG_IN_SIPARIS_TABAN        650U
+#define REG_SIPARIS_BLOK_BOYU       7U
+#define REG_IN_SIPARIS_BOYU         (REG_SIPARIS_BLOK_BOYU * SIP_AZAMI)  /* 112 */
+#define REG_SIPARIS_ID              0U  /* 0: bos slot                         */
+#define REG_SIPARIS_SKU_DURUM       1U  /* sku (ust bayt), durum (alt bayt)    */
+#define REG_SIPARIS_ADIM_NEDEN      2U  /* adim (ust), basarisizlik nedeni (alt) */
+#define REG_SIPARIS_KM              3U
+#define REG_SIPARIS_URUN            4U  /* ayrilan urun (0 yok)                */
+#define REG_SIPARIS_KARGO_HASAR     5U  /* kargo (ust), bozuk cikan urun (alt) */
+#define REG_SIPARIS_SURE_S          6U  /* alindigindan beri / toplam sure, s  */
+
+/* Urun tablosu 800-927: slot i = 800 + 4i, i = 0..31 (iki istek). */
+#define REG_IN_URUN_TABAN           800U
+#define REG_URUN_BLOK_BOYU          4U
+#define REG_IN_URUN_BOYU            (REG_URUN_BLOK_BOYU * ENV_URUN_AZAMI)  /* 128 */
+#define REG_URUN_ID                 0U  /* 0: bos slot                         */
+#define REG_URUN_SKU_DURUM          1U  /* sku (ust), URUN_* (alt)             */
+#define REG_URUN_DUGUM              2U  /* hucre; tasinirken 0xFFFF            */
+#define REG_URUN_BAYRAK_TUTAN       3U  /* gorunur bayraklar (ust), tasiyan robot (alt) */
+/* Urunun gercek bozuklugu (ENV_B_BOZUK) arayuze gitmez: yalnizca robotun
+ * bildirdigi ya da kontrol istasyonunun buldugu (ENV_B_BOZUK_BILINEN). */
+#define REG_URUN_GORUNUR_BAYRAK     (ENV_B_BOZUK_BILINEN | ENV_B_PAKETLI)
+
+/* Is tablosu 1200-1584: 1200 = listelenen is sayisi, ardindan bos olmayan
+ * isler tablodaki sirayla, is j = 1201 + 6j (j = 0..63). */
+#define REG_IN_IS_TABAN             1200U
+#define REG_IS_BLOK_BOYU            6U
+#define REG_IN_IS_BOYU              (1U + (REG_IS_BLOK_BOYU * IS_AZAMI))  /* 385 */
+#define REG_IS_ID                   0U
+#define REG_IS_TUR_DURUM            1U  /* tur (ust), IS_* durum (alt)         */
+#define REG_IS_SAHIP_ONCELIK        2U  /* sahip robot (ust, 0 yok), oncelik (alt) */
+#define REG_IS_SIPARIS              3U
+#define REG_IS_URUN                 4U
+#define REG_IS_YAS_S                5U  /* olusturuldugundan beri, s           */
+
 /* Robot blogu icindeki ofsetler */
 #define REG_ROBOT_ID_TIP            0U  /* id (ust bayt), tip (alt bayt)     */
 #define REG_ROBOT_DEPO_DURUM        1U  /* depo (ust bayt), durum (alt bayt) */
@@ -81,13 +170,21 @@
 #define REG_ROBOT_JOB_ID            11U
 #define REG_ROBOT_JOB_EPOCH         12U
 #define REG_ROBOT_HB_YASI           13U /* heartbeat yasi, ms (doymali)  */
-                                        /* 14-15 yedek (0)              */
+#define REG_ROBOT_URUN              14U /* tasinan urun (0 yok), F4      */
+#define REG_ROBOT_HEDEF             15U /* gidilen hucre (0xFFFF yok), F4 */
 
 /* ---- Holding register'lar (FC03, FC06, FC16) ----------------------------- */
 #define REG_HR_TELEM_PERIOD_MS      0U  /* 50-1000 */
 #define REG_HR_LOG_LEVEL            1U  /* HNG_LOG_* */
 #define REG_HR_RNG_SEED             2U  /* 2-3, uint32; 0 = donanim RNG */
 #define REG_HR_SAYISI               4U
+/* F4 siparis komutu 10-12: FC16 ile tek istekte yazilir. COMMAND'a 1 / 2
+ * yazmak komutu bir kez Dispatcher'a gonderir; COMMAND her zaman 0 okunur. */
+#define REG_HR_ORDER_SKU            10U /* 0..5                         */
+#define REG_HR_ORDER_KM             11U /* 1..2000                      */
+#define REG_HR_COMMAND              12U /* DSP_KOMUT_SIPARIS 1, DSP_KOMUT_URUN_GETIR 2 */
+#define REG_HR_SIPARIS_SAYISI       3U
+#define REG_KM_VARSAYILAN           10U
 /* 1000-1070 SECURE_REQ (F7'de eklenecek; o zamana kadar gecersiz adres) */
 
 #define REG_TELEM_PERIYOT_ASGARI    50U
@@ -122,7 +219,25 @@ typedef struct
     robot_t  robotlar[HNG_AZAMI_ROBOT];
     uint16_t etkin_yetenek[HNG_AZAMI_ROBOT];    /* eff_caps               */
     uint16_t hb_yasi_ms[HNG_AZAMI_ROBOT];
+    /* F4: regmap_f4_kodla doldurur */
+    uint16_t dsp[REG_IN_DSP_BOYU];
+    uint16_t siparis[REG_IN_SIPARIS_BOYU];
+    uint16_t urun[REG_IN_URUN_BOYU];
+    uint16_t isler[REG_IN_IS_BOYU];
 } regmap_goruntu_t;
+
+/* F4 ozetinin dispatcher / envanter disindaki kaynaklari. */
+typedef struct
+{
+    uint32_t rampa_bos;
+    uint32_t sarj_bos[HNG_DEPO_SAYISI];
+    uint32_t kilit_zaman_asimi;
+    uint32_t kilit_sira_ihlali;
+    uint32_t kaynak_red;
+    uint32_t fencing_red;
+    uint32_t rez_engellenen;
+    uint32_t komut_dusen;
+} regmap_f4_ek_t;
 
 typedef struct
 {
@@ -132,10 +247,14 @@ typedef struct
     uint8_t  estop_istendi;     /* coil 0: bir kez 1 olunca Modbus'tan 0 yapilamaz */
     uint8_t  telemetri_acik;    /* coil 1 */
     uint8_t  log_akisi_acik;    /* coil 2 */
+    uint8_t  otomatik_stok;     /* coil 3 */
+    uint8_t  siparis_sku;       /* HR 10 */
+    uint16_t siparis_km;        /* HR 11 */
+    uint8_t  komut;             /* HR 12: 0 yok; sahibi gonderip sifirlar */
 } regmap_ayarlar_t;
 
 /* Acilis degerleri: TELEM 100 ms, LOG INFO, tohum 0, TELEMETRY_ENABLE 1,
- * diger coil'ler 0. */
+ * AUTO_RESTOCK 1, diger coil'ler 0; siparis SKU 0, km 10, komut yok. */
 void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a);
 
 /* Okumalar: [adres, adres+adet) tamamen tanimli tek bir blogun icinde
@@ -158,6 +277,13 @@ reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t ade
  * kaldirma) kimlik dogrulama ister (HNG-S-02, F7: guvenli posta kutusu),
  * bu yuzden E-STOP etkinken REG_HATA_DEGER doner. */
 reg_sonuc_t regmap_coil_yaz(regmap_ayarlar_t *a, uint16_t adres, uint8_t deger);
+
+/* F4 bloklarini goruntuye kodlar. t / urunler / e NULL ise ilgili blok
+ * sifirlanir (kopya alinamadi). simdi_ms: siparis ve is surelerinin
+ * hesaplandigi an. */
+void regmap_f4_kodla(regmap_goruntu_t *g, const dsp_ozet_t *o, const is_tablosu_t *t,
+                     const urun_t urunler[ENV_URUN_AZAMI], const env_ozet_t *e,
+                     const regmap_f4_ek_t *ek, uint32_t simdi_ms);
 
 /* Bir robot kaydini 16 register'lik bloga kodlar (PC'deki cozucuyle
  * karsilastirmak icin ayrica disari acik). */

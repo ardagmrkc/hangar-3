@@ -6,6 +6,8 @@ Cerceveler firmware'in kodlayicisiyla ayni kurallarla uretilir; ikisi
 dogrudan dokumandan / host testlerinden alinmis altin ornektir:
   - dokumandaki E-STOP: A5 5A 02 7F 01 FF 00 00 00 2A 00 01 00 EE 34
   - test_telemetri.c'deki robot kaydi (0x1A, x 42000, y -4000, vx -1500 ...)
+F4 is ve siparis mesajlari bus.h'deki yuk duzenleriyle uretilir (16 bit
+alanlar big-endian); hucre dugumu = (satir + 1) * 32 + (sutun + 1).
 
 Kullanim: python wireshark/test_dissector.py [--tshark YOL]
 Cikis kodu: 0 = hepsi gecti, 1 = en az biri basarisiz, 2 = tshark yok.
@@ -48,6 +50,10 @@ def robot_kaydi(id_, durum, x, y, z, vx, vy, vz, bat, ariza, is_, epoch):
     return struct.pack(">BBiiihhhBBHH", id_, durum, x, y, z, vx, vy, vz, bat, ariza, is_, epoch)
 
 
+def dugum(sutun, satir):
+    return (satir + 1) * 32 + (sutun + 1)
+
+
 def ip_saglama(baslik):
     t = sum(struct.unpack(">10H", baslik))
     t = (t & 0xFFFF) + (t >> 16)
@@ -82,6 +88,17 @@ def ornek_paketler():
     bozuk = DOKUMAN_ESTOP[:-1] + bytes([DOKUMAN_ESTOP[-1] ^ 0xFF])
     auth = cerceve(0x40, 0x00, 0xFA, 9, b"\x01", bayrak=0x01, etiket=bytes(range(16)))
     kisa = cerceve(0x01, 0x14, 0x01, 1, bytes(4))[:-3]
+    k_istasyonu, rampa0, raf = dugum(15, 5), dugum(24, 0), dugum(3, 4)
+    # TASK_ASSIGN: is, epoch, tur, oncelik, urun, kaynak, hedef, kaynak z, hedef z, siparis, caps, km
+    gorev = cerceve(0x20, 0x01, 0x12, 300, struct.pack(">HHBBHHHhhHHH", 233, 1, 3, 2, 17, k_istasyonu,
+                                                       rampa0, 0, 0, 4, 0x0009, 30))
+    ack = cerceve(0x21, 0x12, 0x01, 40, struct.pack(">HHBB", 233, 1, 0, 5))
+    bitti = cerceve(0x22, 0x12, 0x01, 43, struct.pack(">HHBH", 233, 1, 0, 17))
+    ilerleme = cerceve(0x23, 0x12, 0x01, 42, struct.pack(">HHBBHB", 233, 1, 2, 1, rampa0, 64))
+    tasima = cerceve(0x30, 0x12, 0x01, 41, struct.pack(">HBHh", 17, 2, rampa0, 1500))
+    envanter = cerceve(0x60, 0x19, 0x01, 7, struct.pack(">HBH", 21, 1, raf))
+    siparis = cerceve(0x11, 0x01, 0x00, 301, struct.pack(">HBBBBHHB", 4, 4, 5, 0, 1, 17, 235, 2))
+    kisa_ack = cerceve(0x21, 0x15, 0x01, 44, bytes([0, 9, 0]))
     return [
         paket(tlm16, 5001),                         # 1 telemetri, 16 robot
         paket(hb, 5002, yayin=True),                # 2 heartbeat robot 0x13
@@ -91,17 +108,32 @@ def ornek_paketler():
         paket(kisa, 5002, yayin=True),              # 6 LEN tutarsiz
         paket(b"merhaba dunya!", 5003),             # 7 HANGAR degil
         paket(tlm12, 5001),                         # 8 telemetri, 12 robot
+        paket(gorev, 5002, yayin=True),             # 9 TASK_ASSIGN is 233 TRANSFER K -> rampa 0
+        paket(ack, 5002, yayin=True),               # 10 TASK_ACK red (MESGUL)
+        paket(bitti, 5002, yayin=True),             # 11 TASK_DONE TAMAM
+        paket(ilerleme, 5002, yayin=True),          # 12 PROGRESS adim 2 GIT rampa 0
+        paket(tasima, 5002, yayin=True),            # 13 MOVE_PKG BIRAK z 1500
+        paket(envanter, 5002, yayin=True),          # 14 INVENTORY bozuk bildirimi (3, 4)
+        paket(siparis, 5002, yayin=True),           # 15 ORDER_STATUS teslim edildi
+        paket(kisa_ack, 5002, yayin=True),          # 16 TASK_ACK yuku kisa
     ]
 
 
 class Tshark:
-    def __init__(self, yol, pcap):
+    """Depodaki hangar.lua'yi yukler. Wireshark'in eklenti klasorune daha once
+    kopyalanmis (eski) bir hangar.lua varsa ayni protokol iki kez kaydedilemez
+    ve depodaki surum yuklenmez; bu yuzden eklenti klasoru bos bir klasore
+    yonlendirilir (WIRESHARK_PLUGIN_DIR)."""
+
+    def __init__(self, yol, pcap, eklenti_dizini):
         self.yol, self.pcap = yol, pcap
         self.hatalar = []
+        self.ortam = dict(os.environ, WIRESHARK_PLUGIN_DIR=eklenti_dizini)
 
     def calistir(self, *arg):
         k = [self.yol, "-n", "-X", f"lua_script:{LUA}", "-r", self.pcap, *arg]
-        p = subprocess.run(k, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        p = subprocess.run(k, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=self.ortam)
         if p.returncode != 0 or "Lua" in p.stderr or "lua" in p.stderr:
             self.hatalar.append(p.stderr.strip() or f"cikis {p.returncode}")
         return p.stdout
@@ -145,11 +177,13 @@ def main():
     with tempfile.TemporaryDirectory() as dizin:
         pcap = os.path.join(dizin, "hangar_ornek.pcap")
         pcap_yaz(pcap, ornek_paketler())
-        t = Tshark(yol, pcap)
+        bos = os.path.join(dizin, "eklenti")
+        os.mkdir(bos)
+        t = Tshark(yol, pcap, bos)
         surum = subprocess.run([yol, "-v"], capture_output=True, text=True).stdout.splitlines()[0]
-        print(f"{surum}\nhangar.lua -> {os.path.basename(pcap)} (8 paket)")
+        print(f"{surum}\nhangar.lua -> {os.path.basename(pcap)} ({len(ornek_paketler())} paket)")
 
-        satirlar = t.alanlar("", "frame.number", "hangar.type", "hangar.src", "hangar.dst",
+        satirlar = t.alanlar("frame.number <= 8", "frame.number", "hangar.type", "hangar.src", "hangar.dst",
                              "hangar.seq", "hangar.len")
         beklenen = [
             ["1", "0x02", "0x01", "0x00", "513", "416"],
@@ -171,7 +205,7 @@ def main():
         denetle("hangar.crc.bad -> yalnizca bozuk CRC", t.kareler("hangar.crc.bad") == [4])
         denetle("hangar.len.bad -> kisa cerceve", t.kareler("hangar.len.bad") == [6])
         denetle("HANGAR olmayan UDP 5003 paketi cozulmez",
-                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, 8])
+                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 17)])
         denetle("dokumandaki E-STOP CRC'si 0xEE34 ve gecerli",
                 t.alanlar("frame.number == 3", "hangar.crc")[0][0].lower() == "0xee34"
                 and 3 not in t.kareler("hangar.crc.bad"))
@@ -201,6 +235,38 @@ def main():
         protokol = {int(s[0]): s[1] for s in t.alanlar("", "frame.number", "_ws.col.protocol")}
         denetle("Protocol sutunu HANGAR", protokol[1] == "HANGAR" and protokol[7] != "HANGAR",
                 f"({protokol})")
+
+        # ---- F4 is ve siparis mesajlari
+        g = t.alanlar("frame.number == 9", "hangar.is.id", "hangar.is.epoch", "hangar.is.tur",
+                      "hangar.is.oncelik", "hangar.is.urun", "hangar.is.kaynak", "hangar.is.hedef",
+                      "hangar.is.siparis", "hangar.is.req_caps", "hangar.is.km")[0]
+        denetle("TASK_ASSIGN alanlari: is 233 epoch 1 TRANSFER NORMAL urun 17 K -> rampa 0 siparis 4",
+                [x.lower() for x in g] == ["233", "1", "3", "2", "17", str(dugum(15, 5)), str(dugum(24, 0)),
+                                           "4", "0x0009", "30"], f"({g})")
+        denetle("hangar.is.id == 233 -> atama, ack, bitis, ilerleme",
+                t.kareler("hangar.is.id == 233") == [9, 10, 11, 12])
+        a = t.alanlar("frame.number == 10", "hangar.is.kabul", "hangar.is.sonuc")[0]
+        denetle("TASK_ACK: red, neden MESGUL (5)", a == ["0", "5"], f"({a})")
+        denetle("hangar.is.sonuc != 0 -> yalnizca red", t.kareler("hangar.is.sonuc != 0") == [10])
+        pr = t.alanlar("frame.number == 12", "hangar.prog.adim", "hangar.prog.islem", "hangar.prog.dugum",
+                       "hangar.prog.batarya")[0]
+        denetle("PROGRESS: adim 2 GIT rampa 0 %64", pr == ["2", "1", str(dugum(24, 0)), "64"], f"({pr})")
+        mv = t.alanlar("frame.number == 13", "hangar.move.urun", "hangar.move.eylem", "hangar.move.z")[0]
+        denetle("MOVE_PKG: urun 17 BIRAK z 1500", mv == ["17", "2", "1500"], f"({mv})")
+        denetle("hangar.env.olay == 1 -> bozuk urun bildirimi", t.kareler("hangar.env.olay == 1") == [14])
+        sp = t.alanlar("frame.number == 15", "hangar.sip.id", "hangar.sip.durum", "hangar.sip.adim",
+                       "hangar.sip.kargo", "hangar.sip.urun", "hangar.sip.is", "hangar.sip.sku")[0]
+        denetle("ORDER_STATUS: siparis 4 TESLIM_EDILDI BITTI ARDA urun 17 is 235 Kimyasal",
+                sp == ["4", "4", "5", "1", "17", "235", "2"], f"({sp})")
+        denetle("hangar.sip.durum == 4 -> teslim", t.kareler("hangar.sip.durum == 4") == [15])
+        denetle("kisa yuk uzman bilgisi (hangar.payload.short)",
+                t.kareler("hangar.payload.short") == [16])
+        for kare, beklenen_metin in ((9, "is 233 TRANSFER (15, 5) -> (24, 0)"),
+                                     (10, "is 233 RED (MESGUL)"), (11, "is 233 TAMAM"),
+                                     (12, "adim 2 GIT (24, 0)"), (13, "urun 17 BIRAK (24, 0) z=1500"),
+                                     (14, "urun 21 BOZUK_BILDIRIM (3, 4)"),
+                                     (15, "siparis 4 TESLIM_EDILDI BITTI")):
+            denetle(f"Info sutunu {kare}: {beklenen_metin}", beklenen_metin in bilgi[kare], f"({bilgi[kare]})")
 
         denetle("tshark/Lua hata vermedi", not t.hatalar, f"({t.hatalar[:2]})")
 

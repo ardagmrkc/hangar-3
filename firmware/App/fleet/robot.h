@@ -15,11 +15,8 @@
 #define HNG_AZAMI_ROBOT         16U     /* dugum 0x10 .. 0x1F */
 #define HNG_ASGARI_ROBOT        12U     /* HNG-F-01: 12-16 robotluk filo */
 
-/* Depo izgarasi: 6 x 6 hucre, hucre 4000 mm, depo 24 m x 24 m.
- * Depo orijinleri A (0, 0), B (40 000, 0), C (80 000, 0) mm. */
-#define HNG_IZGARA_KENAR        6U
-#define HNG_HUCRE_MM            4000
-#define HNG_DEPO_ARALIGI_MM     40000
+/* Depo yerlesimi (F4): uc bitisik 25 m x 25 m depo, hucre 2500 mm;
+ * bkz. harita.h. */
 
 typedef struct
 {
@@ -43,6 +40,8 @@ typedef struct
     uint8_t  fault_code;
     uint16_t job_id;        /* 0 = bosta                                    */
     uint16_t job_epoch;     /* fencing token (ariza devri)                  */
+    uint16_t pkg_id;        /* tasinan urun (0 yok); F4                     */
+    uint16_t hedef_dugum;   /* gidilen hucre (0xFFFF yok); F4, GUI icin     */
     uint32_t last_hb_us;
 } robot_t;
 

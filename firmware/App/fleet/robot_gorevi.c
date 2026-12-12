@@ -4,6 +4,11 @@
  * HNG-R-01: sonsuz bekleme yok (inbox en fazla bir sonraki 50 ms sinirina
  * kadar beklenir; BusQueue'ya yazma beklemez). HNG-R-02: gorevler ve
  * kuyruklar statik.
+ *
+ * F4: TASK_ASSIGN davranis_mesaj'a gider (kabul / ret, is tablosuna fencing
+ * denetimli yazma). Filo yeniden uretilirken (durak) gorev adim atmaz ve
+ * gelen mesajlari atar; dunya sifirlaninca yeni nesille bastan kurulur.
+ * Filoda olmayan slotun rezervasyonlari dunya sifirlanirken silinir.
  */
 #include "FreeRTOS.h"
 #include "task.h"
@@ -14,6 +19,7 @@
 #include "davranis.h"
 #include "bus_router.h"
 #include "sys_olaylar.h"
+#include "kilit.h"
 
 #include <string.h>
 
@@ -27,7 +33,7 @@ typedef struct
 {
     davranis_t  d;
     robot_t     r;
-    uint32_t    nesil;      /* 0: henuz baslamadi */
+    uint32_t    nesil;      /* 0: henuz baslamadi     */
     uint32_t    aktif;      /* robot filoda mi    */
     uint16_t    hb_sira;
     uint8_t     hb_sayac;
@@ -116,7 +122,17 @@ static void mesaj_isle(robot_baglam_t *b, const bus_mesaj_t *m)
         filo_robot_yaz(b->k, &b->r, b->nesil);
         g_robot_sayac[b->k].estop++;
     }
-    /* F4: TASK_ASSIGN, MOVE_PKG; F5: MODE_SET, CAPS_OVERRIDE */
+    else if ((m->tip == HNG_TIP_TASK_ASSIGN) && (b->aktif != 0U))
+    {
+        /* Kabul / ret aninda: ACK otobuse yazilir, is tablosu guncellenir. */
+        davranis_mesaj(&b->d, &b->r, etkin_yetenek(&b->r), m);
+        filo_robot_yaz(b->k, &b->r, b->nesil);
+        g_robot_sayac[b->k].gorev++;
+    }
+    else
+    {
+        /* F5: MODE_SET, CAPS_OVERRIDE */
+    }
 }
 
 static void robot_gorevi(void *parametre)
@@ -132,8 +148,25 @@ static void robot_gorevi(void *parametre)
         bus_mesaj_t m;
         int32_t const kalan = (int32_t)(sonraki - xTaskGetTickCount());
         TickType_t const bekleme = (kalan > 0) ? (TickType_t)kalan : 0U;
+        uint32_t alindi;
 
-        if (xQueueReceive(inbox[b->k], &m, bekleme) == pdPASS)
+        kilit_bekleme_denetimi();
+        alindi = (xQueueReceive(inbox[b->k], &m, bekleme) == pdPASS) ? 1U : 0U;
+
+        if (filo_durakta_mi(b->k) != 0U)
+        {
+            /* Filo yenileniyor: paylasilan tablolara dokunma, mesaji at. */
+            if (alindi == 0U)
+            {
+                g_robot_sayac[b->k].durak++;
+                sonraki += periyot;
+                if ((int32_t)(xTaskGetTickCount() - sonraki) >= 0)
+                {
+                    sonraki = xTaskGetTickCount() + periyot;
+                }
+            }
+        }
+        else if (alindi != 0U)
         {
             nesli_denetle(b);
             mesaj_isle(b, &m);

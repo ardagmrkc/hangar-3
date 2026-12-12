@@ -17,7 +17,11 @@ public sealed record UdpAnlik(
     double SonTelemetriYasiMs,
     int CanliRobotSayisi,
     long EstopSayisi,
-    string? Hata);
+    string? Hata,
+    string? BeklenenKaynak,
+    long YabanciPaket,
+    string? SonYabanciKaynak,
+    double SonYabanciYasiMs);
 
 /// <summary>
 /// UDP 5001 (telemetri) ve 5002 (otobus aynasi) alicisi. Her port kendi
@@ -25,6 +29,9 @@ public sealed record UdpAnlik(
 /// kopyalanan goruntuyu okur. Kart HEARTBEAT'leri yayinla (192.168.10.255)
 /// gonderir; Windows'ta bu paketler icin ag profili Ozel olmali ve guvenlik
 /// duvarinda UDP 5001-5003'e izin verilmeli (README, F3).
+/// KaynakSec ile bir adres secilirse yalnizca o adresten gelen paketler
+/// islenir; digerleri sayilip atilir. Boylece ayni PC'de calisan bir
+/// modbus_sim'in (127.0.0.1'e yollar) robotlari kartinkilere karismaz.
 /// </summary>
 public sealed class UdpDinleyici : IDisposable
 {
@@ -53,6 +60,10 @@ public sealed class UdpDinleyici : IDisposable
     private int sonSira = -1;
     private double sonTelemetri = double.NaN;
     private string? hata;
+    private IPAddress? kaynak;
+    private long yabanciPaket;
+    private IPAddress? sonYabanci;
+    private double sonYabanciZamani = double.NaN;
 
     public UdpDinleyici(int telemetriPortu = Icd.UdpTelemetriPortu, int busPortu = Icd.UdpBusPortu,
                         IPAddress? adres = null)
@@ -84,6 +95,35 @@ public sealed class UdpDinleyici : IDisposable
         }
     }
 
+    /// <summary>
+    /// Yalnizca bu adresten gelen paketleri kabul et (null: hepsi). Adres
+    /// degisince robot listesi, sira takibi ve canli robotlar sifirlanir
+    /// (eski kaynagin robotlari ekranda kalmasin).
+    /// </summary>
+    public void KaynakSec(IPAddress? yeni)
+    {
+        IPAddress? n = Normal(yeni);
+        lock (kilit)
+        {
+            if (Equals(n, kaynak))
+            {
+                return;
+            }
+            kaynak = n;
+            robotlar = [];
+            sonSira = -1;
+            sonTelemetri = double.NaN;
+            telemetriZamanlari.Clear();
+            sonHeartbeat.Clear();
+            yabanciPaket = 0;
+            sonYabanci = null;
+            sonYabanciZamani = double.NaN;
+        }
+    }
+
+    private static IPAddress? Normal(IPAddress? a) =>
+        (a is not null) && a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a;
+
     public UdpAnlik Anlik()
     {
         lock (kilit)
@@ -113,7 +153,11 @@ public sealed class UdpDinleyici : IDisposable
                 SonTelemetriYasiMs: double.IsNaN(sonTelemetri) ? double.PositiveInfinity : simdi - sonTelemetri,
                 CanliRobotSayisi: canli,
                 EstopSayisi: estopSayisi,
-                Hata: hata);
+                Hata: hata,
+                BeklenenKaynak: kaynak?.ToString(),
+                YabanciPaket: yabanciPaket,
+                SonYabanciKaynak: sonYabanci?.ToString(),
+                SonYabanciYasiMs: double.IsNaN(sonYabanciZamani) ? double.PositiveInfinity : simdi - sonYabanciZamani);
         }
     }
 
@@ -139,17 +183,28 @@ public sealed class UdpDinleyici : IDisposable
                 // Windows: onceki gonderimin ICMP port unreachable'i (WSAECONNRESET); devam.
                 continue;
             }
-            Isle(r.Buffer, telemetri);
+            Isle(r.Buffer, telemetri, r.RemoteEndPoint.Address);
         }
     }
 
-    /// <summary>Bir UDP yukunu isler (testlerde dogrudan cagrilabilir).</summary>
-    internal void Isle(byte[] veri, bool telemetriPortundan)
+    /// <summary>
+    /// Bir UDP yukunu isler (testlerde dogrudan cagrilabilir). Gonderen
+    /// verilmezse kaynak denetimi yapilmaz.
+    /// </summary>
+    internal void Isle(byte[] veri, bool telemetriPortundan, IPAddress? gonderen = null)
     {
         CerceveHatasi h = CerceveCozucu.Coz(veri, out Cerceve? c);
         double simdi = saat.Elapsed.TotalMilliseconds;
+        IPAddress? g = Normal(gonderen);
         lock (kilit)
         {
+            if ((kaynak is not null) && (g is not null) && !kaynak.Equals(g))
+            {
+                yabanciPaket++;
+                sonYabanci = g;
+                sonYabanciZamani = simdi;
+                return;
+            }
             if (h == CerceveHatasi.Crc)
             {
                 crcHatasi++;

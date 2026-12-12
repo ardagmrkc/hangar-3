@@ -13,9 +13,9 @@ public class CozucuTestleri
     }
 
     [Test]
-    public void I32_negatif_koordinat_koridor_y_eksi_4000()
+    public void I32_negatif_koordinat_dis_halka_y_eksi_1250()
     {
-        Assert.That(Cozucu.I32(0xFFFF, 0xF060), Is.EqualTo(-4000));
+        Assert.That(Cozucu.I32(0xFFFF, 0xFB1E), Is.EqualTo(-1250));
         Assert.That(Cozucu.I32(0x8000, 0x0000), Is.EqualTo(int.MinValue));
     }
 
@@ -87,11 +87,12 @@ public class CozucuTestleri
             0x1203,             // id 0x12, HAZMAT
             0x0204,             // depo C, FAULT
             0x002F, 0x0027,     // caps, etkin caps
-            0x0001, 0x3880,     // x = 80000
-            0xFFFF, 0xF060,     // y = -4000 (transfer koridoru)
+            0x0000, 0xEF42,     // x = 61250
+            0xFFFF, 0xFB1E,     // y = -1250 (TESLIM, dis halka)
             0x0000, 0x01F4,     // z = 500
             0x3C07,             // batarya %60, ariza 7
-            42, 3, 150, 0, 0,
+            42, 3, 150,
+            7, 0x0039,          // urun #7, hedef dugum 57 = (24, 0)
         ];
 
         RobotKaydi r = Cozucu.Robot(blok);
@@ -102,14 +103,134 @@ public class CozucuTestleri
         Assert.That(r.Durum, Is.EqualTo(RobotDurumu.Fault));
         Assert.That(r.Yetenekler, Is.EqualTo(Yetenek.Move | Yetenek.Scan | Yetenek.Detect | Yetenek.Carry | Yetenek.Hazmat));
         Assert.That(r.EtkinYetenekler, Is.EqualTo(Yetenek.Move | Yetenek.Scan | Yetenek.Detect | Yetenek.Hazmat));
-        Assert.That(r.XMm, Is.EqualTo(80000));
-        Assert.That(r.YMm, Is.EqualTo(-4000));
+        Assert.That(r.XMm, Is.EqualTo(61250));
+        Assert.That(r.YMm, Is.EqualTo(-1250));
         Assert.That(r.ZMm, Is.EqualTo(500));
         Assert.That(r.BataryaYuzde, Is.EqualTo(60));
         Assert.That(r.ArizaKodu, Is.EqualTo(7));
         Assert.That(r.IsKimligi, Is.EqualTo(42));
         Assert.That(r.IsDonemi, Is.EqualTo(3));
         Assert.That(r.HbYasiMs, Is.EqualTo(150));
+        Assert.That(r.Urun, Is.EqualTo(7));
+        Assert.That(r.Hedef, Is.EqualTo(Harita.Dugum(24, 0)));
+        Assert.That(Adlar.Hucre(r.Hedef), Is.EqualTo("(24, 0)"));
+        Assert.That(Adlar.Hucre(Harita.Yok), Is.EqualTo("-"));
+    }
+
+    [Test]
+    public void Dispatcher_ozeti_cozulur()
+    {
+        ushort[] d = new ushort[Icd.InDspBoyu];
+        for (int i = 0; i < d.Length; i++)
+        {
+            d[i] = (ushort)(100 + i);
+        }
+        d[Icd.DspSonSonuc] = (ushort)KomutSonucu.Dolu;
+        d[Icd.DspOtomatikStok] = 1;
+        d[Icd.DspEnvTutarli] = 0;
+
+        DispatcherOzeti o = Cozucu.Ozet(d);
+
+        Assert.That(o.SiparisAlinan, Is.EqualTo(100));
+        Assert.That(o.SiparisTeslim, Is.EqualTo(101));
+        Assert.That(o.SiparisRed, Is.EqualTo(103));
+        Assert.That(o.TeslimBaska, Is.EqualTo(105));
+        Assert.That(o.KomutSayaci, Is.EqualTo(114));
+        Assert.That(o.SonSonuc, Is.EqualTo(KomutSonucu.Dolu));
+        Assert.That(o.OtomatikStok, Is.True);
+        Assert.That(o.RampaBos, Is.EqualTo(119));
+        Assert.That(o.SarjBos, Is.EqualTo(new[] { 120, 121, 122 }));
+        Assert.That(o.Giriste, Is.EqualTo(128));
+        Assert.That(o.EnvanterTutarli, Is.False);
+        Assert.That(o.RezEngellenen, Is.EqualTo(138));
+        Assert.That(o.Stok, Is.EqualTo(new[] { 140, 141, 142, 143, 144, 145 }));
+        Assert.Throws<ArgumentException>(() => Cozucu.Ozet(new ushort[Icd.InDspBoyu - 1]));
+    }
+
+    [Test]
+    public void Siparis_tablosu_bos_slotlari_atlar()
+    {
+        ushort[] alan = new ushort[Icd.InSiparisBoyu];
+        int t = 3 * Icd.SiparisBlokBoyu;
+        alan[t + Icd.SiparisId] = 17;
+        alan[t + Icd.SiparisSkuDurum] = (2 << 8) | (ushort)SiparisDurumu.Hazirlaniyor;
+        alan[t + Icd.SiparisAdimNeden] = (ushort)SiparisAdimi.Transfer << 8;
+        alan[t + Icd.SiparisKm] = 120;
+        alan[t + Icd.SiparisUrun] = 9;
+        alan[t + Icd.SiparisKargoHasar] = ((ushort)Kargo.Baska << 8) | 1;
+        alan[t + Icd.SiparisSureS] = 75;
+
+        SiparisKaydi[] s = Cozucu.Siparisler(alan);
+
+        Assert.That(s, Has.Length.EqualTo(1));
+        Assert.That(s[0], Is.EqualTo(new SiparisKaydi(17, 2, SiparisDurumu.Hazirlaniyor, SiparisAdimi.Transfer,
+                                                       SiparisNedeni.Yok, 120, 9, Kargo.Baska, 1, 75)));
+        Assert.That(Adlar.Siparis(s[0].Durum), Is.EqualTo("HAZIRLANIYOR"));
+        Assert.That(Skular.Ad(s[0].Sku), Is.EqualTo("2 Kimyasal"));
+        Assert.That(Skular.Aciklama(2), Does.Contain("HAZMAT"));
+        Assert.That(Skular.Aciklama(3), Does.Contain("AGIR robot"));
+    }
+
+    [Test]
+    public void Urun_tablosu_cozulur()
+    {
+        ushort[] alan = new ushort[Icd.InUrunBoyu];
+        int t = 31 * Icd.UrunBlokBoyu;
+        alan[t + Icd.UrunId] = 40;
+        alan[t + Icd.UrunSkuDurum] = (5 << 8) | (ushort)UrunDurumu.Tasiniyor;
+        alan[t + Icd.UrunDugum] = Harita.Yok;
+        alan[t + Icd.UrunBayrakTutan] = ((ushort)(UrunBayragi.BozukBilinen | UrunBayragi.Paketli) << 8) | 0x13;
+
+        UrunKaydi[] u = Cozucu.Urunler(alan);
+
+        Assert.That(u, Has.Length.EqualTo(1));
+        Assert.That(u[0], Is.EqualTo(new UrunKaydi(40, 5, UrunDurumu.Tasiniyor, Harita.Yok,
+                                                    UrunBayragi.BozukBilinen | UrunBayragi.Paketli, 0x13)));
+    }
+
+    [Test]
+    public void Is_tablosu_sayiya_gore_ve_kisa_okumada_sigan_kadar_cozulur()
+    {
+        ushort[] alan = new ushort[Icd.InIsBoyu];
+        alan[0] = 30;
+        for (int i = 0; i < 30; i++)
+        {
+            int t = 1 + (i * Icd.IsBlokBoyu);
+            alan[t + Icd.IsId] = (ushort)(500 + i);
+            alan[t + Icd.IsTurDurum] = ((ushort)IsTuru.Pick << 8) | (ushort)IsDurumu.Assigned;
+            alan[t + Icd.IsSahipOncelik] = (0x14 << 8) | (ushort)IsOnceligi.Normal;
+            alan[t + Icd.IsSiparis] = 3;
+            alan[t + Icd.IsUrun] = 11;
+            alan[t + Icd.IsYasS] = (ushort)i;
+        }
+
+        IsKaydi[] tam = Cozucu.Isler(alan);
+        IsKaydi[] kisa = Cozucu.Isler(alan.AsSpan(0, Icd.RegOkumaAzami));
+
+        Assert.That(tam, Has.Length.EqualTo(30));
+        Assert.That(tam[29], Is.EqualTo(new IsKaydi(529, IsTuru.Pick, IsDurumu.Assigned, 0x14, IsOnceligi.Normal, 3, 11, 29)));
+        Assert.That(kisa, Has.Length.EqualTo(20), "ilk istek (125 register) 20 is tasir");
+        Assert.That(Cozucu.Isler([]), Is.Empty);
+    }
+
+    [Test]
+    public void Is_okumalari_yalnizca_dolu_isleri_ve_125_sinirini_kapsar()
+    {
+        Assert.That(Icd.IsOkumalari(0), Is.Empty);
+        Assert.That(Icd.IsOkumalari(20), Is.Empty);
+        Assert.That(Icd.IsOkumalari(21), Is.EqualTo(new[] { (Icd.InIsTaban + 125, 2) }));
+        (int Adres, int Adet)[] hepsi = [.. Icd.IsOkumalari(Icd.IsAzami)];
+        Assert.That(hepsi, Is.EqualTo(new[] { (1325, 125), (1450, 125), (1575, 10) }));
+        Assert.That(hepsi[^1].Adres + hepsi[^1].Adet, Is.EqualTo(Icd.InIsTaban + Icd.InIsBoyu));
+        Assert.That(Icd.UrunOkumalari.Sum(o => o.Adet), Is.EqualTo(Icd.InUrunBoyu));
+    }
+
+    [Test]
+    public void Dispatcher_komutu_SKU_km_COMMAND_sirasiyla()
+    {
+        DispatcherKomutu k = new(SiparisKomutu.Siparis, 3, 120);
+        Assert.That(k.Registerler(), Is.EqualTo(new ushort[] { 3, 120, 1 }));
+        Assert.That(new DispatcherKomutu(SiparisKomutu.UrunGetir, 5, 10).Registerler(), Is.EqualTo(new ushort[] { 5, 10, 2 }));
     }
 
     [Test]

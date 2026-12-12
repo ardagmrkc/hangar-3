@@ -11,6 +11,8 @@ internal sealed class SahteBaglanti : IModbusBaglanti
     public bool[] Coil { get; } = new bool[Icd.CoilSayisi];
     public bool[] Di { get; } = new bool[Icd.DiSayisi];
     public List<string> Istekler { get; } = [];
+    /// <summary>HR 10-12'ye (siparis komutu) yazilanlar; HR 0-3'ten ayri tutulur.</summary>
+    public List<ushort[]> SiparisYazmalari { get; } = [];
     public int BaglanmaDenemesi { get; private set; }
     public int KesSayisi { get; private set; }
     public int BasarisizBaglanma { get; set; }
@@ -100,6 +102,13 @@ internal sealed class SahteBaglanti : IModbusBaglanti
     public void HoldingYaz(int adres, IReadOnlyList<ushort> degerler)
     {
         Gir($"FC16 {adres} {degerler.Count}");
+        if (adres == Icd.HrOrderSku)
+        {
+            SiparisYazmalari.Add([.. degerler]);
+            Input[Icd.InDspTaban + Icd.DspKomutSayaci]++;
+            Input[Icd.InDspTaban + Icd.DspSonSonuc] = (ushort)KomutSonucu.Tamam;
+            return;
+        }
         for (int i = 0; i < degerler.Count; i++)
         {
             Holding[adres + i] = degerler[i];

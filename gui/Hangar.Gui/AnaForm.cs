@@ -6,12 +6,13 @@ using Hangar.Core;
 namespace Hangar.Gui;
 
 /// <summary>
-/// HANGAR-3 GUI: baglanti, sistem bilgisi, robot tablosu, harita (F3), mod /
-/// guvenlik. Karta yalnizca ModbusWorker erisir; bu form goruntuleri (Anlik)
+/// HANGAR-3 GUI: baglanti, sistem bilgisi, robot tablosu, harita, siparisler
+/// (F4; AnaForm.Siparisler.cs), mod / guvenlik. Karta yalnizca ModbusWorker erisir; bu form goruntuleri (Anlik)
 /// IProgress ile UI thread'inde alir ve komutlari worker'a verir. Telemetri
-/// (UDP 5001) ve otobus aynasi (UDP 5002) UdpDinleyici'den 10 Hz okunur.
+/// (UDP 5001) ve otobus aynasi (UDP 5002) UdpDinleyici'den 10 Hz okunur;
+/// yalnizca "Kart IP" kutusundaki adresten gelen paketler kabul edilir.
 /// </summary>
-internal sealed class AnaForm : Form
+internal sealed partial class AnaForm : Form
 {
     private static readonly Color YesilRenk = Color.FromArgb(0x1E, 0x7B, 0x34);
     private static readonly Color KirmiziRenk = Color.FromArgb(0xC6, 0x28, 0x28);
@@ -147,6 +148,7 @@ internal sealed class AnaForm : Form
         sekmeler.TabPages.Add(SistemSekmesi());
         sekmeler.TabPages.Add(RobotSekmesi());
         sekmeler.TabPages.Add(HaritaSekmesi());
+        sekmeler.TabPages.Add(SiparisSekmesi());
         sekmeler.TabPages.Add(GuvenlikSekmesi());
 
         // Boyut tutamagi kapali: 125% olcekte Spring etiketi tutamak payini
@@ -166,6 +168,7 @@ internal sealed class AnaForm : Form
         ayarGetirDugmesi.Click += (_, _) => AyarlariDoldur(son?.Ayarlar);
         filoUretDugmesi.Click += FiloUretDugmesi_Click;
         haritaZamanlayici.Tick += (_, _) => HaritayiGoster();
+        ipKutusu.TextChanged += (_, _) => KaynagiUygula();
         telemetriKutusu.Click += CoilKutusu_Click;
         logAkisiKutusu.Click += CoilKutusu_Click;
 
@@ -175,6 +178,8 @@ internal sealed class AnaForm : Form
         ipucu.SetToolTip(tohumKutusu, "Filo üretim tohumu, 8 haneli onaltılık. 0 = donanım RNG.\n" +
             "Örnek: 00000049 (73) 16 robot, 00003039 (12345) 12 robot üretir.");
         ipucu.SetToolTip(telemKutusu, "Telemetri periyodu, ms (50-1000).");
+        ipucu.SetToolTip(ipKutusu, "Kartın adresi. Telemetri (UDP 5001-5002) yalnızca bu adresten kabul edilir.\n" +
+            "Bu bilgisayarda çalışan modbus_sim'i izlemek için 127.0.0.1 yazın.");
 
         Goster(null);
     }
@@ -186,6 +191,7 @@ internal sealed class AnaForm : Form
         udp = new UdpDinleyici();
         udp.Baslat();
         udpBaslangic = Environment.TickCount64;
+        KaynagiUygula();
         haritaZamanlayici.Start();
     }
 
@@ -260,7 +266,7 @@ internal sealed class AnaForm : Form
             ("Yetenekler", 250, 250, false), ("Etkin yetenekler", 250, 250, false),
             ("X (mm)", 65, 65, true), ("Y (mm)", 65, 65, true), ("Z (mm)", 65, 65, true),
             ("Batarya", 65, 65, true), ("Arıza", 50, 50, true), ("İş", 40, 40, true), ("Dönem", 60, 60, true),
-            ("HB yaşı (ms)", 95, 95, true),
+            ("HB yaşı (ms)", 95, 95, true), ("Ürün", 50, 50, true), ("Hedef", 65, 65, false),
         ];
         foreach ((string baslik, int agirlik, int enDar, bool sayi) in sutunlar)
         {
@@ -397,6 +403,7 @@ internal sealed class AnaForm : Form
             return;
         }
 
+        udp?.KaynakSec(adres);
         // Eski worker'in gec gelen goruntuleri yeni baglantiyi ezmesin.
         int benimNesil = ++nesil;
         Progress<Anlik> ilerleme = new(a =>
@@ -568,6 +575,7 @@ internal sealed class AnaForm : Form
         SistemiGoster(a, metin);
         RobotlariGoster(a);
         GuvenligiGoster(a);
+        SiparisleriGoster(a);
     }
 
     private void SistemiGoster(Anlik? a, string baglantiMetni)
@@ -651,21 +659,21 @@ internal sealed class AnaForm : Form
             return;
         }
         UdpAnlik u = udp.Anlik();
-        Dictionary<byte, RobotTipi> tipler = [];
-        foreach (RobotKaydi r in robotlar)
-        {
-            tipler[r.Id] = r.Tip;
-        }
-        harita.Guncelle(u.Robotlar, tipler);
+        harita.Guncelle(u.Robotlar, robotlar, son?.Urunler ?? []);
 
         string yas = double.IsPositiveInfinity(u.SonTelemetriYasiMs)
             ? "hiç gelmedi"
             : string.Format(Kultur, "{0:N0} ms önce", u.SonTelemetriYasiMs);
         string metin = string.Format(Kultur,
-            "Telemetri (UDP {0}): {1:F1} Hz, {2:N0} çerçeve, {3} robot, SEQ boşluğu {4:N0}, CRC hatası {5:N0}, son paket {6}" +
+            "Telemetri (UDP {0}, kaynak {10}): {1:F1} Hz, {2:N0} çerçeve, {3} robot, SEQ boşluğu {4:N0}, CRC hatası {5:N0}, son paket {6}" +
             "   |   Otobüs (UDP {7}): {8:N0} çerçeve, son 1 s'de {9} robottan heartbeat",
             Icd.UdpTelemetriPortu, u.TelemetriHz, u.TelemetriSayisi, u.Robotlar.Count, u.SiraBoslugu, u.CrcHatasi, yas,
-            Icd.UdpBusPortu, u.BusSayisi, u.CanliRobotSayisi);
+            Icd.UdpBusPortu, u.BusSayisi, u.CanliRobotSayisi, u.BeklenenKaynak ?? "hepsi");
+        if (u.YabanciPaket > 0)
+        {
+            metin += string.Format(Kultur, "   |   Başka adresten gelen {0:N0} paket yok sayıldı (son: {1})",
+                                   u.YabanciPaket, u.SonYabanciKaynak);
+        }
         if (u.EstopSayisi > 0)
         {
             metin += string.Format(Kultur, "   |   E-STOP çerçevesi: {0}", u.EstopSayisi);
@@ -693,6 +701,14 @@ internal sealed class AnaForm : Form
         if ((u.SonTelemetriYasiMs < TelemetriUyariMs) || (Environment.TickCount64 - udpBaslangic < TelemetriUyariMs))
         {
             return null;
+        }
+        if (u.SonYabanciYasiMs < TelemetriUyariMs)
+        {
+            string ek = u.SonYabanciKaynak == "127.0.0.1"
+                ? " Bu bilgisayarda açık bir modbus_sim olabilir; onu izlemek için Kart IP'yi 127.0.0.1 yapın."
+                : string.Empty;
+            return $"Telemetri gelmiyor: yalnızca {u.BeklenenKaynak} adresinden kabul ediliyor, " +
+                   $"{u.SonYabanciKaynak} adresinden gelen paketler yok sayılıyor.{ek}";
         }
         if (son?.Coiller is { } c && !c[Icd.CoilTelemetryEnable])
         {
@@ -743,6 +759,8 @@ internal sealed class AnaForm : Form
             11 => r.IsKimligi == 0 ? "-" : r.IsKimligi.ToString(Kultur),
             12 => r.IsDonemi.ToString(Kultur),
             13 => r.HbYasiMs.ToString(Kultur),
+            14 => r.Urun == 0 ? "-" : $"#{r.Urun}",
+            15 => Adlar.Hucre(r.Hedef),
             _ => null,
         };
     }
@@ -765,6 +783,21 @@ internal sealed class AnaForm : Form
     }
 
     // ------------------------------------------------------------------ yardimcilar
+
+    /// <summary>Telemetri kaynagini IP kutusundaki gecerli IPv4 adrese ayarlar.</summary>
+    private void KaynagiUygula()
+    {
+        if ((udp is null) || !IPAddress.TryParse(ipKutusu.Text.Trim(), out IPAddress? a)
+            || (a.AddressFamily != AddressFamily.InterNetwork))
+        {
+            return;
+        }
+        if (udp.Anlik().BeklenenKaynak != a.ToString())
+        {
+            udp.KaynakSec(a);
+            udpBaslangic = Environment.TickCount64;     // uyari icin yeniden 3 s bekle
+        }
+    }
 
     private void Yaz(string alan, string deger)
     {

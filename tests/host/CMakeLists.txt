@@ -49,9 +49,15 @@ target_compile_options(unity PRIVATE ${HNG_EK_DERLEME})
 #   proto/  frame, crc16, hangar_types.h     (F1)
 #   fleet/  robot.h, fleet_gen               (F2)
 #           kinematik, yol, davranis         (F3)
+#           harita, rezervasyon              (F4)
+#   dispatch/ envanter, is_tablosu, siparis_agaci, dispatcher (F4;
+#           dispatcher_gorevi.c firmware'e ozgu)
 #   net/    regmap, modbus_pdu, policer      (F2; modbus_srv.c firmware'e ozgu)
 #           telemetri, bus                   (F3; bus_router.c, net_tx.c firmware'e ozgu)
-#   diag/   reset_nedeni                     (F2)
+#   diag/   reset_nedeni                     (F2; kilit.c firmware'e ozgu)
+# Firmware'e ozgu kilit ve otobus yerine PC uygulamalari baglanir:
+#   kilit_host.c (kilit.h), bus_host.c (bus_router.h: bus_gonder)
+# dunya_host.c: robot gorevleri + Dispatcher + BusRouter tek is parcaciginda
 add_library(hng_app STATIC
     ${HNG_APP_DIR}/proto/crc16.c
     ${HNG_APP_DIR}/proto/frame.c
@@ -59,18 +65,29 @@ add_library(hng_app STATIC
     ${HNG_APP_DIR}/fleet/kinematik.c
     ${HNG_APP_DIR}/fleet/yol.c
     ${HNG_APP_DIR}/fleet/davranis.c
+    ${HNG_APP_DIR}/fleet/harita.c
+    ${HNG_APP_DIR}/fleet/rezervasyon.c
+    ${HNG_APP_DIR}/dispatch/envanter.c
+    ${HNG_APP_DIR}/dispatch/is_tablosu.c
+    ${HNG_APP_DIR}/dispatch/siparis_agaci.c
+    ${HNG_APP_DIR}/dispatch/dispatcher.c
     ${HNG_APP_DIR}/net/regmap.c
     ${HNG_APP_DIR}/net/modbus_pdu.c
     ${HNG_APP_DIR}/net/policer.c
     ${HNG_APP_DIR}/net/telemetri.c
     ${HNG_APP_DIR}/net/bus.c
     ${HNG_APP_DIR}/diag/reset_nedeni.c
+    kilit_host.c
+    bus_host.c
+    dunya_host.c
 )
 target_include_directories(hng_app PUBLIC
     ${HNG_APP_DIR}/proto
     ${HNG_APP_DIR}/fleet
     ${HNG_APP_DIR}/net
     ${HNG_APP_DIR}/diag
+    ${HNG_APP_DIR}/dispatch
+    ${CMAKE_CURRENT_SOURCE_DIR}
 )
 target_compile_options(hng_app PRIVATE ${HNG_SIKI_UYARILAR} ${HNG_EK_DERLEME})
 
@@ -96,6 +113,12 @@ hng_test(test_kinematik test_kinematik.c)
 hng_test(test_yol test_yol.c)
 hng_test(test_davranis test_davranis.c)
 hng_test(test_telemetri test_telemetri.c)
+hng_test(test_harita test_harita.c)
+hng_test(test_rezervasyon test_rezervasyon.c)
+hng_test(test_envanter test_envanter.c)
+hng_test(test_siparis_agaci test_siparis_agaci.c)
+hng_test(test_kilit test_kilit.c)
+hng_test(test_senaryo test_senaryo.c)
 
 # ---- Kartsiz Modbus TCP simulatoru (tools/modbus_test.py, GUI, NUnit) -------
 # Testlerle ayni uygulama kodunu TCP (Modbus) ve UDP (telemetri, otobus

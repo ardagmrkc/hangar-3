@@ -1,8 +1,8 @@
-# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" (NUCLEO-H753ZI, IAR EWARM)
+# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" + F4 "Sipariş ve paylaşılan kaynaklar" (NUCLEO-H753ZI, IAR EWARM)
 
 [![CI](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml)
 
-HANGAR-3 sistem tasarım dokümanının ilk dört fazı:
+HANGAR-3 sistem tasarım dokümanının ilk beş fazı:
 
 - **F0 Ağ temeli:** bellek haritası, MPU ve önbellek, Ethernet DMA tampon yerleşimi, **statik IP**,
   **ping** cevabı ve **UDP echo**.
@@ -14,6 +14,10 @@ HANGAR-3 sistem tasarım dokümanının ilk dört fazı:
 - **F3 Filo çekirdeği:** kartta 16 robot görevi (50 ms adımlı x-y-z kinematik, depo içinde devriye),
   `BusRouter` otobüsü, `NetTx` ile UDP telemetri (10 Hz, port 5001) ve otobüs aynası (5002);
   Wireshark Lua dissector'ı; GUI'de canlı **Harita** sekmesi.
+- **F4 Sipariş ve paylaşılan kaynaklar:** üç bitişik depolu yeni harita, `Dispatcher` görevi (karar
+  ağacı, robot seçimi, iş tablosu), envanter, hücre rezervasyonu, sıra denetimli mutex'ler
+  (JobTable → Reservation → Inventory) ve sayan semaforlar (ChargeSem, DockSem); Modbus'tan sipariş
+  verme ve sipariş / ürün / iş tabloları; GUI'de **Siparişler** sekmesi; 50 siparişlik kabul betiği.
 
 F0 donanımı:
 
@@ -28,6 +32,7 @@ F0 donanımı:
 | F0 | 1000 ping kayıpsız, UDP echo çalışıyor | **Geçti** (11.12.2026, kartta): `ping_test.py` 1000/1000; `udp_echo_test.py -n 1000 -s 1472` 1000/1000, RTT 0,5–1,0 ms |
 | F1 | CI yeşil, CRC test vektörü geçiyor | **Geçti** (11.12.2026): GitHub Actions'taki ilk çalışmada üç iş de başarılı (host testleri ASan + UBSan ile, kapsama, cppcheck); `0x29B1` vektörü ve dokümandaki E-STOP çerçevesi testlerde |
 | F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Geçti** (11.12.2026, kartta): `modbus_test.py` 36/36, `--hiz` 39/39; Wireshark'ta FC03/04/16 doğru ayrıştı, 12 bilinçli hatalı isteğin 12'si doğru exception koduyla döndü, hatalı paket yok; GUI v0 27 dakikada 43.359 isteği exception'sız okudu (ayrıntılar: "Kartta alınan sonuçlar") |
+| F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 143 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 36/36, IAR Debug/Release 0 hata / 0 uyarı. **Kartta 50 siparişlik koşu henüz yapılmadı** (adımlar: "Kart testi (F4)") |
 | F3 | 16 robot 10 Hz konum yayınlıyor, harita canlı | **Geçti** (11.12.2026, kartta): 3 Wireshark yakalamasında 16 / 15 / 13 robotluk filolar (tohuma göre), telemetri 100,000 ms (Modbus'tan 250 / 500 ms'ye geçti), robot başına 10 Hz heartbeat, SEQ kaybı ve CRC/LEN hatası 0, Modbus'ta 0 exception; E-STOP 3–8 ms'de otobüste, bütün robotlar bir sonraki heartbeat'te STOPPED. Testte bulunan saat hatası (+%0,84, ST-LINK MCO) giderildi: −%0,001 (ayrıntılar: "Kartta alınan sonuçlar (F3)"). PC'de: simülatörde `telemetri_test.py` 27/27, NUnit 44/44, host 99 test, IAR Debug/Release 0 hata / 0 uyarı |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
@@ -626,6 +631,270 @@ GUI v1 açıkken üç Wireshark yakalaması (dosyalar PC'nin MAC adresini ve ad�
   +%0,006 ± %0,054 (bkz. "ST-LINK saat çıkışı"). İlk aşamadaki %0,03'lük fark büyük olasılıkla
   ST-LINK'in RC osilatörünün sıcaklıkla oynamasından.
 
+## F4: Sipariş ve paylaşılan kaynaklar
+
+Kabul ölçütü (yol haritası): **50 sipariş sonuçlanıyor, Envanter tutarlı.** Siparişler Modbus'tan
+(GUI ya da test betiği) verilir; kartta `Dispatcher` her siparişi karar ağacından geçirip işlere
+böler ve robotlara atar; robotlar işleri yürütürken paylaşılan tablolara yalnızca sıra denetimli
+kilitlerle dokunur. Register'lar ve otobüs yükleri: [docs/icd.md](docs/icd.md#dispatcher-özeti-600647-f4).
+
+```
+GUI / siparis_test.py ── FC16 HR 10-12 ──► ModbusSrv (8) ── CmdQueue (16 × 64 B) ──► Dispatcher (5, 50 ms)
+         ▲                                     │ kopya (kilitli, sırayla)              │ karar ağacı, robot seçimi
+         └─ FC04 600–1584 ◄────────────────────┘                                       │ TASK_ASSIGN (bloklamadan)
+                                                                                       ▼
+JobTable (1) ─► Reservation (2) ─► Inventory (3)        BusQueue ──► BusRouter (7) ──► robot inbox'ı
+     ▲               ▲                  ▲                                                │
+     └───────────────┴──────────────────┴──── Robot10 .. Robot1F (4): iş yürütme, epoch denetimli yazma
+ChargeSem[A, B, C] (2'şer), DockSem (2): robotlar bloklamadan dener   ACK / PROGRESS / MOVE_PKG / DONE ─► 5002
+```
+
+### F4: dünya modeli
+
+Dokümandaki 6 × 6 hücrelik (4 m) ayrı depolar ve y = −4000'deki transfer koridoru, siparişlerin
+depolar arasında taşınabilmesi için **üç bitişik depolu tek bir haritayla** değiştirildi
+(`firmware/App/fleet/harita.c`; GUI'de `Hangar.Core/Harita.cs`, eşitliğini `IcdUyumTestleri` denetler):
+
+- A, B, C yan yana, her biri 25 m × 25 m, **hücre 2500 mm** (depo başına 10 × 10). Depolar arasında
+  duvar; A|B'de 3, B|C'de 2 geçit. Depoların içi raflardan bir labirent; dış halkada GİRİŞ kapısı
+  (A'nın solu, ürünler buradan gelir) ve iki yuvalı TESLİM yeri (C'nin altı, iki YÜKLEYİCİ burada).
+- Kontrol istasyonu K (B'nin ortası, KONTROL robotu), iade rafı, C'de iki rampa, her depoda 2 şarj
+  istasyonu ve park yerleri. Park ve şarj yerleri cep hücrelerdir: bekleyen robot yol kesmez.
+- Raf seviyeleri 0 / 1500 / 3000 / 4500 mm; ağır (> 25 kg) ve tehlikeli ürün en fazla 3000 mm'ye konur.
+- Yer robotları koridorlardan, drone raf üstünden (z 6000 mm, ayrı rezervasyon katmanı) geçer.
+- Filo kuralları F4'e göre: 3 TAŞIYICI, 2 YÜKLEYİCİ (TESLİM'de), 1 KONTROL (K'da), GEZGİN / AĞIR /
+  HAZMAT / SAYIM'dan birer tane, kalanlar rastgele; hareketliler rastgele koridor hücrelerinde.
+
+### F4: siparişler
+
+**Karar ağacı** (`dispatch/siparis_agaci.c`, saf fonksiyon; dokümandaki ağaç):
+
+1. Stokta uygun ürün var mı? Yoksa: `AUTO_RESTOCK` açıksa sipariş stok bekler (en çok 5 dk, bu sırada
+   kapıya o çeşitten 2 ürün gelir), kapalıysa hemen **STOK_YOK** ile biter.
+2. Ürün paketli değilse **PICK** (raf → K) ve **INSPECT** (KONTROL robotu, 2 s). Bozuk çıkarsa ürün
+   **IADE** rafına gider, başka ürün aranır (sipariş yeniden kuyrukta).
+3. **TRANSFER** (K ya da raf → C'deki rampa; rampa yuvası DockSem ile, son 3 hücrede ayrılır).
+4. **LOAD**: YÜKLEYİCİ ürünü rampadan alır; **≤ 50 km ArdaKargo**, uzağı diğer kargo. Ürün envanterden silinir.
+
+Her sipariş sonlu sürede biter (HNG-F-03): bir adımın işi 5 kez başarısız olursa **DENEME**, stok
+5 dakikada gelmezse yine **STOK_YOK** nedeniyle başarısız sayılır.
+
+**Robot seçimi** (`dispatch/dispatcher.c`, dokümandaki kural): `(eff_caps & req_caps) == req_caps`,
+robot boşta, batarya ≥ tahmini enerji + %20; puan = mesafe (m) + (100 − batarya) / 2 + (başka depo
+ise 50), en düşük kazanır. Ağır ürün HEAVY, tehlikeli ürün HAZMAT ister. Uygun robot yoksa iş
+PENDING bekler; 30 s'den uzun bekleyen iş **alarm** sayılır. TASK_ASSIGN'a 500 ms'de ACK gelmezse
+yeniden gönderilir (en çok 4 kez), sonra iş beklemeye döner ve başka robota verilebilir.
+
+**İş tablosu ve fencing** (`dispatch/is_tablosu.c`, `g_jobs[64]`): durumlar PENDING → ASSIGNED →
+IN_PROGRESS → DONE / FAILED. Robot yalnızca kendi işinin durumunu, TASK_ASSIGN'daki **epoch**'la
+yazar; iş başka robota devredilince epoch artar ve eski sahibin geç kalan yazması reddedilir.
+
+**Envanter** (`dispatch/envanter.c`): 32 ürün yuvası, 6 çeşit (Elektronik, Gıda, Kimyasal-tehlikeli,
+Makine parçası-ağır, Tekstil, Yedek parça); açılışta 16 ürün (2'si bozuk), her rafta en fazla bir
+ürün, K tablasında en fazla 4, kapıda en fazla 4. Ürünün gerçek bozukluğu arayüze gitmez; bozukluk ya
+gezen robotun taraması (DETECT / COUNT yetenekli robot geçtiği hücrenin yanındaki rafları tarar, bozuk
+görürse INVENTORY bildirir) ya da kontrol istasyonu ile öğrenilir. Bilinen bozuk ürün için Dispatcher
+IADE işi açar. **Tutarlılık:** gelen = aktif + sevk (ArdaKargo + diğer) + iade; raf / K / rampa /
+giriş tabloları ürünlerle bire bir (`env_tutarli`, Modbus 630).
+
+Boştaki işler: kapıya gelen ürünü rafa **YERLEŞTİR**, bilinen bozuk ürünü **İADE**, boşta kalan
+tarayıcılara **devriye** (COUNT, aynı anda en çok 2). Bataryası %30'un altındaki boş robot şarja gider.
+
+### F4: paylaşılan kaynaklar
+
+Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sırası kontrolü"
+(`firmware/App/diag/kilit.c/.h`):
+
+| Kaynak | Tür | Koruduğu | Kural |
+|---|---|---|---|
+| `JobTableMutex` | mutex, sıra 1 | iş ve sipariş tablosu | Dispatcher tablonun tamamına; robot yalnızca kendi işine |
+| `ReservationMutex` | mutex, sıra 2 | hücre rezervasyon tablosu (yer + hava katmanı) | robot önündeki düz parçanın hücrelerini tek kilitte ayırır |
+| `InventoryMutex` | mutex, sıra 3 | ürünler, raf / K / rampa / kapı tabloları | bu tutulurken başka kilit alınmaz |
+| `ChargeSem[3]` | sayan semafor, başlangıç 2 | her depoda 2 şarj istasyonu | alma bloklamaz; robot sonraki adımda yeniden dener |
+| `DockSem` | sayan semafor, başlangıç 2 | iki rampa yuvası | TRANSFER rampaya 3 hücre kala ayırır |
+
+- **Global sıra** JobTable (1) → Reservation (2) → Inventory (3): büyük numaralı kilit tutulurken
+  küçük ya da eşit numaralı alınamaz. Her görevin tuttuğu kilitlerin maskesi FreeRTOS thread-local
+  storage'ındadır (`configNUM_THREAD_LOCAL_STORAGE_POINTERS = 1`); ihlal sayılır (`g_kilit.sira_ihlali`,
+  Modbus 635) ve Debug'da `configASSERT` ile durur. Testlerde ve simülatörde hep 0.
+- Mutex'ler **priority inheritance**'lı FreeRTOS mutex'leri (binary semafor değil). Bekleme en çok
+  **10 ms**; zaman aşımı sayılır ve işlem başarısız olur (HNG-R-01, sonsuz bekleme yok).
+- **Mutex tutarken bloklama yok:** bloklayan her kuyruk / semafor beklemesinden önce
+  `kilit_bekleme_denetimi()`; TASK_ASSIGN'lar kilit içinde hazırlanır, kilit bırakıldıktan sonra
+  beklemeden gönderilir. ModbusSrv tabloları tek tek, kendi kilitleriyle kopyalar.
+- **Çarpışma ve kilitlenme:** robot girmeden önce hücreyi rezerve eder; 2 s alamazsa başkalarının
+  hücrelerini engel sayıp yeniden planlar. Karşılıklı bekleme döngüsünde sıra kimliğe göredir: en büyük
+  kimlik çevre yol arar, yoksa diğerinin yolu dışındaki en yakın boş hücreye çekilip 1–3 s bekler.
+
+### Firmware (F4)
+
+| Dosya | İçerik |
+|---|---|
+| `App/fleet/harita.c/.h` | F4 haritası: 384 düğüm, hücre türleri, geçitler, raflar, cep hücreleri |
+| `App/fleet/yol.c/.h` | BFS en kısa yol yer ve hava için; engel listesi, en yakın serbest hücre |
+| `App/fleet/rezervasyon.c/.h` | hücre rezervasyonu (iki katman), "kimi bekliyorum" kayıtları |
+| `App/fleet/davranis.c/.h` | iş yürütme (işlem programı: git, z, al, bırak, kontrol, sevk, şarj), şarj ve park, tarama, geri çekilme |
+| `App/dispatch/siparis_agaci.c/.h` | sipariş karar ağacı (saf fonksiyon) |
+| `App/dispatch/is_tablosu.c/.h` | iş ve sipariş tabloları, fencing (epoch) |
+| `App/dispatch/envanter.c/.h` | ürünler, raf doluluğu, sayaçlar, tutarlılık |
+| `App/dispatch/dispatcher.c/.h` | Dispatcher çekirdeği: 50 ms tur, atama, ACK takibi, otomatik giriş, devriye |
+| `App/dispatch/dispatcher_gorevi.c/.h` | `Dispatcher` görevi (öncelik 5, 768 kelime), CmdQueue |
+| `App/diag/kilit.c/.h` | sıra denetimli mutex'ler, sayan semaforlar |
+| `App/net/bus.c/.h` | F4 iş mesajlarının kodlanması (TASK_ASSIGN / ACK / DONE / PROGRESS / MOVE_PKG / INVENTORY / ORDER_STATUS) |
+| `App/net/regmap.c/.h`, `modbus_srv.c` | sipariş komutu (HR 10–12), `AUTO_RESTOCK` (coil 3), 600–1584 blokları |
+
+- **Robot kaydında ürün ve hedef** (Modbus robot bloğu +14 / +15) artık dolu; telemetri kaydı
+  26 baytta kaldı.
+- IAR: Debug ve Release **0 hata / 0 uyarı**. Kod 95.413 / 81.554 bayt (F3'te 72.182 / 60.200).
+
+**Testlerde bulunup düzeltilen hatalar (F4):**
+
+- **Varış hatası** (`davranis.c`): robot hücre sınırına girer girmez "vardı" sayılıyordu; hareket
+  parçası bitmeden tam hızdan tek adımda duruyor, sonraki hareket hücre merkezinin dışından (çapraz)
+  başlıyordu. Yeni `test_davranis` her adımda ivme sınırını denetleyince yakalandı. Artık varış için
+  hareket parçasının bitmesi gerekiyor: robotlar hücre merkezine kadar gidiyor (50 sipariş %3–8 uzadı,
+  en uzun iş beklemeleri çoğunlukla kısaldı).
+- **Drone şarj boşluğu:** devriye eşiği (%40) şarj eşiğinden (%30) büyüktü; bataryası %30–39 olan boş
+  drone ne devriyeye ne şarja gidiyordu (kartta, haritada "sadece duran" robotlar). Eşik %30'a indi;
+  `_Static_assert(DSP_DEVRIYE_BATARYA <= DV_SARJ_ESIGI)` ile bir daha açılamaz; `test_senaryo`'da test var.
+
+### PC simülatörü (F4)
+
+`modbus_sim` aynı Dispatcher, envanter ve robot kodunu çalıştırır; otobüs mesajları 5002'ye aynalanır.
+Yeni argüman **`--hiz N`** (1–100): her 50 ms'de N robot adımı. Robotlar, Dispatcher ve sipariş
+süreleri N kat hızlanır; uptime, telemetri periyodu ve Modbus hız sınırı gerçek zamanda kalır.
+Kartta ~1 saat süren 50 sipariş böylece birkaç dakikada denenir (CI'da da).
+
+```powershell
+build\host\modbus_sim.exe 1502 12345 --hiz 20 --tlm 0 --bus 0
+```
+
+Başka bir pencerede:
+
+```powershell
+python tools/siparis_test.py --ip 127.0.0.1 --port 1502 --hiz 20
+```
+
+`tools/siparis_test.py` siparişleri `test_senaryo.c` ile aynı kuralla verir (en az 2 s arayla,
+aynı anda en çok 12 aktif sipariş; sku ve km aynı xorshift dizisinden, `--tohum`), Dispatcher
+özetini ve sipariş tablosunu izler. 11 denetim: hepsi kabul edildi, hepsi sonuçlandı, otomatik giriş
+açıkken hepsi teslim, teslim = ArdaKargo + diğer, kargo seçimi km'ye göre doğru, envanter her
+örnekte tutarlı, gelen = aktif + teslim + iade, kilit sırası ihlali 0, CmdQueue kaybı 0, semaforlar
+başlangıç değerini aşmadı, K tablasında en çok 4 ürün. `--oto-stok kapali` ile stoksuz siparişlerin
+STOK_YOK ile bittiği de denenir. Sayaçlar farkla ölçülür; test sırasında arayüzden sipariş vermeyin.
+
+Bu bilgisayarda simülatöre karşı (20×, tohum 12345, 12 robot): **11 denetimin 11'i geçti**,
+50 siparişin 50'si teslim edildi (21 ArdaKargo, 29 diğer) — 143 s gerçek, ~2866 s robot zamanı;
+sipariş süresi en az 62 / medyan 630 / en çok 954 s; 47 ürün otomatik geldi, 6 bozuk ürün iade
+edildi, 4 bozukluğu robotlar taradı; 746 örneğin hepsinde envanter tutarlı. `--oto-stok kapali`:
+9 teslim + 41 STOK_YOK, 10/10 denetim.
+
+### Wireshark (F4 eklemeleri)
+
+`wireshark/hangar.lua` F4 iş ve sipariş mesajlarını alanlarına ayırır: TASK_ASSIGN (iş, epoch, tür,
+öncelik, ürün, kaynak / hedef düğüm — (sütun, satır) olarak da —, z'ler, sipariş, req_caps, km),
+TASK_ACK, TASK_DONE, PROGRESS, MOVE_PKG, INVENTORY, ORDER_STATUS. Bilgi sütununda örneğin
+`is 233 TRANSFER (15, 5) -> (24, 0)` ya da `siparis 4 TESLIM_EDILDI BITTI`. Kısa yük uzman uyarısı
+olur (`hangar.payload.short`).
+
+Örnek filtreler: `hangar.is.id == 233` (bir işin atama, ACK, ilerleme ve bitişi), `hangar.is.tur == 3`
+(TRANSFER atamaları), `hangar.is.sonuc != 0` (reddedilen / başarısız işler), `hangar.env.olay == 1`
+(robotların bozuk ürün bildirimleri), `hangar.sip.durum == 4` (teslim edilen siparişler).
+
+`test_dissector.py` 8 F4 çerçevesi ekledi: **36 denetimin 36'sı geçti** (tshark 5.0.0). Kartın
+F4 deneme yakalamasındaki 31.058 HANGAR çerçevesinde (35 TASK_ASSIGN, 47 ORDER_STATUS, 129 PROGRESS,
+29 MOVE_PKG, 5 INVENTORY…) kısa yük, CRC ya da LEN hatası yok. Test, Wireshark'ın eklenti klasöründe
+eski bir `hangar.lua` kopyası olsa da depodakini yükler (`WIRESHARK_PLUGIN_DIR` boş bir klasöre
+yönlendirilir); kurulu kopyayı güncellemeyi unutmayın.
+
+### GUI (F4 eklemeleri)
+
+- **Harita** F4 haritasını çizer: duvarlar ve geçitler, raflar, şarj / park yerleri, K, iade rafı,
+  rampalar, GİRİŞ ve TESLİM. Ürünler hücrelerinde çeşidine göre renkli kare; taşınan ürün robotun
+  üstünde; robotun gittiği hücre kesikli çizgiyle. Fare bir hücrenin üstündeyken bilgisi alt satırda.
+- **Siparişler** sekmesi: çeşit ve km seçip **Sipariş ver** / **Girişe ürün getir** (HR 10–12, tek
+  FC16), `AUTO_RESTOCK` kutusu, son komutun sonucu; sipariş, iş ve ürün tabloları ile Dispatcher
+  özeti (2 Hz). Tablolar sanal modda, çift tamponlu (`KayitTablosu`).
+- **Telemetri kaynak filtresi:** UDP yalnızca IP kutusundaki adresten kabul edilir (bağlanınca da
+  o adres seçilir); başka adresten gelen paketler sayılıp durum satırında yazılır. Kart ve
+  `modbus_sim` aynı anda yayın yaptığında GUI'deki robotlar artık karışmaz (bkz. "Notlar").
+- Okuma planı: hızlı / yavaş okumalara 2 Hz F4 okumaları eklendi, toplam ~35–40 istek/s (sınır 100).
+
+NUnit: HIL dışındaki **61 testin 61'i geçti** (6 HIL testi kart ister, atlanır). F4 eklemeleri:
+harita testleri (`HaritaTestleri`), sipariş / ürün / iş çözücüleri, worker'ın F4 okumaları ve komutu,
+simülatörde sipariş verme, kaynak filtresi; `IcdUyumTestleri` F4 adreslerini, kodlarını ve haritayı
+C başlıklarıyla karşılaştırır.
+
+### Host testleri (F4 eklemeleri)
+
+| Dosya | Test | Ne denetler |
+|---|---|---|
+| `test_harita.c` | 9 | düğüm hesabı, özel hücreler, depo / mesafe, dış duvar ve kapılar, cep hücreleri, yer grafiği bağlı, her iş hücresine ulaşılır, raf seviyeleri |
+| `test_yol.c` (yeniden) | 7 | geçitler dışında depo değişmez, bütün çiftler (yer ve hava) ulaşılır ve sınıra sığar, drone dışarı çıkmaz, engeller |
+| `test_davranis.c` (yeniden) | 8 | siparişli dünyada her robot, her adımda: geçilebilir hücre, z ve hız sınırı, ivme, adım boyu (2 tohum, 600 s); E-STOP, arıza, MOVE'suz robot, batarya, şarj, belirlenimcilik |
+| `test_fleet_gen.c` (yeniden) | 8 | F4 filo kuralları, hareketliler üç depoya dağılır |
+| `test_rezervasyon.c` | 7 | iki katman, parça ayırma, bırakma, engellenen sayacı, kilit sırası |
+| `test_envanter.c` | 10 | başlangıç envanteri, SKU tablosu, teslim akışı, 50 km kargo eşiği, taramada bulunan bozuk ürün, bozuk ürün teslim edilemez, K ve rampa kapasitesi, giriş ve yerleştirme |
+| `test_siparis_agaci.c` | 7 | karar ağacının bütün dalları |
+| `test_kilit.c` | 6 | sıra ihlali, zaman aşımı, semaforlar; 15 dk siparişli dünyada kilit sızıntısı yok |
+| `test_senaryo.c` | 3 | **F4 kabulü:** 4 tohumda 50/50 teslim; otomatik giriş kapalıyken STOK_YOK; boş tarayıcı beklemede kalmaz |
+
+`test_modbus.c` coil 3 artık geçerli olduğu için coil 4'ü dener. Toplam **17 dosya, 143 test**, hepsi
+geçiyor. `firmware/App` satır kapsaması (gcov) **%95,9**: `harita.c`, `siparis_agaci.c` %100,
+`rezervasyon.c` %98,2, `envanter.c` %95,8, `dispatcher.c` %93,7, `davranis.c` %92,7, `is_tablosu.c` %83,5.
+
+`test_senaryo` sonuçları (simülasyon zamanı, otomatik giriş açık):
+
+| Tohum | Robot | Süre | ArdaKargo / diğer | Atama | Alarm (> 30 s bekleyen iş) | En uzun bekleme |
+|---|---|---|---|---|---|---|
+| 12345 | 12 | 3486 s | 21 / 29 | 494 | 73 | 1038 s |
+| 73 | 16 | 2532 s | 17 / 33 | 503 | 38 | 213 s |
+| 1 | 16 | 2691 s | 20 / 30 | 527 | 49 | 293 s |
+| 999 | 12 | 2910 s | 15 / 35 | 421 | 66 | 346 s |
+
+Darboğaz taşıyıcı sayısı: 12 robotluk filolarda işler daha uzun bekliyor (alarm sayısı yüksek); hiçbir
+sipariş başarısız olmuyor.
+
+`tools/modbus_test.py` ve `tools/telemetri_test.py` da F4'e uyarlandı: robot konumları F4 haritasının
+sınırlarıyla, hızlar F4 tip tablosuyla denetleniyor; `modbus_test.py` F4 bloklarını okuyor, sipariş
+komutunun değer denetimlerini (sku 6, km 0 / 2001, COMMAND 3 → exception 03) ve `AUTO_RESTOCK`'u
+deniyor (**60/60**). `telemetri_test.py` yalnızca `--ip` adresinden gelen paketleri sayıyor (GUI'deki
+filtre gibi; **27/27**).
+
+### Kart testi (F4)
+
+1. Yeni firmware'i yükleyin (Debug). Güvenlik duvarı ayarı yapılmadıysa "Kart testi (F3)" adım 2.
+2. Telemetri ve Modbus F4 denetimleri:
+
+   ```powershell
+   python tools/telemetri_test.py --tohum 73
+   ```
+
+   ```powershell
+   python tools/modbus_test.py
+   ```
+
+3. **F4 kabulü** (gerçek zamanda ~45–60 dk; GUI açık kalabilir ama arayüzden sipariş vermeyin):
+
+   ```powershell
+   python tools/siparis_test.py
+   ```
+
+4. Wireshark'ta `hangar.type == 0x11` ile siparişlerin durum değişimleri, `hangar.is.sonuc != 0` ile
+   reddedilen / başarısız işler görülür.
+
+Live Watch'a ekleyin:
+
+| Değişken | Beklenen |
+|---|---|
+| `g_dsp_gorev.tur` | saniyede 20 artar |
+| `g_dsp_gorev.gecikme`, `durak` | 0 (durak yalnızca tohum yazılınca artar) |
+| `g_dsp_gorev.en_uzun_tur_ms` | birkaç ms; 50'ye yaklaşmamalı |
+| `g_dsp_gorev.en_az_yigin` | 0'a yaklaşmamalı (768 kelimeden kalan) |
+| `g_kilit.sira_ihlali`, `g_kilit.zaman_asimi` | 0 |
+| `g_is.fencing_red` | çoğunlukla 0; iş devredildiğinde artabilir |
+| `g_env.gelen` | `aktif + sevk_arda + sevk_baska + iade` ile eşit |
+
 ## Bellek haritası ve MPU
 
 Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kullanır.
@@ -678,7 +947,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 ## Görevler ve kesmeler
 
 Öncelikler ve yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
-(`configMAX_PRIORITIES = 13`). F0, F2 ve F3'te bulunanlar:
+(`configMAX_PRIORITIES = 13`). F0, F2, F3 ve F4'te bulunanlar:
 
 | Ad | Tür | Öncelik | Yığın (kelime) | Görevi |
 |---|---|---|---|---|
@@ -691,7 +960,8 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 | `BusRouter` | görev | 7 | 384 | otobüs: DST'ye göre inbox'lara dağıtım, heartbeat kaydı, 5002 aynası (F3) |
 | `NetTx` | görev | 6 | 768 | tek UDP soketi: telemetri 5001, otobüs aynası 5002 (F3) |
 | `UdpEcho` | görev | 6 | 512 | UDP 5000 echo (yalnızca Debug) |
-| `Robot10` .. `Robot1F` | görev × 16 | 4 | 384 | robot: 50 ms adım, devriye, 100 ms heartbeat (F3) |
+| `Dispatcher` | görev | 5 | 768 | siparişler, karar ağacı, iş atama; 50 ms tur + CmdQueue (16 × 64 B) (F4) |
+| `Robot10` .. `Robot1F` | görev × 16 | 4 | 384 | robot: 50 ms adım, 100 ms heartbeat (F3); F4'te iş yürütme, şarj, park |
 | `Nefes` | görev | 1 | 256 | LED nefes eğrisi, 1 ms |
 | `IDLE` | görev | 0 | 256 | FreeRTOS |
 
@@ -727,18 +997,20 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 
 ## Dosya yapısı
 
-Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk dört fazını içerir.
+Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk beş fazını içerir.
 
 ```
-.github/workflows/ci.yml                  CI: host testleri, kapsama, statik analiz, Modbus simülatörü + GUI, Lua dissector
+.github/workflows/ci.yml                  CI: host testleri, kapsama, statik analiz, Modbus simülatörü + GUI, 50 sipariş (20×), Lua dissector
 firmware/
   App/proto/                              HANGAR çerçevesi: frame, crc16, hangar_types.h (+ ICD durum kodları)
   App/net/                                Modbus: regmap (register haritası), modbus_pdu, policer, modbus_srv (görev)
                                           F3: bus (otobüs mesajı), bus_router (görev), telemetri, net_tx (görev)
   App/fleet/                              robot.h, fleet_gen (filo üretimi), filo (filo tablosu)
-                                          F3: kinematik, yol (BFS), davranis (devriye), robot_gorevi (16 görev)
+                                          F3: kinematik, yol (BFS), davranis, robot_gorevi (16 görev)
+                                          F4: harita (üç bitişik depo), rezervasyon (hücre rezervasyonu)
+  App/dispatch/                           F4: dispatcher (+ görev), siparis_agaci, is_tablosu, envanter
   App/safety/                             sys_olaylar (SysEvents olay grubu: ESTOP)
-  App/diag/                               reset_nedeni (RCC_RSR -> LAST_RESET_CAUSE)
+  App/diag/                               reset_nedeni (RCC_RSR -> LAST_RESET_CAUSE); F4: kilit (sıra denetimli mutex, semafor)
   Core/Inc/gorev_tablosu.h                görev öncelikleri ve yığınları (tek kaynak, doküman tablosu)
   Core/Inc/mpu_config.h                   bellek haritası, MPU bölge numaraları, DMA bölgesi adresleri
   Core/Inc/FreeRTOSConfig.h               FreeRTOS yapılandırması
@@ -763,13 +1035,15 @@ firmware/
   EWARM/                                  IAR projesi + linker dosyası
 tests/host/                               Unity testleri + CMakeLists.txt
 tests/host/unity/                         Unity v2.7.0 (unity.c/.h, unity_internals.h, LICENSE.txt)
-tests/host/sim/modbus_sim.c               kartsız simülatör: firmware'in Modbus ve filo kodu + TCP / UDP soketleri
+tests/host/sim/modbus_sim.c               kartsız simülatör: firmware'in Modbus, filo ve Dispatcher kodu + TCP / UDP soketleri (--hiz N)
+tests/host/dunya_host.c, bus_host.c       F4: host dünyası (robotlar + Dispatcher + otobüs, 50 ms adım); kilit_host.c: PC'de kilitler
 gui/Hangar.slnx                           GUI çözümü (.NET 10): Hangar.Core, Hangar.Gui, Hangar.Tests
 gui/nuget.config, Directory.Build.props   yalnızca nuget.org; uyarılar hata; packages.lock.json kilitleri
 tools/ping_test.py                        F0 kabul: N ping, kayıp sayımı
 tools/udp_echo_test.py                    UDP isteği gönderip cevabı doğrular
 tools/modbus_test.py                      F2 kabul: Modbus TCP denetimleri (kart veya simülatör)
 tools/telemetri_test.py                   F3 kabul: UDP telemetri + heartbeat + E-STOP denetimleri (kart veya simülatör)
+tools/siparis_test.py                     F4 kabul: 50 sipariş, envanter tutarlılığı, kilit / semafor denetimleri (kart veya simülatör)
 tools/saat_olcumu.py                      kart saatinin sapması: heartbeat SEQ'leri, yakalama zamanı ve NTP'ye karşı
 wireshark/hangar.lua                      Wireshark Lua dissector (UDP 5001-5003)
 wireshark/test_dissector.py               dissector testi: altın çerçevelerden pcap, tshark ile denetim
@@ -837,6 +1111,18 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
   `configMAX_PRIORITIES - 1` (= 12) ile oluşturur (`#ifndef` koruması yok). Dokümanda 12 Safety'nin
   olduğu için `ag.c`, sürücünün `pfInitialise` fonksiyonunu sarmalar ve görev oluştuğu çağrı biter
   bitmez önceliği 11'e indirir. Kütüphane değiştirilmedi; `pfInitialise` Plus-TCP'nin açık arayüzüdür.
+- **"Kart bağlı değilken robotlar neden hareket ediyor?" (F4 sırasında görüldü).** Arka planda
+  unutulmuş bir `modbus_sim` 127.0.0.1:5001'e telemetri gönderiyordu; GUI kaynağa bakmadan her paketi
+  kabul ettiği için haritada simülatörün robotları göründü. Kartın paketleri ise gelmiyordu: "Ethernet 2"
+  ağı Ortak (Public) profildeydi ve HANGAR kuralı yoktu ("Kart testi (F3)" adım 2). Artık GUI ve
+  `telemetri_test.py` yalnızca seçilen adresten gelen UDP'yi kabul eder, başka adresten geleni sayıp
+  yazar. Karar her zaman kartta verilir (Dispatcher, robot görevleri); GUI yalnızca izler ve komut gönderir.
+- **F4, dokümandan farklar:** dünya modeli üç bitişik depolu tek haritaya çevrildi ("F4: dünya
+  modeli"); F4 haritasında tek rampa (C) olduğu için `DockSem` tektir (doküman depo başına düşünüyor).
+  YÜKLEYİCİ'ler TESLİM yuvalarında sabit durur (MOVE yok); böylece "CARRY, MOVE gerektirir" kuralıyla
+  tablodaki YÜKLEYİCİ yetenekleri arasındaki çelişki bu fazda sorun olmuyor (F5'te yetenek kurallarıyla
+  karara bağlanacak). Dokümanda olmayan ama eklenenler: ürün girişi (GİRİŞ kapısı, `AUTO_RESTOCK`),
+  yerleştirme ve iade işleri, gezen robotların bozuk ürün taraması.
 - **Doküman ile farklar / tutarsızlıklar:**
   - "FreeRTOSIPConfig kritik ayarlar" listesi `ipconfigIP_TASK_PRIORITY 9` diyor, görev tablosu ve
     RTA ise IP = 10, Tmr Svc = 9. RTA'nın dayandığı görev tablosu esas alındı (IP 10).

@@ -7,6 +7,7 @@
 #include "regmap.h"
 
 #include <stddef.h>
+#include <string.h>
 
 typedef struct
 {
@@ -19,14 +20,30 @@ typedef struct
  * plani ilk gunden son haliyle calisir. */
 static const blok_t input_bloklari[] =
 {
-    { REG_IN_FW_VERSION,   REG_IN_SISTEM_BOYU },
-    { REG_IN_ROBOT_TABAN,  REG_IN_ROBOT_BOYU },
-    { REG_IN_FAULT_RECORD, REG_IN_FAULT_RECORD_BOYU },
-    { REG_IN_TIMING_TABLE, REG_IN_TIMING_TABLE_BOYU },
-    { REG_IN_SECURE_RESP,  REG_IN_SECURE_RESP_BOYU }
+    { REG_IN_FW_VERSION,    REG_IN_SISTEM_BOYU },
+    { REG_IN_ROBOT_TABAN,   REG_IN_ROBOT_BOYU },
+    { REG_IN_FAULT_RECORD,  REG_IN_FAULT_RECORD_BOYU },
+    { REG_IN_TIMING_TABLE,  REG_IN_TIMING_TABLE_BOYU },
+    { REG_IN_DSP_TABAN,     REG_IN_DSP_BOYU },
+    { REG_IN_SIPARIS_TABAN, REG_IN_SIPARIS_BOYU },
+    { REG_IN_URUN_TABAN,    REG_IN_URUN_BOYU },
+    { REG_IN_IS_TABAN,      REG_IN_IS_BOYU },
+    { REG_IN_SECURE_RESP,   REG_IN_SECURE_RESP_BOYU }
 };
 
 #define INPUT_BLOK_SAYISI   (sizeof(input_bloklari) / sizeof(input_bloklari[0]))
+
+/* Holding bloklari: ayarlar 0-3, siparis komutu 10-12 (F4). */
+static const blok_t holding_bloklari[] =
+{
+    { REG_HR_TELEM_PERIOD_MS, REG_HR_SAYISI },
+    { REG_HR_ORDER_SKU,       REG_HR_SIPARIS_SAYISI }
+};
+
+#define HOLDING_BLOK_SAYISI (sizeof(holding_bloklari) / sizeof(holding_bloklari[0]))
+
+#define DOYMA16             0xFFFFU
+#define MS_SANIYE           1000U
 
 /* [adres, adres+adet) blogun icinde mi? 32 bitte hesaplanir, tasma olmaz. */
 static int aralik_icinde(uint16_t adres, uint16_t adet, uint16_t taban, uint16_t boy)
@@ -52,6 +69,24 @@ static uint16_t bayt_cifti(uint8_t ust, uint8_t alt)
     return (uint16_t)(((uint16_t)ust << 8U) | (uint16_t)alt);
 }
 
+/* 32 bit sayac -> 16 bit register, 0xFFFF'te doyar. */
+static uint16_t doymali16(uint32_t deger)
+{
+    return (deger > DOYMA16) ? (uint16_t)DOYMA16 : (uint16_t)deger;
+}
+
+static int holding_araliginda(uint16_t adres, uint16_t adet)
+{
+    int icinde = 0;
+    size_t b;
+
+    for (b = 0U; (b < HOLDING_BLOK_SAYISI) && (icinde == 0); b++)
+    {
+        icinde = aralik_icinde(adres, adet, holding_bloklari[b].taban, holding_bloklari[b].boy);
+    }
+    return icinde;
+}
+
 void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a)
 {
     if (a != NULL)
@@ -62,6 +97,10 @@ void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a)
         a->estop_istendi = 0U;
         a->telemetri_acik = 1U;     /* F3: acilista yayin (dokuman deney 5) */
         a->log_akisi_acik = 0U;
+        a->otomatik_stok = 1U;      /* F4: stok bitince kapiya urun gelir */
+        a->siparis_sku = 0U;
+        a->siparis_km = REG_KM_VARSAYILAN;
+        a->komut = 0U;
     }
 }
 
@@ -86,8 +125,187 @@ void regmap_robot_kodla(const robot_t *r, uint16_t etkin_yetenek, uint16_t hb_ya
     blok[REG_ROBOT_JOB_ID] = r->job_id;
     blok[REG_ROBOT_JOB_EPOCH] = r->job_epoch;
     blok[REG_ROBOT_HB_YASI] = hb_yasi_ms;
-    blok[14] = 0U;
-    blok[15] = 0U;
+    blok[REG_ROBOT_URUN] = r->pkg_id;
+    blok[REG_ROBOT_HEDEF] = r->hedef_dugum;
+}
+
+static void dsp_kodla(uint16_t d[REG_IN_DSP_BOYU], const dsp_ozet_t *o, const env_ozet_t *e,
+                      const regmap_f4_ek_t *ek)
+{
+    uint32_t i;
+
+    (void)memset(d, 0, REG_IN_DSP_BOYU * sizeof(uint16_t));
+    if (o != NULL)
+    {
+        d[REG_DSP_SIP_ALINAN] = doymali16(o->siparis_alinan);
+        d[REG_DSP_SIP_TESLIM] = doymali16(o->siparis_teslim);
+        d[REG_DSP_SIP_BASARISIZ] = doymali16(o->siparis_basarisiz);
+        d[REG_DSP_SIP_RED] = doymali16(o->siparis_reddedilen);
+        d[REG_DSP_TESLIM_ARDA] = doymali16(o->teslim_arda);
+        d[REG_DSP_TESLIM_BASKA] = doymali16(o->teslim_baska);
+        d[REG_DSP_AKTIF_SIPARIS] = o->aktif_siparis;
+        d[REG_DSP_ATAMA] = doymali16(o->atama);
+        d[REG_DSP_TEKRAR] = doymali16(o->yeniden_gonderim);
+        d[REG_DSP_GONDERIM_DUSEN] = doymali16(o->gonderim_dusen);
+        d[REG_DSP_ALARM] = doymali16(o->alarm);
+        d[REG_DSP_GIRIS_KOMUT] = doymali16(o->urun_girisi);
+        d[REG_DSP_GIRIS_OTO] = doymali16(o->oto_giris);
+        d[REG_DSP_EN_UZUN_BEKLEME_S] = doymali16(o->en_uzun_bekleme_ms / MS_SANIYE);
+        d[REG_DSP_KOMUT_SAYACI] = o->komut_sayaci;
+        d[REG_DSP_SON_SIPARIS] = o->son_siparis_id;
+        d[REG_DSP_SON_SONUC] = o->son_komut_sonucu;
+        d[REG_DSP_OTOMATIK_STOK] = o->otomatik_stok;
+    }
+    if (e != NULL)
+    {
+        d[REG_DSP_URUN_AKTIF] = e->aktif;
+        d[REG_DSP_URUN_RAFTA] = e->rafta;
+        d[REG_DSP_URUN_TASINAN] = e->tasinan;
+        d[REG_DSP_URUN_KONTROLDE] = e->kontrolde;
+        d[REG_DSP_URUN_RAMPADA] = e->rampada;
+        d[REG_DSP_URUN_GIRISTE] = e->giriste;
+        d[REG_DSP_K_DOLU] = e->k_dolu;
+        d[REG_DSP_ENV_TUTARLI] = e->tutarli;
+        d[REG_DSP_URUN_GELEN] = doymali16(e->sayac.gelen);
+        d[REG_DSP_URUN_IADE] = doymali16(e->sayac.iade);
+        d[REG_DSP_BOZUK_BILDIRIM] = doymali16(e->sayac.bozuk_bildirim);
+        for (i = 0U; i < ENV_SKU_SAYISI; i++)
+        {
+            d[REG_DSP_STOK + i] = e->mevcut[i];
+        }
+    }
+    if (ek != NULL)
+    {
+        d[REG_DSP_KOMUT_DUSEN] = doymali16(ek->komut_dusen);
+        d[REG_DSP_RAMPA_BOS] = doymali16(ek->rampa_bos);
+        for (i = 0U; i < HNG_DEPO_SAYISI; i++)
+        {
+            d[REG_DSP_SARJ_BOS_A + i] = doymali16(ek->sarj_bos[i]);
+        }
+        d[REG_DSP_KILIT_ZAMAN_ASIMI] = doymali16(ek->kilit_zaman_asimi);
+        d[REG_DSP_KILIT_SIRA_IHLALI] = doymali16(ek->kilit_sira_ihlali);
+        d[REG_DSP_KAYNAK_RED] = doymali16(ek->kaynak_red);
+        d[REG_DSP_FENCING_RED] = doymali16(ek->fencing_red);
+        d[REG_DSP_REZ_ENGELLENEN] = doymali16(ek->rez_engellenen);
+    }
+}
+
+static void siparis_kodla(uint16_t d[REG_IN_SIPARIS_BOYU], const is_tablosu_t *t, uint32_t simdi_ms)
+{
+    uint32_t i;
+
+    (void)memset(d, 0, REG_IN_SIPARIS_BOYU * sizeof(uint16_t));
+    for (i = 0U; (t != NULL) && (i < SIP_AZAMI); i++)
+    {
+        siparis_t const *s = &t->siparisler[i];
+        uint16_t *b = &d[i * REG_SIPARIS_BLOK_BOYU];
+
+        if (s->id != 0U)
+        {
+            uint32_t const bitti = ((s->durum == SIP_TESLIM_EDILDI) || (s->durum == SIP_BASARISIZ)) ? 1U : 0U;
+            uint32_t const son = (bitti != 0U) ? s->t_bitti_ms : simdi_ms;
+
+            b[REG_SIPARIS_ID] = s->id;
+            b[REG_SIPARIS_SKU_DURUM] = bayt_cifti(s->sku, s->durum);
+            b[REG_SIPARIS_ADIM_NEDEN] = bayt_cifti(s->adim, s->neden);
+            b[REG_SIPARIS_KM] = s->km;
+            b[REG_SIPARIS_URUN] = s->urun_id;
+            b[REG_SIPARIS_KARGO_HASAR] = bayt_cifti(s->kargo, s->hasar_sayisi);
+            b[REG_SIPARIS_SURE_S] = doymali16((son - s->t_alindi_ms) / MS_SANIYE);
+        }
+    }
+}
+
+static void urun_kodla(uint16_t d[REG_IN_URUN_BOYU], const urun_t urunler[ENV_URUN_AZAMI])
+{
+    uint32_t i;
+
+    (void)memset(d, 0, REG_IN_URUN_BOYU * sizeof(uint16_t));
+    for (i = 0U; (urunler != NULL) && (i < ENV_URUN_AZAMI); i++)
+    {
+        urun_t const *u = &urunler[i];
+        uint16_t *b = &d[i * REG_URUN_BLOK_BOYU];
+
+        if (u->id != 0U)
+        {
+            b[REG_URUN_ID] = u->id;
+            b[REG_URUN_SKU_DURUM] = bayt_cifti(u->sku, u->durum);
+            b[REG_URUN_DUGUM] = u->dugum;
+            b[REG_URUN_BAYRAK_TUTAN] = bayt_cifti((uint8_t)(u->bayrak & REG_URUN_GORUNUR_BAYRAK), u->tutan);
+        }
+    }
+}
+
+static void is_kodla(uint16_t d[REG_IN_IS_BOYU], const is_tablosu_t *t, uint32_t simdi_ms)
+{
+    uint32_t i;
+    uint16_t n = 0U;
+
+    (void)memset(d, 0, REG_IN_IS_BOYU * sizeof(uint16_t));
+    for (i = 0U; (t != NULL) && (i < IS_AZAMI); i++)
+    {
+        is_t const *j = &t->isler[i];
+
+        if ((j->id != 0U) && (j->durum != IS_BOS))
+        {
+            uint16_t *b = &d[1U + ((uint32_t)n * REG_IS_BLOK_BOYU)];
+
+            b[REG_IS_ID] = j->id;
+            b[REG_IS_TUR_DURUM] = bayt_cifti(j->tur, j->durum);
+            b[REG_IS_SAHIP_ONCELIK] = bayt_cifti(j->sahip, j->oncelik);
+            b[REG_IS_SIPARIS] = j->siparis_id;
+            b[REG_IS_URUN] = j->urun_id;
+            b[REG_IS_YAS_S] = doymali16((simdi_ms - j->t_olusma_ms) / MS_SANIYE);
+            n++;
+        }
+    }
+    d[0] = n;
+}
+
+void regmap_f4_kodla(regmap_goruntu_t *g, const dsp_ozet_t *o, const is_tablosu_t *t,
+                     const urun_t urunler[ENV_URUN_AZAMI], const env_ozet_t *e,
+                     const regmap_f4_ek_t *ek, uint32_t simdi_ms)
+{
+    if (g != NULL)
+    {
+        if (o != NULL)
+        {
+            g->aktif_is = o->aktif_is;
+            g->bekleyen_is = o->bekleyen_is;
+        }
+        dsp_kodla(g->dsp, o, e, ek);
+        siparis_kodla(g->siparis, t, simdi_ms);
+        urun_kodla(g->urun, urunler);
+        is_kodla(g->isler, t, simdi_ms);
+    }
+}
+
+/* F4 bloklarindan tek register; blokta degilse 0. */
+static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
+{
+    uint16_t d = 0U;
+
+    if ((a >= REG_IN_DSP_TABAN) && (a < (REG_IN_DSP_TABAN + REG_IN_DSP_BOYU)))
+    {
+        d = g->dsp[a - REG_IN_DSP_TABAN];
+    }
+    else if ((a >= REG_IN_SIPARIS_TABAN) && (a < (REG_IN_SIPARIS_TABAN + REG_IN_SIPARIS_BOYU)))
+    {
+        d = g->siparis[a - REG_IN_SIPARIS_TABAN];
+    }
+    else if ((a >= REG_IN_URUN_TABAN) && (a < (REG_IN_URUN_TABAN + REG_IN_URUN_BOYU)))
+    {
+        d = g->urun[a - REG_IN_URUN_TABAN];
+    }
+    else if ((a >= REG_IN_IS_TABAN) && (a < (REG_IN_IS_TABAN + REG_IN_IS_BOYU)))
+    {
+        d = g->isler[a - REG_IN_IS_TABAN];
+    }
+    else
+    {
+        /* F5/F7/F8 bloklari: henuz doldurulmuyor */
+    }
+    return d;
 }
 
 /* Sistem blogundaki (0-21) tek bir register. */
@@ -167,7 +385,7 @@ reg_sonuc_t regmap_input_oku(const regmap_goruntu_t *g, uint16_t adres, uint16_t
             }
             else
             {
-                d = 0U;     /* F5/F7/F8 bloklari: henuz doldurulmuyor */
+                d = f4_registeri(g, a);
             }
             cikis[i] = d;
         }
@@ -189,8 +407,7 @@ reg_sonuc_t regmap_holding_oku(const regmap_ayarlar_t *a, uint16_t adres, uint16
 {
     reg_sonuc_t sonuc = REG_HATA_ADRES;
 
-    if ((a != NULL) && (cikis != NULL) &&
-        (aralik_icinde(adres, adet, REG_HR_TELEM_PERIOD_MS, REG_HR_SAYISI) != 0))
+    if ((a != NULL) && (cikis != NULL) && (holding_araliginda(adres, adet) != 0))
     {
         uint16_t i;
 
@@ -203,7 +420,10 @@ reg_sonuc_t regmap_holding_oku(const regmap_ayarlar_t *a, uint16_t adres, uint16
             case REG_HR_TELEM_PERIOD_MS:    d = a->telem_periyot_ms; break;
             case REG_HR_LOG_LEVEL:          d = a->log_seviyesi; break;
             case REG_HR_RNG_SEED:           d = ust16(a->rng_tohumu); break;
-            default:                        d = alt16(a->rng_tohumu); break;   /* RNG_SEED + 1 */
+            case REG_HR_RNG_SEED + 1U:      d = alt16(a->rng_tohumu); break;
+            case REG_HR_ORDER_SKU:          d = a->siparis_sku; break;
+            case REG_HR_ORDER_KM:           d = a->siparis_km; break;
+            default:                        d = 0U; break;     /* COMMAND: tek seferlik */
             }
             cikis[i] = d;
         }
@@ -231,6 +451,27 @@ static reg_sonuc_t holding_degeri_gecerli(uint16_t adres, uint16_t deger)
             sonuc = REG_HATA_DEGER;
         }
     }
+    else if (adres == REG_HR_ORDER_SKU)
+    {
+        if (deger >= ENV_SKU_SAYISI)
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
+    else if (adres == REG_HR_ORDER_KM)
+    {
+        if ((deger == 0U) || (deger > DSP_KM_AZAMI))
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
+    else if (adres == REG_HR_COMMAND)
+    {
+        if (deger > DSP_KOMUT_URUN_GETIR)
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
     else
     {
         /* RNG_SEED: her deger gecerli */
@@ -243,8 +484,7 @@ reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t ade
 {
     reg_sonuc_t sonuc = REG_HATA_ADRES;
 
-    if ((a != NULL) && (giris != NULL) &&
-        (aralik_icinde(adres, adet, REG_HR_TELEM_PERIOD_MS, REG_HR_SAYISI) != 0))
+    if ((a != NULL) && (giris != NULL) && (holding_araliginda(adres, adet) != 0))
     {
         uint16_t i;
 
@@ -275,8 +515,17 @@ reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t ade
                 case REG_HR_RNG_SEED:
                     a->rng_tohumu = ((uint32_t)d << 16U) | (a->rng_tohumu & 0xFFFFU);
                     break;
-                default:    /* RNG_SEED + 1 */
+                case REG_HR_RNG_SEED + 1U:
                     a->rng_tohumu = (a->rng_tohumu & 0xFFFF0000U) | (uint32_t)d;
+                    break;
+                case REG_HR_ORDER_SKU:
+                    a->siparis_sku = (uint8_t)d;
+                    break;
+                case REG_HR_ORDER_KM:
+                    a->siparis_km = d;
+                    break;
+                default:    /* COMMAND */
+                    a->komut = (uint8_t)d;
                     break;
                 }
             }
@@ -296,7 +545,7 @@ reg_sonuc_t regmap_coil_oku(const regmap_ayarlar_t *a, uint16_t adres, uint16_t 
     {
         uint8_t const bitler[REG_COIL_SAYISI] =
         {
-            a->estop_istendi, a->telemetri_acik, a->log_akisi_acik
+            a->estop_istendi, a->telemetri_acik, a->log_akisi_acik, a->otomatik_stok
         };
         uint16_t i;
 
@@ -376,9 +625,13 @@ reg_sonuc_t regmap_coil_yaz(regmap_ayarlar_t *a, uint16_t adres, uint8_t deger)
         {
             a->telemetri_acik = deger;
         }
-        else
+        else if (adres == REG_COIL_LOG_STREAM_ENABLE)
         {
             a->log_akisi_acik = deger;
+        }
+        else
+        {
+            a->otomatik_stok = deger;
         }
     }
 

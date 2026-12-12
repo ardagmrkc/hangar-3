@@ -22,6 +22,10 @@ public sealed record Anlik(
     IReadOnlyList<bool>? DiscreteGirisler,
     IReadOnlyList<ushort>? ArizaKaydi,
     IReadOnlyList<ushort>? ZamanlamaTablosu,
+    DispatcherOzeti? Ozet,
+    IReadOnlyList<SiparisKaydi> Siparisler,
+    IReadOnlyList<UrunKaydi> Urunler,
+    IReadOnlyList<IsKaydi> Isler,
     long IstekSayisi,
     long IstisnaSayisi,
     int YenidenBaglanmaSayisi,
@@ -42,15 +46,29 @@ public sealed record CoilYazKomutu(int Adres, bool Deger) : ModbusKomut;
 public sealed record HoldingYazKomutu(int Adres, IReadOnlyList<ushort> Degerler) : ModbusKomut;
 
 /// <summary>
+/// F4 siparis / urun getirme: SKU, km ve COMMAND tek FC16 ile (HR 10-12)
+/// yazilir. Kart komutu Dispatcher kuyruguna koyar; sonucu ozet blogundaki
+/// KOMUT_SAYACI / SON_SONUC gosterir.
+/// </summary>
+public sealed record DispatcherKomutu(SiparisKomutu Tur, int Sku, int Km) : ModbusKomut
+{
+    public ushort[] Registerler() => [(ushort)Sku, (ushort)Km, (ushort)Tur];
+}
+
+/// <summary>
 /// Karta tek erisim noktasi. EasyModbus ModbusClient thread-safe olmadigi icin
 /// baglantiyi yalnizca bu sinifin gorevi kullanir:
 ///  - 5 Hz: sistem blogu (1 istek) + robot bloklari (3 istek)
 ///  - 1 Hz: holding 0-3, coil'ler, discrete input'lar, ariza kaydi, zamanlama
-///    tablosu (5 istek); toplam ~25 istek/s (kartin siniri 100/s)
+///    tablosu (5 istek)
+///  - 2 Hz (F4): Dispatcher ozeti, siparisler, urunler (2), is tablosu
+///    (1-4 istek); toplam ~35-40 istek/s (kartin siniri 100/s)
 ///  - yazma komutlari Channel uzerinden gelir, okumalardan once islenir;
-///    ardindan yalnizca etkiledigi register'lar okunur (coil: 3, ayar: 1 istek),
-///    boylece art arda komutlar kartin 20 isteklik patlama payini asmaz
-///  - yavas okumalar hizli okumalardan 100 ms kaydirilir (istekler yigilmasin)
+///    ardindan yalnizca etkiledigi register'lar okunur (coil: 3, ayar: 1,
+///    siparis: 1 istek), boylece art arda komutlar kartin 20 isteklik
+///    patlama payini asmaz
+///  - yavas okumalar hizli okumalardan 100 ms, F4 okumalari 150 ms
+///    kaydirilir (istekler yigilmasin)
 ///  - baglanti koparsa ustel geri cekilmeyle (0,5-1-2-4-8 s) yeniden baglanir
 ///    ve SESSION_ID'yi yeniden okur; degistiyse kart yeniden baslamistir.
 /// Arayuz guncellemesi IProgress ile (WinForms'ta Progress UI thread'ine tasir).
@@ -60,6 +78,8 @@ public sealed class ModbusWorker : IAsyncDisposable
     public const int HizliPeriyotMs = 200;
     public const int YavasPeriyotMs = 1000;
     public const int YavasKaymaMs = 100;
+    public const int F4PeriyotMs = 500;
+    public const int F4KaymaMs = 150;
     public const int IlkBeklemeMs = 500;
     public const int AzamiBeklemeMs = 8000;
     public const int ZamanAsimiMs = 1000;
@@ -86,6 +106,10 @@ public sealed class ModbusWorker : IAsyncDisposable
     private bool[]? girisler;
     private ushort[]? arizaKaydi;
     private ushort[]? zamanlama;
+    private DispatcherOzeti? ozet;
+    private SiparisKaydi[] siparisler = [];
+    private UrunKaydi[] urunler = [];
+    private IsKaydi[] isler = [];
     private ulong? oturum;
     private long istekSayisi;
     private long istisnaSayisi;
@@ -98,6 +122,7 @@ public sealed class ModbusWorker : IAsyncDisposable
     private long sonrakiDeneme;
     private long sonrakiHizli;
     private long sonrakiYavas;
+    private long sonrakiF4;
     private long simdikiZaman;
 
     public ModbusWorker(IModbusBaglanti baglanti, string ip, int port, IProgress<Anlik> ilerleme)
@@ -152,7 +177,7 @@ public sealed class ModbusWorker : IAsyncDisposable
 
     /// <summary>Bir sonraki isin zamani (ms); dongu o ana kadar uyur.</summary>
     internal long SonrakiIs =>
-        durum == BaglantiDurumu.Bagli ? Math.Min(sonrakiHizli, sonrakiYavas) : sonrakiDeneme;
+        durum == BaglantiDurumu.Bagli ? Math.Min(Math.Min(sonrakiHizli, sonrakiYavas), sonrakiF4) : sonrakiDeneme;
 
     /// <summary>
     /// Bir tur: gerekiyorsa baglan, bekleyen komutlari isle, zamani gelen
@@ -188,6 +213,11 @@ public sealed class ModbusWorker : IAsyncDisposable
             {
                 sonrakiYavas = Sonraki(sonrakiYavas, YavasPeriyotMs, simdi);
                 YavasOku();
+            }
+            if (simdi >= sonrakiF4)
+            {
+                sonrakiF4 = Sonraki(sonrakiF4, F4PeriyotMs, simdi);
+                F4Oku();
             }
         }
 #pragma warning disable CA1031 // Gorev hicbir hatada olmemeli: her hata baglanti kopmasi sayilir.
@@ -241,6 +271,7 @@ public sealed class ModbusWorker : IAsyncDisposable
             baglantiSayisi++;
             sonrakiHizli = simdi;
             sonrakiYavas = simdi + YavasKaymaMs;
+            sonrakiF4 = simdi + F4KaymaMs;
             // Dokuman: yeniden baglaninca once SESSION_ID okunur.
             SistemOku();
         }
@@ -282,6 +313,11 @@ public sealed class ModbusWorker : IAsyncDisposable
                         baglanti.HoldingYaz(h.Adres, h.Degerler);
                         is_.Sonuc.TrySetResult(null);
                         ayarlar = Istek(b => b.HoldingOku(0, Icd.HrSayisi)) ?? ayarlar;
+                        break;
+                    case DispatcherKomutu d:
+                        baglanti.HoldingYaz(Icd.HrOrderSku, d.Registerler());
+                        is_.Sonuc.TrySetResult(null);
+                        OzetOku();
                         break;
                     default:
                         throw new NotSupportedException(is_.Komut.GetType().Name);
@@ -357,6 +393,61 @@ public sealed class ModbusWorker : IAsyncDisposable
         zamanlama = Istek(b => b.InputOku(Icd.InTimingTable, Icd.InTimingTableBoyu)) ?? zamanlama;
     }
 
+    /// <summary>F4 bloklari. Bir parca gelmezse o tablonun eski hali kalir.</summary>
+    private void F4Oku()
+    {
+        OzetOku();
+        ushort[]? s = Istek(b => b.InputOku(Icd.InSiparisTaban, Icd.InSiparisBoyu));
+        if (s is not null)
+        {
+            siparisler = Cozucu.Siparisler(s);
+        }
+
+        ushort[] u = new ushort[Icd.InUrunBoyu];
+        bool tamam = true;
+        foreach ((int adres, int adet) in Icd.UrunOkumalari)
+        {
+            ushort[]? parca = Istek(b => b.InputOku(adres, adet));
+            if (parca is null)
+            {
+                tamam = false;
+                break;
+            }
+            Array.Copy(parca, 0, u, adres - Icd.InUrunTaban, adet);
+        }
+        if (tamam)
+        {
+            urunler = Cozucu.Urunler(u);
+        }
+
+        // Is tablosu: ilk istek sayiyi verir; kalan yalnizca dolu isler kadar.
+        ushort[]? ilk = Istek(b => b.InputOku(Icd.InIsTaban, Icd.RegOkumaAzami));
+        if (ilk is null)
+        {
+            return;
+        }
+        List<ushort> alan = [.. ilk];
+        foreach ((int adres, int adet) in Icd.IsOkumalari(ilk[0]))
+        {
+            ushort[]? parca = Istek(b => b.InputOku(adres, adet));
+            if (parca is null)
+            {
+                return;
+            }
+            alan.AddRange(parca);
+        }
+        isler = Cozucu.Isler(alan.ToArray());
+    }
+
+    private void OzetOku()
+    {
+        ushort[]? o = Istek(b => b.InputOku(Icd.InDspTaban, Icd.InDspBoyu));
+        if (o is not null)
+        {
+            ozet = Cozucu.Ozet(o);
+        }
+    }
+
     /// <summary>Sistem blogu (0-21, tek istek); SESSION_ID degisimini de denetler.</summary>
     private void SistemOku()
     {
@@ -388,6 +479,10 @@ public sealed class ModbusWorker : IAsyncDisposable
             DiscreteGirisler: girisler,
             ArizaKaydi: arizaKaydi,
             ZamanlamaTablosu: zamanlama,
+            Ozet: ozet,
+            Siparisler: siparisler,
+            Urunler: urunler,
+            Isler: isler,
             IstekSayisi: istekSayisi,
             IstisnaSayisi: istisnaSayisi,
             YenidenBaglanmaSayisi: Math.Max(0, baglantiSayisi - 1),

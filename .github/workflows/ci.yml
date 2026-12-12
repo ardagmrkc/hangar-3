@@ -1,6 +1,7 @@
 # HANGAR-3 CI: her push ve pull request'te host birim testleri, kapsama,
-# statik analiz, (F2) Modbus simulatoru + GUI testleri ve (F3) telemetri
-# kabul testi + Wireshark Lua dissector testi. Firmware IAR ile
+# statik analiz, (F2) Modbus simulatoru + GUI testleri, (F3) telemetri
+# kabul testi + Wireshark Lua dissector testi ve (F4) 50 siparis kabul
+# testi (simulatorde 20 kat hizli). Firmware IAR ile
 # derlendigi icin burada derlenmez (IAR GitHub sunucularinda yok); karta
 # giden donanimdan bagimsiz kod (firmware/App) burada GCC ile derlenip test
 # edilir.
@@ -81,18 +82,21 @@ jobs:
       # FreeRTOS / Plus-TCP'ye bagli dosyalar (basliklari burada yok; IAR'a
       # ozgu __no_init ... @ ".axi_sram" yerlesimi de var) disarida birakilir,
       # onlari IAR derlemesi denetler: modbus_srv, filo, robot_gorevi,
-      # bus_router, net_tx, sys_olaylar. Saf C moduller (kinematik, yol,
-      # davranis, telemetri, bus) burada denetlenir.
+      # bus_router, net_tx, sys_olaylar, F4: dispatcher_gorevi, kilit. Saf C
+      # moduller (kinematik, yol, davranis, telemetri, bus; F4: harita,
+      # rezervasyon, dispatcher, envanter, is_tablosu, siparis_agaci) burada
+      # denetlenir.
       - name: cppcheck (engelleyici)
         run: |
           cppcheck --version
           cppcheck --std=c11 --enable=warning,portability --error-exitcode=1 \
                    --inline-suppr --suppress=missingIncludeSystem \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
-                   -I firmware/App/safety \
+                   -I firmware/App/safety -I firmware/App/dispatch \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
                    -i firmware/App/fleet/robot_gorevi.c -i firmware/App/net/bus_router.c \
                    -i firmware/App/net/net_tx.c -i firmware/App/safety/sys_olaylar.c \
+                   -i firmware/App/dispatch/dispatcher_gorevi.c -i firmware/App/diag/kilit.c \
                    firmware/App
 
       # MISRA C:2012 eklentisi su an yalnizca rapor uretir. Sapmalar
@@ -104,10 +108,11 @@ jobs:
           cppcheck --std=c11 --enable=style,performance --addon=misra \
                    --inline-suppr --suppress=missingIncludeSystem \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
-                   -I firmware/App/safety \
+                   -I firmware/App/safety -I firmware/App/dispatch \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
                    -i firmware/App/fleet/robot_gorevi.c -i firmware/App/net/bus_router.c \
                    -i firmware/App/net/net_tx.c -i firmware/App/safety/sys_olaylar.c \
+                   -i firmware/App/dispatch/dispatcher_gorevi.c -i firmware/App/diag/kilit.c \
                    firmware/App 2> build/rapor/cppcheck-misra.txt || true
           echo "Bulgu sayisi: $(grep -c '\]$' build/rapor/cppcheck-misra.txt || true)"
           cat build/rapor/cppcheck-misra.txt
@@ -160,6 +165,18 @@ jobs:
           for i in $(seq 1 50); do grep -q hazir build/sim_tlm.log && break; sleep 0.1; done
           cat build/sim_tlm.log
           python3 tools/telemetri_test.py --ip 127.0.0.1 --port 1503 --tohum 73 --estop
+          kill "$SIM"
+
+      # F4 kabul olcutu PC'de: 50 siparis sonuclaniyor, envanter tutarli.
+      # Kartta ~1 saat surer; simulator 20 kat hizli (--hiz 20), betik de
+      # aralik ve zaman asimini 20'ye boler. UDP gerekmez (--tlm 0 --bus 0).
+      - name: Siparis kabul testi (tools/siparis_test.py, simulatore karsi, 20x)
+        run: |
+          build/host/modbus_sim 1504 12345 --hiz 20 --tlm 0 --bus 0 > build/sim_sip.log 2>&1 &
+          SIM=$!
+          for i in $(seq 1 50); do grep -q hazir build/sim_sip.log && break; sleep 0.1; done
+          head -1 build/sim_sip.log
+          python3 -u tools/siparis_test.py --ip 127.0.0.1 --port 1504 --hiz 20
           kill "$SIM"
 
       # packages.lock.json disinda bir paket / surum / icerik gelirse durur.

@@ -16,6 +16,7 @@ public partial class IcdUyumTestleri
         ["REG_COIL_ESTOP_ENGAGE"] = Icd.CoilEstopEngage,
         ["REG_COIL_TELEMETRY_ENABLE"] = Icd.CoilTelemetryEnable,
         ["REG_COIL_LOG_STREAM_ENABLE"] = Icd.CoilLogStreamEnable,
+        ["REG_COIL_AUTO_RESTOCK"] = Icd.CoilAutoRestock,
         ["REG_COIL_SAYISI"] = Icd.CoilSayisi,
         ["REG_DI_ESTOP_ACTIVE"] = Icd.DiEstopActive,
         ["REG_DI_ANY_FAULT"] = Icd.DiAnyFault,
@@ -56,6 +57,8 @@ public partial class IcdUyumTestleri
         ["REG_ROBOT_JOB_ID"] = Icd.RobotJobId,
         ["REG_ROBOT_JOB_EPOCH"] = Icd.RobotJobEpoch,
         ["REG_ROBOT_HB_YASI"] = Icd.RobotHbYasi,
+        ["REG_ROBOT_URUN"] = Icd.RobotUrun,
+        ["REG_ROBOT_HEDEF"] = Icd.RobotHedef,
         ["REG_HR_TELEM_PERIOD_MS"] = Icd.HrTelemPeriodMs,
         ["REG_HR_LOG_LEVEL"] = Icd.HrLogLevel,
         ["REG_HR_RNG_SEED"] = Icd.HrRngSeed,
@@ -63,6 +66,82 @@ public partial class IcdUyumTestleri
         ["REG_TELEM_PERIYOT_ASGARI"] = Icd.TelemPeriyotAsgari,
         ["REG_TELEM_PERIYOT_AZAMI"] = Icd.TelemPeriyotAzami,
         ["REG_TELEM_PERIYOT_VARSAYILAN"] = Icd.TelemPeriyotVarsayilan,
+        // F4: siparis komutu, Dispatcher ozeti, siparis / urun / is tablolari
+        ["REG_HR_ORDER_SKU"] = Icd.HrOrderSku,
+        ["REG_HR_ORDER_KM"] = Icd.HrOrderKm,
+        ["REG_HR_COMMAND"] = Icd.HrCommand,
+        ["REG_HR_SIPARIS_SAYISI"] = Icd.HrSiparisSayisi,
+        ["REG_KM_VARSAYILAN"] = Icd.KmVarsayilan,
+        ["DSP_KM_AZAMI"] = Icd.KmAzami,
+        ["ENV_ARDA_KM_AZAMI"] = Icd.ArdaKargoKmAzami,
+        ["REG_IN_DSP_TABAN"] = Icd.InDspTaban,
+        ["REG_IN_DSP_BOYU"] = Icd.InDspBoyu,
+        ["REG_DSP_SIP_ALINAN"] = Icd.DspSipAlinan,
+        ["REG_DSP_SIP_TESLIM"] = Icd.DspSipTeslim,
+        ["REG_DSP_SIP_BASARISIZ"] = Icd.DspSipBasarisiz,
+        ["REG_DSP_SIP_RED"] = Icd.DspSipRed,
+        ["REG_DSP_TESLIM_ARDA"] = Icd.DspTeslimArda,
+        ["REG_DSP_TESLIM_BASKA"] = Icd.DspTeslimBaska,
+        ["REG_DSP_AKTIF_SIPARIS"] = Icd.DspAktifSiparis,
+        ["REG_DSP_ATAMA"] = Icd.DspAtama,
+        ["REG_DSP_TEKRAR"] = Icd.DspTekrar,
+        ["REG_DSP_GONDERIM_DUSEN"] = Icd.DspGonderimDusen,
+        ["REG_DSP_ALARM"] = Icd.DspAlarm,
+        ["REG_DSP_GIRIS_KOMUT"] = Icd.DspGirisKomut,
+        ["REG_DSP_GIRIS_OTO"] = Icd.DspGirisOto,
+        ["REG_DSP_EN_UZUN_BEKLEME_S"] = Icd.DspEnUzunBeklemeS,
+        ["REG_DSP_KOMUT_SAYACI"] = Icd.DspKomutSayaci,
+        ["REG_DSP_SON_SIPARIS"] = Icd.DspSonSiparis,
+        ["REG_DSP_SON_SONUC"] = Icd.DspSonSonuc,
+        ["REG_DSP_OTOMATIK_STOK"] = Icd.DspOtomatikStok,
+        ["REG_DSP_KOMUT_DUSEN"] = Icd.DspKomutDusen,
+        ["REG_DSP_RAMPA_BOS"] = Icd.DspRampaBos,
+        ["REG_DSP_SARJ_BOS_A"] = Icd.DspSarjBosA,
+        ["REG_DSP_URUN_AKTIF"] = Icd.DspUrunAktif,
+        ["REG_DSP_URUN_RAFTA"] = Icd.DspUrunRafta,
+        ["REG_DSP_URUN_TASINAN"] = Icd.DspUrunTasinan,
+        ["REG_DSP_URUN_KONTROLDE"] = Icd.DspUrunKontrolde,
+        ["REG_DSP_URUN_RAMPADA"] = Icd.DspUrunRampada,
+        ["REG_DSP_URUN_GIRISTE"] = Icd.DspUrunGiriste,
+        ["REG_DSP_K_DOLU"] = Icd.DspKDolu,
+        ["REG_DSP_ENV_TUTARLI"] = Icd.DspEnvTutarli,
+        ["REG_DSP_URUN_GELEN"] = Icd.DspUrunGelen,
+        ["REG_DSP_URUN_IADE"] = Icd.DspUrunIade,
+        ["REG_DSP_BOZUK_BILDIRIM"] = Icd.DspBozukBildirim,
+        ["REG_DSP_KILIT_ZAMAN_ASIMI"] = Icd.DspKilitZamanAsimi,
+        ["REG_DSP_KILIT_SIRA_IHLALI"] = Icd.DspKilitSiraIhlali,
+        ["REG_DSP_KAYNAK_RED"] = Icd.DspKaynakRed,
+        ["REG_DSP_FENCING_RED"] = Icd.DspFencingRed,
+        ["REG_DSP_REZ_ENGELLENEN"] = Icd.DspRezEngellenen,
+        ["REG_DSP_STOK"] = Icd.DspStok,
+        ["REG_IN_SIPARIS_TABAN"] = Icd.InSiparisTaban,
+        ["REG_SIPARIS_BLOK_BOYU"] = Icd.SiparisBlokBoyu,
+        ["SIP_AZAMI"] = Icd.SiparisAzami,
+        ["REG_SIPARIS_ID"] = Icd.SiparisId,
+        ["REG_SIPARIS_SKU_DURUM"] = Icd.SiparisSkuDurum,
+        ["REG_SIPARIS_ADIM_NEDEN"] = Icd.SiparisAdimNeden,
+        ["REG_SIPARIS_KM"] = Icd.SiparisKm,
+        ["REG_SIPARIS_URUN"] = Icd.SiparisUrun,
+        ["REG_SIPARIS_KARGO_HASAR"] = Icd.SiparisKargoHasar,
+        ["REG_SIPARIS_SURE_S"] = Icd.SiparisSureS,
+        ["REG_IN_URUN_TABAN"] = Icd.InUrunTaban,
+        ["REG_URUN_BLOK_BOYU"] = Icd.UrunBlokBoyu,
+        ["ENV_URUN_AZAMI"] = Icd.UrunAzami,
+        ["REG_URUN_ID"] = Icd.UrunId,
+        ["REG_URUN_SKU_DURUM"] = Icd.UrunSkuDurum,
+        ["REG_URUN_DUGUM"] = Icd.UrunDugum,
+        ["REG_URUN_BAYRAK_TUTAN"] = Icd.UrunBayrakTutan,
+        ["REG_IN_IS_TABAN"] = Icd.InIsTaban,
+        ["REG_IS_BLOK_BOYU"] = Icd.IsBlokBoyu,
+        ["IS_AZAMI"] = Icd.IsAzami,
+        ["REG_IS_ID"] = Icd.IsId,
+        ["REG_IS_TUR_DURUM"] = Icd.IsTurDurum,
+        ["REG_IS_SAHIP_ONCELIK"] = Icd.IsSahipOncelik,
+        ["REG_IS_SIPARIS"] = Icd.IsSiparis,
+        ["REG_IS_URUN"] = Icd.IsUrun,
+        ["REG_IS_YAS_S"] = Icd.IsYasS,
+        ["ENV_SKU_SAYISI"] = Skular.Sayi,
+        ["ENV_AGIR_KG"] = Skular.AgirKg,
         ["MB_TCP_PORT"] = Icd.TcpPort,
         ["MB_UNIT_ID"] = Icd.UnitId,
         ["MB_REG_OKUMA_AZAMI"] = Icd.RegOkumaAzami,
@@ -95,13 +174,34 @@ public partial class IcdUyumTestleri
         ["NET_TX_PORT_TELEMETRI"] = Icd.UdpTelemetriPortu,
         ["NET_TX_PORT_BUS"] = Icd.UdpBusPortu,
         ["NET_TX_PORT_LOG"] = Icd.UdpLogPortu,
-        ["HNG_IZGARA_KENAR"] = Icd.IzgaraKenar,
-        ["HNG_HUCRE_MM"] = Icd.HucreMm,
-        ["HNG_DEPO_ARALIGI_MM"] = Icd.DepoAraligiMm,
         ["HNG_DEPO_SAYISI"] = Icd.DepoSayisi,
+        // F4 haritasi (harita.h); metnin kendisi HaritaTestleri'nde
+        ["HRT_HUCRE_MM"] = Harita.HucreMm,
+        ["HRT_DEPO_KENAR"] = Harita.DepoKenar,
+        ["HRT_SUTUN"] = Harita.Sutun,
+        ["HRT_SATIR"] = Harita.Satir,
+        ["HRT_GSUTUN"] = Harita.GSutun,
+        ["HRT_GSATIR"] = Harita.GSatir,
+        ["HRT_YOK"] = Harita.Yok,
+        ["HRT_GECIT_AB_SAYISI"] = Harita.GecitAB.Length,
+        ["HRT_GECIT_BC_SAYISI"] = Harita.GecitBC.Length,
+        ["HRT_DIS"] = (long)HucreTuru.Dis,
+        ["HRT_KORIDOR"] = (long)HucreTuru.Koridor,
+        ["HRT_RAF"] = (long)HucreTuru.Raf,
+        ["HRT_SARJ"] = (long)HucreTuru.Sarj,
+        ["HRT_PARK"] = (long)HucreTuru.Park,
+        ["HRT_KONTROL"] = (long)HucreTuru.Kontrol,
+        ["HRT_IADE"] = (long)HucreTuru.Iade,
+        ["HRT_RAMPA"] = (long)HucreTuru.Rampa,
+        ["HRT_GIRIS"] = (long)HucreTuru.Giris,
+        ["HRT_TESLIM"] = (long)HucreTuru.Teslim,
+        ["HRT_BLOK"] = (long)HucreTuru.Blok,
     };
 
-    /// <summary>C enum onekleri ile C# enum'lari: HNG_ROBOT_GEZGIN = RobotTipi.Gezgin ...</summary>
+    /// <summary>
+    /// C enum onekleri ile C# enum'lari: HNG_ROBOT_GEZGIN = RobotTipi.Gezgin ...
+    /// Haric: tam ad, ya da '_' ile bitiyorsa o onekle baslayan her ad.
+    /// </summary>
     private static readonly (string Onek, Type Tur, string[] Haric)[] Enumlar =
     [
         ("HNG_ROBOT_", typeof(RobotTipi), ["HNG_ROBOT_TIP_SAYISI"]),
@@ -112,6 +212,18 @@ public partial class IcdUyumTestleri
         ("HNG_RESET_", typeof(ResetNedeni), []),
         ("HNG_LOG_", typeof(LogSeviyesi), []),
         ("HNG_TIP_", typeof(MesajTipi), []),
+        // F4
+        ("SIP_", typeof(SiparisDurumu), ["SIP_ADIM_", "SIP_NEDEN_", "SIP_AZAMI"]),
+        ("SIP_ADIM_", typeof(SiparisAdimi), []),
+        ("SIP_NEDEN_", typeof(SiparisNedeni), []),
+        ("URUN_", typeof(UrunDurumu), []),
+        ("ENV_B_", typeof(UrunBayragi), ["ENV_B_BOZUK"]),
+        ("IS_", typeof(IsDurumu), ["IS_TUR_", "IS_ONC_", "IS_SONUC_", "IS_YOK_ROBOT", "IS_AZAMI"]),
+        ("IS_TUR_", typeof(IsTuru), []),
+        ("IS_ONC_", typeof(IsOnceligi), []),
+        ("KARGO_", typeof(Kargo), []),
+        ("DSP_KOMUT_", typeof(SiparisKomutu), []),
+        ("DSP_SONUC_", typeof(KomutSonucu), []),
     ];
 
     private static Dictionary<string, long> cTanimlari = [];
@@ -131,6 +243,10 @@ public partial class IcdUyumTestleri
             "firmware/App/fleet/robot.h",
             "firmware/App/net/telemetri.h",
             "firmware/App/net/net_tx.h",
+            "firmware/App/fleet/harita.h",
+            "firmware/App/dispatch/dispatcher.h",
+            "firmware/App/dispatch/envanter.h",
+            "firmware/App/dispatch/is_tablosu.h",
         ];
         cTanimlari = [];
         foreach (string b in basliklar)
@@ -165,8 +281,10 @@ public partial class IcdUyumTestleri
     {
         foreach ((string onek, Type tur, string[] haric) in Enumlar)
         {
-            List<string> cAdlari = [.. cTanimlari.Keys.Where(k => k.StartsWith(onek, StringComparison.Ordinal) && !haric.Contains(k))];
-            string[] csAdlari = [.. Enum.GetNames(tur).Where(n => n != "Yok")];
+            List<string> cAdlari = [.. cTanimlari.Keys.Where(k => k.StartsWith(onek, StringComparison.Ordinal) && !Haric(k, haric))];
+            // "Yok" C'de karsiligi yoksa (HNG_CAP_ gibi) sayilmaz.
+            bool cdeYokVar = cAdlari.Contains(onek + "YOK");
+            string[] csAdlari = [.. Enum.GetNames(tur).Where(n => cdeYokVar || (n != "Yok"))];
             Assert.That(cAdlari, Has.Count.EqualTo(csAdlari.Length), $"{onek}* sayisi");
             foreach (string cAdi in cAdlari)
             {
@@ -178,6 +296,9 @@ public partial class IcdUyumTestleri
             }
         }
     }
+
+    private static bool Haric(string ad, string[] haric) =>
+        haric.Any(h => h.EndsWith('_') ? ad.StartsWith(h, StringComparison.Ordinal) : ad == h);
 }
 
 /// <summary>Depo kokunu (firmware/ klasorunun oldugu yer) bulur.</summary>

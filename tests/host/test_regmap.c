@@ -25,6 +25,8 @@ static robot_t ornek_robot(uint8_t k)
     r.fault_code = (uint8_t)k;
     r.job_id = (uint16_t)(1000U + k);
     r.job_epoch = (uint16_t)(7U + k);
+    r.pkg_id = (uint16_t)(30U + k);
+    r.hedef_dugum = (uint16_t)(0x0100U + k);
     return r;
 }
 
@@ -70,6 +72,10 @@ static void test_varsayilan_ayarlar(void)
     TEST_ASSERT_EQUAL_UINT8(0U, a.estop_istendi);
     TEST_ASSERT_EQUAL_UINT8(1U, a.telemetri_acik);
     TEST_ASSERT_EQUAL_UINT8(0U, a.log_akisi_acik);
+    TEST_ASSERT_EQUAL_UINT8(1U, a.otomatik_stok);
+    TEST_ASSERT_EQUAL_UINT8(0U, a.siparis_sku);
+    TEST_ASSERT_EQUAL_UINT16(REG_KM_VARSAYILAN, a.siparis_km);
+    TEST_ASSERT_EQUAL_UINT8(0U, a.komut);
     regmap_ayarlar_varsayilan(NULL);    /* cokmemeli */
 }
 
@@ -95,7 +101,7 @@ static void test_robot_blogu_kodlamasi(void)
     uint16_t const beklenen[REG_ROBOT_BLOK_BOYU] =
     {
         0x1202U, 0x0201U, 0x0102U, 0xABCDU, 0x0000U, 0x9C42U, 0xFFFFU, 0xF060U,
-        0x0000U, 0x1194U, 0x5202U, 1002U, 9U, 1234U, 0U, 0U
+        0x0000U, 0x1194U, 0x5202U, 1002U, 9U, 1234U, 32U, 0x0102U
     };
 
     regmap_robot_kodla(&r, 0xABCDU, 1234U, blok);
@@ -240,16 +246,209 @@ static void test_coil_oku_yaz(void)
     TEST_ASSERT_EQUAL_UINT8(0U, b[0]);
     TEST_ASSERT_EQUAL_UINT8(1U, b[1]);
     TEST_ASSERT_EQUAL_UINT8(1U, b[2]);
+    TEST_ASSERT_EQUAL_UINT8(1U, b[3]);              /* AUTO_RESTOCK acilista acik */
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_coil_yaz(&a, REG_COIL_LOG_STREAM_ENABLE, 0U));
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_coil_oku(&a, 2U, 1U, b));
     TEST_ASSERT_EQUAL_UINT8(0U, b[0]);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_coil_yaz(&a, REG_COIL_AUTO_RESTOCK, 0U));
+    TEST_ASSERT_EQUAL_UINT8(0U, a.otomatik_stok);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_coil_oku(&a, 2U, 2U, b));
+    TEST_ASSERT_EQUAL_UINT8(0U, b[1]);
 
     TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_coil_yaz(&a, 1U, 2U));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_coil_yaz(&a, REG_COIL_SAYISI, 1U));
-    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_coil_oku(&a, 2U, 2U, b));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_coil_oku(&a, 3U, 2U, b));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_coil_oku(&a, 0U, 0U, b));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_coil_oku(NULL, 0U, 1U, b));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_coil_yaz(NULL, 0U, 1U));
+}
+
+/* F4: siparis komutu 10-12, FC16 ile tek istekte. */
+static void test_siparis_komutu(void)
+{
+    uint16_t const komut[REG_HR_SIPARIS_SAYISI] = { 3U, 120U, DSP_KOMUT_SIPARIS };
+    uint16_t r[REG_HR_SIPARIS_SAYISI];
+    regmap_ayarlar_t once;
+
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_ORDER_SKU, REG_HR_SIPARIS_SAYISI, komut));
+    TEST_ASSERT_EQUAL_UINT8(3U, a.siparis_sku);
+    TEST_ASSERT_EQUAL_UINT16(120U, a.siparis_km);
+    TEST_ASSERT_EQUAL_UINT8(DSP_KOMUT_SIPARIS, a.komut);
+
+    /* COMMAND tek seferliktir: her zaman 0 okunur. */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_oku(&a, REG_HR_ORDER_SKU, REG_HR_SIPARIS_SAYISI, r));
+    TEST_ASSERT_EQUAL_UINT16(3U, r[0]);
+    TEST_ASSERT_EQUAL_UINT16(120U, r[1]);
+    TEST_ASSERT_EQUAL_UINT16(0U, r[2]);
+
+    /* Gecersiz degerler: hicbiri yazilmaz. */
+    once = a;
+    r[0] = ENV_SKU_SAYISI;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_SKU, 1U, r));
+    r[0] = 0U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_KM, 1U, r));
+    r[0] = DSP_KM_AZAMI + 1U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_KM, 1U, r));
+    r[0] = DSP_KOMUT_URUN_GETIR + 1U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_COMMAND, 1U, r));
+    r[0] = 1U;
+    r[1] = DSP_KM_AZAMI;
+    r[2] = 9U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_SKU, 3U, r));
+    TEST_ASSERT_EQUAL_MEMORY(&once, &a, sizeof(a));
+
+    /* Bloklar arasindaki bosluk ve sinirlar. */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 9U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 3U, 8U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 12U, 2U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, 13U, 1U, r));
+}
+
+/* F4 ozet / siparis / urun / is bloklari. */
+static void test_f4_bloklari(void)
+{
+    static is_tablosu_t t;
+    static urun_t urunler[ENV_URUN_AZAMI];
+    dsp_ozet_t o;
+    env_ozet_t e;
+    regmap_f4_ek_t ek;
+    uint16_t r[125];
+
+    (void)memset(&t, 0, sizeof(t));
+    (void)memset(urunler, 0, sizeof(urunler));
+    (void)memset(&o, 0, sizeof(o));
+    (void)memset(&e, 0, sizeof(e));
+    (void)memset(&ek, 0, sizeof(ek));
+
+    o.siparis_alinan = 7U;
+    o.siparis_teslim = 5U;
+    o.teslim_arda = 2U;
+    o.teslim_baska = 3U;
+    o.en_uzun_bekleme_ms = 61999U;
+    o.aktif_is = 9U;
+    o.bekleyen_is = 2U;
+    o.son_komut_sonucu = DSP_SONUC_DOLU;
+    o.otomatik_stok = 1U;
+    e.aktif = 20U;
+    e.tutarli = 1U;
+    e.mevcut[5] = 4U;
+    e.sayac.gelen = 25U;
+    ek.rampa_bos = 1U;
+    ek.sarj_bos[2] = 2U;
+    ek.rez_engellenen = 100000U;        /* doyar */
+
+    t.siparisler[3].id = 41U;
+    t.siparisler[3].sku = 2U;
+    t.siparisler[3].durum = SIP_TESLIM_EDILDI;
+    t.siparisler[3].adim = SIP_ADIM_BITTI;
+    t.siparisler[3].km = 70U;
+    t.siparisler[3].urun_id = 12U;
+    t.siparisler[3].kargo = KARGO_BASKA;
+    t.siparisler[3].hasar_sayisi = 1U;
+    t.siparisler[3].t_alindi_ms = 1000U;
+    t.siparisler[3].t_bitti_ms = 93500U;
+    t.siparisler[4].id = 42U;
+    t.siparisler[4].durum = SIP_HAZIRLANIYOR;
+    t.siparisler[4].t_alindi_ms = 5000U;
+
+    t.isler[10].id = 300U;
+    t.isler[10].tur = IS_TUR_TRANSFER;
+    t.isler[10].durum = IS_IN_PROGRESS;
+    t.isler[10].sahip = 0x1AU;
+    t.isler[10].oncelik = IS_ONC_NORMAL;
+    t.isler[10].siparis_id = 42U;
+    t.isler[10].urun_id = 12U;
+    t.isler[10].t_olusma_ms = 50000U;
+    t.isler[2].id = 301U;
+    t.isler[2].tur = IS_TUR_COUNT;
+    t.isler[2].durum = IS_PENDING;
+    t.isler[2].t_olusma_ms = 90000U;
+
+    urunler[0].id = 12U;
+    urunler[0].sku = 2U;
+    urunler[0].durum = URUN_TASINIYOR;
+    urunler[0].dugum = (dugum_t)HRT_YOK;
+    urunler[0].tutan = 0x1AU;
+    urunler[0].bayrak = (uint8_t)(ENV_B_BOZUK | ENV_B_PAKETLI);   /* gercek bozukluk gizli */
+    urunler[31].id = 13U;
+    urunler[31].durum = URUN_RAFTA;
+    urunler[31].dugum = 77U;
+    urunler[31].bayrak = (uint8_t)(ENV_B_BOZUK | ENV_B_BOZUK_BILINEN);
+
+    regmap_f4_kodla(&g, &o, &t, urunler, &e, &ek, 100000U);
+
+    /* sistem blogu: ACTIVE_JOBS / PENDING_JOBS */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_ACTIVE_JOBS, 2U, r));
+    TEST_ASSERT_EQUAL_UINT16(9U, r[0]);
+    TEST_ASSERT_EQUAL_UINT16(2U, r[1]);
+
+    /* ozet tek istekte */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_DSP_TABAN, REG_IN_DSP_BOYU, r));
+    TEST_ASSERT_EQUAL_UINT16(7U, r[REG_DSP_SIP_ALINAN]);
+    TEST_ASSERT_EQUAL_UINT16(5U, r[REG_DSP_SIP_TESLIM]);
+    TEST_ASSERT_EQUAL_UINT16(2U, r[REG_DSP_TESLIM_ARDA]);
+    TEST_ASSERT_EQUAL_UINT16(3U, r[REG_DSP_TESLIM_BASKA]);
+    TEST_ASSERT_EQUAL_UINT16(61U, r[REG_DSP_EN_UZUN_BEKLEME_S]);
+    TEST_ASSERT_EQUAL_UINT16(DSP_SONUC_DOLU, r[REG_DSP_SON_SONUC]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DSP_OTOMATIK_STOK]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DSP_RAMPA_BOS]);
+    TEST_ASSERT_EQUAL_UINT16(2U, r[REG_DSP_SARJ_BOS_A + 2U]);
+    TEST_ASSERT_EQUAL_UINT16(20U, r[REG_DSP_URUN_AKTIF]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DSP_ENV_TUTARLI]);
+    TEST_ASSERT_EQUAL_UINT16(25U, r[REG_DSP_URUN_GELEN]);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFU, r[REG_DSP_REZ_ENGELLENEN]);
+    TEST_ASSERT_EQUAL_UINT16(4U, r[REG_DSP_STOK + 5U]);
+
+    /* siparis tablosu tek istekte (112) */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_SIPARIS_TABAN, REG_IN_SIPARIS_BOYU, r));
+    TEST_ASSERT_EQUAL_UINT16(0U, r[0]);
+    TEST_ASSERT_EQUAL_UINT16(41U, r[(3U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_ID]);
+    TEST_ASSERT_EQUAL_HEX16(0x0204U, r[(3U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_SKU_DURUM]);
+    TEST_ASSERT_EQUAL_HEX16(0x0500U, r[(3U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_ADIM_NEDEN]);
+    TEST_ASSERT_EQUAL_UINT16(70U, r[(3U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_KM]);
+    TEST_ASSERT_EQUAL_UINT16(12U, r[(3U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_URUN]);
+    TEST_ASSERT_EQUAL_HEX16(0x0201U, r[(3U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_KARGO_HASAR]);
+    TEST_ASSERT_EQUAL_UINT16(92U, r[(3U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_SURE_S]);   /* bitti: toplam */
+    TEST_ASSERT_EQUAL_UINT16(95U, r[(4U * REG_SIPARIS_BLOK_BOYU) + REG_SIPARIS_SURE_S]);   /* suruyor */
+
+    /* urun tablosu iki istekte (64 + 64) */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_URUN_TABAN, 64U, r));
+    TEST_ASSERT_EQUAL_UINT16(12U, r[REG_URUN_ID]);
+    TEST_ASSERT_EQUAL_HEX16(0x0202U, r[REG_URUN_SKU_DURUM]);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFU, r[REG_URUN_DUGUM]);
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)((ENV_B_PAKETLI << 8U) | 0x1AU), r[REG_URUN_BAYRAK_TUTAN]);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_URUN_TABAN + 64U, 64U, r));
+    TEST_ASSERT_EQUAL_UINT16(13U, r[60U + REG_URUN_ID]);
+    TEST_ASSERT_EQUAL_UINT16(77U, r[60U + REG_URUN_DUGUM]);
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)(ENV_B_BOZUK_BILINEN << 8U), r[60U + REG_URUN_BAYRAK_TUTAN]);
+
+    /* is tablosu: sayi + bos olmayan isler tablo sirasiyla */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_IS_TABAN, 125U, r));
+    TEST_ASSERT_EQUAL_UINT16(2U, r[0]);
+    TEST_ASSERT_EQUAL_UINT16(301U, r[1U + REG_IS_ID]);
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)((IS_TUR_COUNT << 8U) | IS_PENDING), r[1U + REG_IS_TUR_DURUM]);
+    TEST_ASSERT_EQUAL_UINT16(10U, r[1U + REG_IS_YAS_S]);
+    TEST_ASSERT_EQUAL_UINT16(300U, r[7U + REG_IS_ID]);
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)((0x1AU << 8U) | IS_ONC_NORMAL), r[7U + REG_IS_SAHIP_ONCELIK]);
+    TEST_ASSERT_EQUAL_UINT16(42U, r[7U + REG_IS_SIPARIS]);
+    TEST_ASSERT_EQUAL_UINT16(12U, r[7U + REG_IS_URUN]);
+    TEST_ASSERT_EQUAL_UINT16(50U, r[7U + REG_IS_YAS_S]);
+    TEST_ASSERT_EQUAL_UINT16(0U, r[13U + REG_IS_ID]);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_IS_TABAN + 260U, 125U, r));
+
+    /* bloklar arasi bosluklar */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 599U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 648U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 640U, 20U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 762U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 928U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1199U, 2U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1585U, 1U, r));
+
+    /* kopya yoksa (NULL) blok sifirlanir */
+    regmap_f4_kodla(&g, NULL, NULL, NULL, NULL, NULL, 0U);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_IS_TABAN, 1U, r));
+    TEST_ASSERT_EQUAL_UINT16(0U, r[0]);
 }
 
 /* HNG-S-02: E-STOP sifresiz kurulur, kaldirmak kimlik dogrulama ister. */
@@ -307,6 +506,8 @@ int main(void)
     RUN_TEST(test_holding_yazimi_atomik);
     RUN_TEST(test_holding_adres_hatalari);
     RUN_TEST(test_coil_oku_yaz);
+    RUN_TEST(test_siparis_komutu);
+    RUN_TEST(test_f4_bloklari);
     RUN_TEST(test_estop_kilitlenir);
     RUN_TEST(test_discrete_inputlar);
     return UNITY_END();

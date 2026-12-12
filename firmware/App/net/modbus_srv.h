@@ -29,6 +29,8 @@ typedef struct
     uint32_t sistem_durumu;     /* HNG_SISTEM_*                             */
     uint32_t en_az_bos_heap;    /* FreeRTOS heap (64 KB) en dusuk bos, bayt */
     uint32_t filo_uretimi;      /* RNG_SEED yazilip filo yeniden uretildi   */
+    uint32_t filo_uretim_hatasi;/* gorevler durakta durmadi: uretilmedi     */
+    uint32_t komut;             /* CmdQueue'ya konan siparis komutu (F4)    */
 } modbus_durumu_t;
 
 extern modbus_durumu_t g_modbus;

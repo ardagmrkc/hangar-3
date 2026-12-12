@@ -18,7 +18,8 @@ public static class Icd
     public const int CoilEstopEngage = 0;
     public const int CoilTelemetryEnable = 1;
     public const int CoilLogStreamEnable = 2;
-    public const int CoilSayisi = 3;
+    public const int CoilAutoRestock = 3;
+    public const int CoilSayisi = 4;
 
     // Discrete input'lar (FC02)
     public const int DiEstopActive = 0;
@@ -61,6 +62,8 @@ public static class Icd
     public const int RobotJobId = 11;
     public const int RobotJobEpoch = 12;
     public const int RobotHbYasi = 13;
+    public const int RobotUrun = 14;     // tasinan urun (0 yok), F4
+    public const int RobotHedef = 15;    // gidilen dugum (0xFFFF yok), F4
 
     // Sonraki fazlarin bloklari (F2'de sifir okunur)
     public const int InFaultRecord = 400;
@@ -70,6 +73,83 @@ public static class Icd
     public const int InSecureResp = 2000;
     public const int InSecureRespBoyu = 72;
 
+    // F4 Dispatcher ozeti 600-647
+    public const int InDspTaban = 600;
+    public const int InDspBoyu = 48;
+    public const int DspSipAlinan = 0;
+    public const int DspSipTeslim = 1;
+    public const int DspSipBasarisiz = 2;
+    public const int DspSipRed = 3;
+    public const int DspTeslimArda = 4;
+    public const int DspTeslimBaska = 5;
+    public const int DspAktifSiparis = 6;
+    public const int DspAtama = 7;
+    public const int DspTekrar = 8;
+    public const int DspGonderimDusen = 9;
+    public const int DspAlarm = 10;
+    public const int DspGirisKomut = 11;
+    public const int DspGirisOto = 12;
+    public const int DspEnUzunBeklemeS = 13;
+    public const int DspKomutSayaci = 14;
+    public const int DspSonSiparis = 15;
+    public const int DspSonSonuc = 16;
+    public const int DspOtomatikStok = 17;
+    public const int DspKomutDusen = 18;
+    public const int DspRampaBos = 19;
+    public const int DspSarjBosA = 20;   // 20-22: A, B, C
+    public const int DspUrunAktif = 23;
+    public const int DspUrunRafta = 24;
+    public const int DspUrunTasinan = 25;
+    public const int DspUrunKontrolde = 26;
+    public const int DspUrunRampada = 27;
+    public const int DspUrunGiriste = 28;
+    public const int DspKDolu = 29;
+    public const int DspEnvTutarli = 30;
+    public const int DspUrunGelen = 31;
+    public const int DspUrunIade = 32;
+    public const int DspBozukBildirim = 33;
+    public const int DspKilitZamanAsimi = 34;
+    public const int DspKilitSiraIhlali = 35;
+    public const int DspKaynakRed = 36;
+    public const int DspFencingRed = 37;
+    public const int DspRezEngellenen = 38;
+    public const int DspStok = 40;       // 40-45: cesit basina verilebilir urun
+
+    // F4 siparis tablosu 650-761 (16 x 7)
+    public const int InSiparisTaban = 650;
+    public const int SiparisBlokBoyu = 7;
+    public const int SiparisAzami = 16;
+    public const int InSiparisBoyu = SiparisBlokBoyu * SiparisAzami;
+    public const int SiparisId = 0;
+    public const int SiparisSkuDurum = 1;
+    public const int SiparisAdimNeden = 2;
+    public const int SiparisKm = 3;
+    public const int SiparisUrun = 4;
+    public const int SiparisKargoHasar = 5;
+    public const int SiparisSureS = 6;
+
+    // F4 urun tablosu 800-927 (32 x 4)
+    public const int InUrunTaban = 800;
+    public const int UrunBlokBoyu = 4;
+    public const int UrunAzami = 32;
+    public const int InUrunBoyu = UrunBlokBoyu * UrunAzami;
+    public const int UrunId = 0;
+    public const int UrunSkuDurum = 1;
+    public const int UrunDugum = 2;
+    public const int UrunBayrakTutan = 3;
+
+    // F4 is tablosu 1200-1584: sayi + 64 x 6 (dolu isler basta, sikistirilmis)
+    public const int InIsTaban = 1200;
+    public const int IsBlokBoyu = 6;
+    public const int IsAzami = 64;
+    public const int InIsBoyu = 1 + (IsBlokBoyu * IsAzami);
+    public const int IsId = 0;
+    public const int IsTurDurum = 1;
+    public const int IsSahipOncelik = 2;
+    public const int IsSiparis = 3;
+    public const int IsUrun = 4;
+    public const int IsYasS = 5;
+
     // Holding register'lar (FC03 / FC06 / FC16)
     public const int HrTelemPeriodMs = 0;
     public const int HrLogLevel = 1;
@@ -78,6 +158,15 @@ public static class Icd
     public const int TelemPeriyotAsgari = 50;
     public const int TelemPeriyotAzami = 1000;
     public const int TelemPeriyotVarsayilan = 100;
+
+    // F4 siparis komutu: SKU, km, COMMAND tek FC16 ile yazilir (COMMAND hep 0 okunur)
+    public const int HrOrderSku = 10;
+    public const int HrOrderKm = 11;
+    public const int HrCommand = 12;
+    public const int HrSiparisSayisi = 3;
+    public const int KmVarsayilan = 10;
+    public const int KmAzami = 2000;
+    public const int ArdaKargoKmAzami = 50;
 
     // UDP portlari (F3, firmware/App/net/net_tx.h). Kart telemetriyi PC'ye
     // (192.168.10.1:5001), otobus aynasini yayina (192.168.10.255:5002) yollar.
@@ -107,12 +196,8 @@ public static class Icd
     // TELEMETRY yuku: robot basina 26 bayt (firmware/App/net/telemetri.h)
     public const int TelemetriKaydiBoyu = 26;
 
-    // Dunya (firmware/App/fleet/robot.h): mm, depo 6 x 6 hucre, A/B/C yan yana
-    public const int IzgaraKenar = 6;
-    public const int HucreMm = 4000;
-    public const int DepoAraligiMm = 40000;
+    // Dunya: uc bitisik depo (A/B/C); harita ayrintisi Harita.cs'de
     public const int DepoSayisi = 3;
-    public const int KoridorYMm = -4000;     // depolar arasi transfer koridoru
 
     // Modbus exception kodlari
     public const byte HataFonksiyon = 0x01;
@@ -131,4 +216,28 @@ public static class Icd
         (InRobotTaban + RegOkumaAzami, RegOkumaAzami),
         (InRobotTaban + (2 * RegOkumaAzami), InRobotBoyu - (2 * RegOkumaAzami)),
     ];
+
+    /// <summary>
+    /// F4 urun tablosunun iki okumasi (64 + 64). Ozet (48) ve siparisler (112)
+    /// birer istekte; is tablosu once sayi + ilk 124 register, sonra yalnizca
+    /// dolu islerin kalani (IsOkumalari). Toplam 2 Hz'de 5-8 istek.
+    /// </summary>
+    public static readonly (int Adres, int Adet)[] UrunOkumalari =
+    [
+        (InUrunTaban, InUrunBoyu / 2),
+        (InUrunTaban + (InUrunBoyu / 2), InUrunBoyu / 2),
+    ];
+
+    /// <summary>
+    /// 'adet' dolu isin tamamini okumak icin ilk istekten (InIsTaban, 125)
+    /// SONRA gereken istekler; 20 ise kadar ek istek gerekmez.
+    /// </summary>
+    public static IEnumerable<(int Adres, int Adet)> IsOkumalari(int adet)
+    {
+        int gereken = 1 + (Math.Clamp(adet, 0, IsAzami) * IsBlokBoyu);
+        for (int ofset = RegOkumaAzami; ofset < gereken; ofset += RegOkumaAzami)
+        {
+            yield return (InIsTaban + ofset, Math.Min(RegOkumaAzami, gereken - ofset));
+        }
+    }
 }

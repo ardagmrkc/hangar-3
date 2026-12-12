@@ -46,7 +46,7 @@ public class WorkerTestleri
     }
 
     [Test]
-    public void Iki_saniyede_5_Hz_ve_1_Hz_okuma_plani()
+    public void Iki_saniyede_5_Hz_1_Hz_ve_2_Hz_okuma_plani()
     {
         Calistir(0, 1990);
 
@@ -58,12 +58,18 @@ public class WorkerTestleri
         Assert.That(Say("FC04 350 6"), Is.EqualTo(10));
         // 2 yavas tur (100, 1100: hizli turlardan 100 ms kaydirilmis)
         Assert.That(Say("FC03 0 4"), Is.EqualTo(2));
-        Assert.That(Say("FC01 0 3"), Is.EqualTo(2));
+        Assert.That(Say("FC01 0 4"), Is.EqualTo(2));
         Assert.That(Say("FC02 0 4"), Is.EqualTo(2));
         Assert.That(Say("FC04 400 32"), Is.EqualTo(2));
         Assert.That(Say("FC04 500 60"), Is.EqualTo(2));
-        // Saniyede ~25 istek: kartin 100/s sinirinin cok altinda
-        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 10));
+        // 4 F4 turu (150, 650, 1150, 1650): ozet, siparisler, urunler (2), isler
+        Assert.That(Say("FC04 600 48"), Is.EqualTo(4));
+        Assert.That(Say("FC04 650 112"), Is.EqualTo(4));
+        Assert.That(Say("FC04 800 64"), Is.EqualTo(4));
+        Assert.That(Say("FC04 864 64"), Is.EqualTo(4));
+        Assert.That(Say("FC04 1200 125"), Is.EqualTo(4));
+        // Saniyede ~35 istek: kartin 100/s sinirinin cok altinda
+        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 10 + 20));
         Assert.That(Son.IstekSayisi, Is.EqualTo(sahte.Istekler.Count));
     }
 
@@ -158,7 +164,7 @@ public class WorkerTestleri
         Assert.That(await sonuc, Is.Null);
         Assert.That(sahte.Istekler[once], Is.EqualTo("FC05 0 True"));
         // Ardindan yalnizca etkilenenler: sistem blogu, coil'ler, discrete input'lar
-        Assert.That(sahte.Istekler.Skip(once + 1), Is.EqualTo(new[] { "FC04 0 22", "FC01 0 3", "FC02 0 4" }));
+        Assert.That(sahte.Istekler.Skip(once + 1), Is.EqualTo(new[] { "FC04 0 22", "FC01 0 4", "FC02 0 4" }));
         Assert.That(Son.Sistem!.Durum, Is.EqualTo(SistemDurumu.Estop));
         Assert.That(Son.DiscreteGirisler![Icd.DiEstopActive], Is.True);
 
@@ -179,6 +185,60 @@ public class WorkerTestleri
         Assert.That(sahte.Istekler.TakeLast(2), Is.EqualTo(new[] { "FC16 0 4", "FC03 0 4" }));
         Assert.That(sahte.Holding, Is.EqualTo(new ushort[] { 250, 3, 0xCAFE, 0xF00D }));
         Assert.That(Son.Ayarlar, Is.EqualTo(new ushort[] { 250, 3, 0xCAFE, 0xF00D }));
+    }
+
+    [Test]
+    public async Task Siparis_komutu_HR_10_12_tek_FC16_ve_ardindan_ozet_okunur()
+    {
+        w.Tur(0);
+        Task<string?> sonuc = w.Calistir(new DispatcherKomutu(SiparisKomutu.Siparis, 3, 120));
+        int once = sahte.Istekler.Count;
+        w.Tur(10);
+
+        Assert.That(await sonuc, Is.Null);
+        Assert.That(sahte.Istekler.Skip(once), Is.EqualTo(new[] { "FC16 10 3", "FC04 600 48" }));
+        Assert.That(sahte.SiparisYazmalari.Single(), Is.EqualTo(new ushort[] { 3, 120, 1 }));
+        Assert.That(Son.Ozet!.KomutSayaci, Is.EqualTo(1));
+        Assert.That(Son.Ozet.SonSonuc, Is.EqualTo(KomutSonucu.Tamam));
+    }
+
+    [Test]
+    public void F4_tablolari_cozulur_is_tablosu_dolu_is_kadar_okunur()
+    {
+        int s = Icd.InSiparisTaban + Icd.SiparisBlokBoyu;      // ikinci slot
+        sahte.Input[s + Icd.SiparisId] = 4;
+        sahte.Input[s + Icd.SiparisSkuDurum] = (1 << 8) | (ushort)SiparisDurumu.TeslimEdildi;
+        int u = Icd.InUrunTaban + (20 * Icd.UrunBlokBoyu);   // ikinci okumadaki slot
+        sahte.Input[u + Icd.UrunId] = 12;
+        sahte.Input[u + Icd.UrunDugum] = Harita.Dugum(15, 5);
+        sahte.Input[Icd.InIsTaban] = 25;
+        for (int i = 0; i < 25; i++)
+        {
+            sahte.Input[Icd.InIsTaban + 1 + (i * Icd.IsBlokBoyu) + Icd.IsId] = (ushort)(i + 1);
+        }
+
+        Calistir(0, 150);
+
+        Assert.That(sahte.Istekler, Does.Contain("FC04 1325 26"), "21-25. isler: 1 + 25 x 6 = 151 register");
+        Assert.That(Son.Siparisler.Single().Durum, Is.EqualTo(SiparisDurumu.TeslimEdildi));
+        Assert.That(Son.Urunler.Single().Dugum, Is.EqualTo(Harita.Dugum(15, 5)));
+        Assert.That(Son.Isler, Has.Count.EqualTo(25));
+        Assert.That(Son.Isler[24].Id, Is.EqualTo(25));
+    }
+
+    [Test]
+    public void Urun_okumasinin_biri_reddedilirse_eski_urun_tablosu_kalir()
+    {
+        sahte.Input[Icd.InUrunTaban + Icd.UrunId] = 1;
+        Calistir(0, 150);
+        Assert.That(Son.Urunler, Has.Count.EqualTo(1));
+
+        sahte.Input[Icd.InUrunTaban + Icd.UrunBlokBoyu + Icd.UrunId] = 2;
+        sahte.Hata = k => k == "FC04 864 64" ? new ModbusIstisnasi(0x04, Icd.HataMesgul) : null;
+        Calistir(160, 650);
+
+        Assert.That(Son.Urunler, Has.Count.EqualTo(1), "yarim tablo gosterilmez");
+        Assert.That(Son.Durum, Is.EqualTo(BaglantiDurumu.Bagli));
     }
 
     [Test]

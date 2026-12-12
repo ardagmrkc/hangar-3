@@ -72,7 +72,9 @@ public class KartTestleri
             Assert.That(r[k].EtkinYetenekler & ~r[k].Yetenekler, Is.EqualTo(Yetenek.Yok));
         }
         Assert.That(alan.Skip(n * Icd.RobotBlokBoyu).All(v => v == 0), Is.True, "filo disi bloklar sifir olmali");
-        Assert.That(r.Select(x => x.Depo).Distinct().Count(), Is.EqualTo(3));
+        // F4: YUKLEYICI'ler TESLIM yuvalarinda (C deposu), KONTROL istasyonunda.
+        Assert.That(r.Where(x => x.Tip == RobotTipi.Yukleyici).Select(x => (int)x.Depo), Is.All.EqualTo(2));
+        Assert.That(r.Count(x => x.Tip == RobotTipi.Kontrol), Is.EqualTo(1));
     }
 
     [Test]
@@ -126,7 +128,8 @@ public class KartTestleri
         TestContext.Out.WriteLine($"2 s'de {a.IstekSayisi - once} istek, RTT {a.SonGecikmeMs:F2} ms, istisna {a.IstisnaSayisi}");
         Assert.That(a.Durum, Is.EqualTo(BaglantiDurumu.Bagli));
         Assert.That(a.IstisnaSayisi, Is.Zero);
-        Assert.That(a.IstekSayisi - once, Is.InRange(40, 60));
+        // 5 Hz x 4 + 1 Hz x 5 + 2 Hz x (5..8) = 35-41 istek/s
+        Assert.That(a.IstekSayisi - once, Is.InRange(60, 90));
     }
 
     [Test]

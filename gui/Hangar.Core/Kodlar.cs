@@ -94,6 +94,151 @@ public enum LogSeviyesi : ushort
     Debug = 3,
 }
 
+// F4: siparisler, urunler, isler (firmware/App/dispatch/*.h).
+
+/// <summary>Siparis durumu (is_tablosu.h SIP_*).</summary>
+public enum SiparisDurumu : byte
+{
+    Bos = 0,
+    Alindi = 1,
+    StokBekliyor = 2,
+    Hazirlaniyor = 3,
+    TeslimEdildi = 4,
+    Basarisiz = 5,
+}
+
+/// <summary>Siparisin karar agacindaki adimi (SIP_ADIM_*).</summary>
+public enum SiparisAdimi : byte
+{
+    Sec = 0,
+    Pick = 1,
+    Inspect = 2,
+    Transfer = 3,
+    Load = 4,
+    Bitti = 5,
+}
+
+/// <summary>Basarisizlik nedeni (SIP_NEDEN_*).</summary>
+public enum SiparisNedeni : byte
+{
+    Yok = 0,
+    StokYok = 1,
+    ZamanAsimi = 2,
+    Deneme = 3,
+}
+
+/// <summary>Urun durumu (envanter.h URUN_*).</summary>
+public enum UrunDurumu : byte
+{
+    Yok = 0,
+    Rafta = 1,
+    Tasiniyor = 2,
+    Kontrolde = 3,
+    Rampada = 4,
+    Giriste = 5,
+}
+
+/// <summary>Arayuze giden urun bayraklari (ENV_B_*; gercek bozukluk gizlidir).</summary>
+[Flags]
+public enum UrunBayragi : byte
+{
+    Yok = 0,
+    BozukBilinen = 0x02,
+    Paketli = 0x04,
+}
+
+/// <summary>Is turu (is_tablosu.h IS_TUR_*).</summary>
+public enum IsTuru : byte
+{
+    Pick = 1,
+    Inspect = 2,
+    Transfer = 3,
+    Load = 4,
+    Count = 5,
+    Rescue = 6,
+    Charge = 7,
+    Evac = 8,
+    Iade = 9,
+    Yerlestir = 10,
+}
+
+/// <summary>Is durumu (IS_*).</summary>
+public enum IsDurumu : byte
+{
+    Bos = 0,
+    Pending = 1,
+    Assigned = 2,
+    InProgress = 3,
+    Suspended = 4,
+    Done = 5,
+    Failed = 6,
+}
+
+/// <summary>Is onceligi (IS_ONC_*): 0 en acil.</summary>
+public enum IsOnceligi : byte
+{
+    Tahliye = 0,
+    Hazmat = 1,
+    Normal = 2,
+    Sayim = 3,
+}
+
+/// <summary>Teslim eden kargo (envanter.h KARGO_*).</summary>
+public enum Kargo : byte
+{
+    Yok = 0,
+    Arda = 1,
+    Baska = 2,
+}
+
+/// <summary>COMMAND (HR 12) degerleri (dispatcher.h DSP_KOMUT_*).</summary>
+public enum SiparisKomutu : ushort
+{
+    Siparis = 1,
+    UrunGetir = 2,
+}
+
+/// <summary>Dispatcher'in son komut sonucu (DSP_SONUC_*).</summary>
+public enum KomutSonucu : ushort
+{
+    Yok = 0,
+    Tamam = 1,
+    Dolu = 2,
+    Gecersiz = 3,
+}
+
+/// <summary>Urun cesitleri (envanter.c skular): agirlik ve tehlike.</summary>
+public static class Skular
+{
+    public const int Sayi = 6;
+    public const int AgirKg = 25;   // bundan agir: HEAVY ister (AGIR robot)
+
+    public static readonly (string Ad, int AgirlikKg, bool Tehlikeli)[] Tablo =
+    [
+        ("Elektronik", 5, false),
+        ("Gıda", 12, false),
+        ("Kimyasal", 15, true),
+        ("Makine parçası", 40, false),
+        ("Tekstil", 3, false),
+        ("Yedek parça", 20, false),
+    ];
+
+    public static string Ad(int sku) =>
+        (sku >= 0) && (sku < Tablo.Length) ? $"{sku} {Tablo[sku].Ad}" : $"? ({sku})";
+
+    /// <summary>"40 kg, ağır" gibi kisa aciklama.</summary>
+    public static string Aciklama(int sku)
+    {
+        if ((sku < 0) || (sku >= Tablo.Length))
+        {
+            return "-";
+        }
+        (string _, int kg, bool tehlikeli) = Tablo[sku];
+        string ek = tehlikeli ? ", tehlikeli (HAZMAT)" : kg > AgirKg ? ", ağır (AGIR robot)" : string.Empty;
+        return $"{kg} kg{ek}";
+    }
+}
+
 /// <summary>Kodlarin ekranda gosterilen adlari.</summary>
 public static class Adlar
 {
@@ -108,6 +253,23 @@ public static class Adlar
     private static readonly string[] Resetler = ["POR", "PIN", "IWDG", "SW", "FAULT"];
     private static readonly string[] Depolar = ["A", "B", "C"];
 
+    private static readonly string[] SiparisDurumlari =
+        ["-", "ALINDI", "STOK BEKLİYOR", "HAZIRLANIYOR", "TESLİM EDİLDİ", "BAŞARISIZ"];
+
+    private static readonly string[] SiparisAdimlari = ["ürün seçimi", "PICK", "INSPECT", "TRANSFER", "LOAD", "bitti"];
+    private static readonly string[] SiparisNedenleri = ["-", "stok yok", "zaman aşımı", "iş tekrar tekrar başarısız"];
+    private static readonly string[] UrunDurumlari = ["-", "rafta", "taşınıyor", "kontrolde", "rampada", "girişte"];
+
+    private static readonly string[] IsTurleri =
+        ["?", "PICK", "INSPECT", "TRANSFER", "LOAD", "COUNT", "RESCUE", "CHARGE", "EVAC", "İADE", "YERLEŞTİR"];
+
+    private static readonly string[] IsDurumlari =
+        ["-", "BEKLİYOR", "ATANDI", "SÜRÜYOR", "ASKIDA", "BİTTİ", "BAŞARISIZ"];
+
+    private static readonly string[] Oncelikler = ["0 tahliye", "1 hazmat", "2 normal", "3 sayım"];
+    private static readonly string[] Kargolar = ["-", "ArdaKargo", "Başka kargo"];
+    private static readonly string[] KomutSonuclari = ["-", "kabul edildi", "tablo / kapı dolu", "geçersiz"];
+
     private static string Bul(string[] tablo, int kod) =>
         (kod >= 0) && (kod < tablo.Length) ? tablo[kod] : $"? ({kod})";
 
@@ -117,6 +279,19 @@ public static class Adlar
     public static string Mod(DepoModu m) => Bul(Modlar, (int)m);
     public static string Reset(ResetNedeni r) => Bul(Resetler, (int)r);
     public static string Depo(byte d) => Bul(Depolar, d);
+    public static string Siparis(SiparisDurumu d) => Bul(SiparisDurumlari, (int)d);
+    public static string Adim(SiparisAdimi a) => Bul(SiparisAdimlari, (int)a);
+    public static string Neden(SiparisNedeni n) => Bul(SiparisNedenleri, (int)n);
+    public static string Urun(UrunDurumu d) => Bul(UrunDurumlari, (int)d);
+    public static string IsTurAdi(IsTuru t) => Bul(IsTurleri, (int)t);
+    public static string IsDurumAdi(IsDurumu d) => Bul(IsDurumlari, (int)d);
+    public static string Oncelik(IsOnceligi o) => Bul(Oncelikler, (int)o);
+    public static string KargoAdi(Kargo k) => Bul(Kargolar, (int)k);
+    public static string Sonuc(KomutSonucu s) => Bul(KomutSonuclari, (int)s);
+
+    /// <summary>Hucre: "(24, 0)"; yoksa "-".</summary>
+    public static string Hucre(ushort dugum) =>
+        Harita.Gecerli(dugum) ? $"({Harita.SutunNo(dugum)}, {Harita.SatirNo(dugum)})" : "-";
 
     /// <summary>Yetenek bitlerini "MOVE|SCAN|DETECT" bicimine cevirir.</summary>
     public static string Yetenekler(Yetenek y)

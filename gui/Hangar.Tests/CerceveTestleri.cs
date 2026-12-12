@@ -118,6 +118,49 @@ public class CerceveTestleri
     }
 
     [Test]
+    public void Dinleyici_yalnizca_secilen_kaynaktan_kabul_eder()
+    {
+        using UdpDinleyici d = new(0, 0, IPAddress.Loopback);
+        byte[] Tlm(ushort sira) => CerceveCozucu.Kodla(MesajTipi.Telemetry, 1, 0, sira, AltinKayit);
+        IPAddress kart = IPAddress.Parse("192.168.10.2");
+        d.KaynakSec(kart);
+
+        // Ayni PC'deki modbus_sim (127.0.0.1) karta karismaz.
+        d.Isle(Tlm(1), true, IPAddress.Loopback);
+        d.Isle(CerceveCozucu.Kodla(MesajTipi.Heartbeat, 0x13, 1, 0, [2, 87, 0, 0]), false, IPAddress.Loopback);
+        UdpAnlik a = d.Anlik();
+        Assert.That(a.TelemetriSayisi + a.BusSayisi, Is.Zero);
+        Assert.That(a.Robotlar, Is.Empty);
+        Assert.That(a.YabanciPaket, Is.EqualTo(2));
+        Assert.That(a.SonYabanciKaynak, Is.EqualTo("127.0.0.1"));
+        Assert.That(a.SonYabanciYasiMs, Is.LessThan(1000));
+        Assert.That(a.BeklenenKaynak, Is.EqualTo("192.168.10.2"));
+
+        // Karttan gelen (IPv4-mapped bicimde de) kabul edilir.
+        d.Isle(Tlm(50), true, kart);
+        d.Isle(Tlm(51), true, IPAddress.Parse("::ffff:192.168.10.2"));
+        a = d.Anlik();
+        Assert.That(a.TelemetriSayisi, Is.EqualTo(2));
+        Assert.That(a.Robotlar, Has.Count.EqualTo(1));
+        Assert.That(a.SiraBoslugu, Is.Zero);
+
+        // Kaynak degisince eski robotlar ve sira takibi silinir.
+        d.KaynakSec(IPAddress.Loopback);
+        a = d.Anlik();
+        Assert.That(a.Robotlar, Is.Empty);
+        Assert.That(a.YabanciPaket, Is.Zero);
+        Assert.That(a.SonTelemetriYasiMs, Is.EqualTo(double.PositiveInfinity));
+        d.Isle(Tlm(7), true, IPAddress.Loopback);
+        Assert.That(d.Anlik().SiraBoslugu, Is.Zero, "yeni kaynagin ilk sirasi bosluk sayilmaz");
+
+        // null: herkes kabul (gonderen verilmezse de denetim yok)
+        d.KaynakSec(null);
+        d.Isle(Tlm(8), true, kart);
+        d.Isle(Tlm(9), true);
+        Assert.That(d.Anlik().TelemetriSayisi, Is.EqualTo(5));
+    }
+
+    [Test]
     public async Task Dinleyici_gercek_soketten_alir_ve_tutulan_portu_bildirir()
     {
         int tlm = BosUdpPort();
@@ -128,6 +171,13 @@ public class CerceveTestleri
         gonderen.Send(CerceveCozucu.Kodla(MesajTipi.Telemetry, 1, 0, 1, AltinKayit), new IPEndPoint(IPAddress.Loopback, tlm));
         gonderen.Send(DokumanEstop, new IPEndPoint(IPAddress.Loopback, bus));
         await SimulatorTestleri.BekleAsync(() => d.Anlik().TelemetriSayisi == 1 && d.Anlik().EstopSayisi == 1);
+
+        // Soketten gelen paketin gonderen adresi de denetlenir.
+        d.KaynakSec(IPAddress.Parse("192.0.2.1"));
+        gonderen.Send(CerceveCozucu.Kodla(MesajTipi.Telemetry, 1, 0, 2, AltinKayit), new IPEndPoint(IPAddress.Loopback, tlm));
+        await SimulatorTestleri.BekleAsync(() => d.Anlik().YabanciPaket == 1);
+        Assert.That(d.Anlik().TelemetriSayisi, Is.EqualTo(1));
+        Assert.That(d.Anlik().SonYabanciKaynak, Is.EqualTo("127.0.0.1"));
 
         using UdpDinleyici ikinci = new(tlm, bus, IPAddress.Loopback);
         ikinci.Baslat();

@@ -99,3 +99,95 @@ void bus_estop_hazirla(bus_mesaj_t *m, uint16_t sira)
         m->yuk[0] = BUS_ESTOP_GLOBAL;
     }
 }
+
+void bus_mesaj_baslat(bus_mesaj_t *m, uint8_t tip, uint8_t kaynak, uint8_t hedef,
+                      uint16_t sira)
+{
+    if (m != NULL)
+    {
+        (void)memset(m, 0, sizeof(*m));
+        m->tip = tip;
+        m->kaynak = kaynak;
+        m->hedef = hedef;
+        m->sira = sira;
+    }
+}
+
+void bus_ekle8(bus_mesaj_t *m, uint8_t deger)
+{
+    if ((m != NULL) && (m->yuk_boyu < BUS_YUK_AZAMI))
+    {
+        m->yuk[m->yuk_boyu] = deger;
+        m->yuk_boyu++;
+    }
+}
+
+void bus_ekle16(bus_mesaj_t *m, uint16_t deger)
+{
+    if ((m != NULL) && ((m->yuk_boyu + 2U) <= BUS_YUK_AZAMI))
+    {
+        m->yuk[m->yuk_boyu] = (uint8_t)(deger >> 8U);
+        m->yuk[m->yuk_boyu + 1U] = (uint8_t)(deger & 0xFFU);
+        m->yuk_boyu = (uint16_t)(m->yuk_boyu + 2U);
+    }
+}
+
+uint8_t bus_oku8(const bus_mesaj_t *m, uint16_t ofs)
+{
+    return ((m != NULL) && (ofs < m->yuk_boyu) && (ofs < BUS_YUK_AZAMI)) ? m->yuk[ofs] : 0U;
+}
+
+uint16_t bus_oku16(const bus_mesaj_t *m, uint16_t ofs)
+{
+    uint16_t d = 0U;
+
+    if ((m != NULL) && (((uint32_t)ofs + 2U) <= m->yuk_boyu) && (((uint32_t)ofs + 2U) <= BUS_YUK_AZAMI))
+    {
+        d = (uint16_t)(((uint16_t)m->yuk[ofs] << 8U) | (uint16_t)m->yuk[ofs + 1U]);
+    }
+    return d;
+}
+
+void bus_gorev_kodla(bus_mesaj_t *m, uint8_t robot, uint16_t sira, const bus_gorev_t *g)
+{
+    if ((m != NULL) && (g != NULL))
+    {
+        bus_mesaj_baslat(m, HNG_TIP_TASK_ASSIGN, HNG_DUGUM_STM32, robot, sira);
+        bus_ekle16(m, g->is_id);
+        bus_ekle16(m, g->epoch);
+        bus_ekle8(m, g->tur);
+        bus_ekle8(m, g->oncelik);
+        bus_ekle16(m, g->urun);
+        bus_ekle16(m, g->kaynak);
+        bus_ekle16(m, g->hedef);
+        bus_ekle16(m, (uint16_t)g->kaynak_z);
+        bus_ekle16(m, (uint16_t)g->hedef_z);
+        bus_ekle16(m, g->siparis);
+        bus_ekle16(m, g->req_caps);
+        bus_ekle16(m, g->km);
+    }
+}
+
+uint32_t bus_gorev_coz(const bus_mesaj_t *m, bus_gorev_t *g)
+{
+    uint32_t gecerli = 0U;
+
+    if ((m != NULL) && (g != NULL) && (m->tip == HNG_TIP_TASK_ASSIGN) &&
+        (m->yuk_boyu == BUS_GOREV_YUK_BOYU))
+    {
+        g->is_id = bus_oku16(m, 0U);
+        g->epoch = bus_oku16(m, 2U);
+        g->tur = bus_oku8(m, 4U);
+        g->oncelik = bus_oku8(m, 5U);
+        g->urun = bus_oku16(m, 6U);
+        g->kaynak = bus_oku16(m, 8U);
+        g->hedef = bus_oku16(m, 10U);
+        g->kaynak_z = (int16_t)bus_oku16(m, 12U);
+        g->hedef_z = (int16_t)bus_oku16(m, 14U);
+        g->siparis = bus_oku16(m, 16U);
+        g->req_caps = bus_oku16(m, 18U);
+        g->km = bus_oku16(m, 20U);
+        gecerli = 1U;
+    }
+    return gecerli;
+}

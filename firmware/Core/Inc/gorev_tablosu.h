@@ -6,7 +6,7 @@
  * configMAX_PRIORITIES = 13 -> 0..12). Yigin boyutlari KELIME (word)
  * cinsindendir; xTaskCreateStatic bayt degil kelime ister.
  *
- * Faz durumu: yalnizca isaretli (*) gorevler var (F0 - F3); digerleri
+ * Faz durumu: yalnizca isaretli (*) gorevler var (F0 - F4); digerleri
  * ilgili fazda eklenecek, degerler simdiden burada sabit.
  *
  *   Onc. Gorev           Faz  Not
@@ -18,7 +18,7 @@
  *    7   BusRouter   (*)  F3  robot otobusu, 5002 aynasi
  *    6   NetTx       (*)  F3  tek UDP soket sahibi
  *    6   UdpEcho     (*)  F0  gecici test araci, yalnizca debug derlemesi
- *    5   Dispatcher       F4
+ *    5   Dispatcher  (*)  F4  siparisler, is atama, 50 ms + CmdQueue
  *    4   Robot x16   (*)  F3  50 ms kinematik + inbox
  *    3   WdgMgr           F5
  *    2   Logger           F5
@@ -55,6 +55,7 @@
 #define YIGIN_MODBUS            1024U   /* dokuman: 1024 (Modbus TCP + GCM) */
 #define YIGIN_BUSROUTER         384U
 #define YIGIN_NETTX             768U
+#define YIGIN_DISPATCHER        768U    /* dokuman: 768 */
 #define YIGIN_ROBOT             384U    /* her robot; 16 x 1,5 KB */
 #define YIGIN_UDP_ECHO          512U
 #define YIGIN_NEFES             256U

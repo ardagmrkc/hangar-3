@@ -6,12 +6,18 @@
 #include "FreeRTOS_IP.h"        /* xApplicationGetRandomNumber */
 #include "filo.h"
 #include "fleet_gen.h"
+#include "dispatcher.h"         /* dispatcher_dunya_kur: paylasilan tablolar */
+#include "kilit.h"
 
 #include <string.h>
 
 #define RNG_DENEME_AZAMI    16U
 #define HB_YASI_AZAMI       0xFFFFU
 #define TUR_AZAMI           4U      /* filo_kopyala: nesil degisirse tekrar */
+#define DURAK_YOKLAMA_MS    2U
+#define DURAK_HEPSI         ((1UL << FILO_KATILIMCI_SAYISI) - 1UL)
+
+_Static_assert(FILO_KATILIMCI_SAYISI <= 32U, "durak maskesi 32 bit");
 
 /* Robot tablosu kucuk (16 x 40 bayt); DTCM'de. */
 static robot_t      robotlar[HNG_AZAMI_ROBOT];
@@ -19,6 +25,11 @@ static uint8_t      robot_sayisi;
 static uint32_t     kullanilan_tohum;
 static uint32_t     nesil;
 static TickType_t   son_hb[HNG_AZAMI_ROBOT];
+
+/* Durak (filo yenileme bariyeri): ModbusSrv istegi kurar, katilimcilar
+ * adimlarinin arasinda kendi bitlerini isaretler. */
+static volatile uint32_t durak_istegi;
+static volatile uint32_t durakta;
 
 /* Yeni filo burada uretilir, sonra tek kritik bolumde tabloya kopyalanir
  * (uretim kritik bolumun disinda kalsin). Yalnizca ModbusSrv kullanir. */
@@ -45,8 +56,11 @@ void filo_baslat(uint32_t tohum)
     uint32_t const t = tohum_coz(tohum);
     uint8_t k;
 
-    /* Zamanlayicidan once: baska gorev yok, kritik bolum gerekmez. */
+    /* Zamanlayicidan once: baska gorev yok, kritik bolum gerekmez.
+     * Paylasilan tablolar (harita, rezervasyon, semaforlar, envanter, is
+     * tablosu) robot kayitlarindan once kurulur; kilit_baslat'tan sonra. */
     kullanilan_tohum = t;
+    dispatcher_dunya_kur(t);
     robot_sayisi = filo_uret(t, robotlar);
     nesil = 1U;
     for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
@@ -55,27 +69,74 @@ void filo_baslat(uint32_t tohum)
     }
 }
 
-void filo_yeniden_uret(uint32_t tohum)
+uint32_t filo_yeniden_uret(uint32_t tohum)
 {
     uint32_t const t = tohum_coz(tohum);
     uint8_t const adet = filo_uret(t, uretim);
-    TickType_t const simdi = xTaskGetTickCount();
+    TickType_t const bas = xTaskGetTickCount();
+    uint32_t hepsi = 0U;
     uint8_t k;
 
     taskENTER_CRITICAL();
-    (void)memcpy(robotlar, uretim, sizeof(robotlar));
-    robot_sayisi = adet;
-    kullanilan_tohum = t;
-    nesil++;
-    if (nesil == 0U)
-    {
-        nesil = 1U;             /* 0: robot gorevinin "baslamadi" degeri */
-    }
-    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
-    {
-        son_hb[k] = simdi;
-    }
+    durakta = 0U;
+    durak_istegi = 1U;
     taskEXIT_CRITICAL();
+
+    /* Katilimcilar en gec bir sonraki 50 ms sinirinda durur. Cagiran
+     * (ModbusSrv, oncelik 8) beklerken dusuk oncelikli gorevler calisir. */
+    while ((hepsi == 0U) && ((xTaskGetTickCount() - bas) < pdMS_TO_TICKS(FILO_DURAK_BEKLEME_MS)))
+    {
+        kilit_bekleme_denetimi();
+        vTaskDelay(pdMS_TO_TICKS(DURAK_YOKLAMA_MS));
+        hepsi = (durakta == DURAK_HEPSI) ? 1U : 0U;
+    }
+
+    if (hepsi != 0U)
+    {
+        /* Butun robot gorevleri ve Dispatcher adimlarinin arasinda bekliyor:
+         * paylasilan tablolara kimse dokunmuyor, kilit tutan yok. */
+        dispatcher_dunya_kur(t);
+    }
+
+    taskENTER_CRITICAL();
+    if (hepsi != 0U)
+    {
+        TickType_t const simdi = xTaskGetTickCount();
+
+        (void)memcpy(robotlar, uretim, sizeof(robotlar));
+        robot_sayisi = adet;
+        kullanilan_tohum = t;
+        nesil++;
+        if (nesil == 0U)
+        {
+            nesil = 1U;         /* 0: robot gorevinin "baslamadi" degeri */
+        }
+        for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+        {
+            son_hb[k] = simdi;
+        }
+    }
+    durak_istegi = 0U;
+    taskEXIT_CRITICAL();
+
+    return hepsi;
+}
+
+uint32_t filo_durakta_mi(uint8_t katilimci)
+{
+    uint32_t dur = 0U;
+
+    if ((durak_istegi != 0U) && (katilimci < FILO_KATILIMCI_SAYISI))
+    {
+        taskENTER_CRITICAL();
+        if (durak_istegi != 0U)
+        {
+            durakta |= (1UL << katilimci);
+            dur = 1U;
+        }
+        taskEXIT_CRITICAL();
+    }
+    return dur;
 }
 
 uint8_t filo_kopyala(robot_t hedef[HNG_AZAMI_ROBOT])

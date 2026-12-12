@@ -1,4 +1,4 @@
-/* HANGAR-3 firmware - F0 "Ag temeli" .. F3 "Filo cekirdegi" (NUCLEO-H753ZI)
+/* HANGAR-3 firmware - F0 "Ag temeli" .. F4 "Siparisler" (NUCLEO-H753ZI)
  *
  * - Cekirdek 480 MHz (LDO, VOS0, PLL1 <- HSE 8 MHz bypass), bkz. system_clock.c
  * - Bellek haritasi + MPU (NULL korumasi, arka plan korumasi, SRAM1 DMA
@@ -17,6 +17,11 @@
  *   otobusu, UDP 5002 aynasi), NetTx (UDP 5001 telemetri, 10 Hz), SysEvents
  *   (E-STOP biti). bkz. App/fleet/robot_gorevi.c, App/net/bus_router.c,
  *   App/net/net_tx.c, App/safety/sys_olaylar.c
+ * - F4: depo haritasi (3 bitisik 25 m x 25 m depo, labirent), Dispatcher
+ *   gorevi (siparis karar agaci, is tablosu, robot secimi), paylasilan
+ *   kaynaklar (JobTable -> Reservation -> Inventory kilit sirasi, ChargeSem,
+ *   DockSem), Modbus siparis arayuzu. bkz. App/dispatch/dispatcher.c,
+ *   App/diag/kilit.c, App/fleet/harita.c
  *
  * F0 kabul kapisi: "ping -n 1000 192.168.10.2" kayipsiz ve
  * tools/udp_echo_test.py basarili (bkz. README).
@@ -34,6 +39,8 @@
 #include "modbus_srv.h"
 #include "filo.h"
 #include "robot_gorevi.h"
+#include "dispatcher_gorevi.h"
+#include "kilit.h"
 #include "bus_router.h"
 #include "net_tx.h"
 #include "sys_olaylar.h"
@@ -105,11 +112,13 @@ int main(void)
     nefes_led_init();
     ag_init();                      /* donanim RNG de burada acilir */
     sys_olaylar_init();
-    filo_baslat(0U);                /* tohum: donanim RNG (HNG-F-01) */
+    kilit_baslat();                 /* mutex'ler ve semaforlar: dunyadan once */
+    filo_baslat(0U);                /* tohum: donanim RNG (HNG-F-01); dunya da kurulur */
     udp_echo_init();
     net_tx_init();                  /* TxQueue: BusRouter'dan once */
     bus_router_init();              /* BusQueue: robotlardan ve ModbusSrv'den once */
     robot_gorevleri_init();
+    dispatcher_gorevi_init();       /* CmdQueue: ModbusSrv'den once */
     modbus_srv_init(son_reset);
 
     /* Zamanlayiciyi baslat: SysTick 1 kHz, SVC/PendSV FreeRTOS'a gecer.

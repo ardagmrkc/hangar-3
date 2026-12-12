@@ -140,23 +140,63 @@ public class SimulatorTestleri
         }
         RobotKaydi[] r = Cozucu.Robotlar(alan, 12);
 
-        // fleet_gen: ilk alti robot her depoya bir TASIYICI + bir YUKLEYICI
+        // fleet_gen (F4): 3 TASIYICI, 2 YUKLEYICI (TESLIM yuvalarinda, C
+        // deposu), 1 KONTROL (kontrol istasyonunda), sonra tekil tipler.
         Assert.That(r[0].Id, Is.EqualTo(0x10));
         Assert.That(r[0].Tip, Is.EqualTo(RobotTipi.Tasiyici));
-        Assert.That(r[0].Depo, Is.EqualTo(0));
         Assert.That(r[0].Yetenekler, Is.EqualTo(Yetenek.Move | Yetenek.Scan | Yetenek.Carry));
-        Assert.That(r[1].Tip, Is.EqualTo(RobotTipi.Yukleyici));
-        Assert.That(r[5].Depo, Is.EqualTo(2));
+        Assert.That(r[3].Tip, Is.EqualTo(RobotTipi.Yukleyici));
+        Assert.That(r[3].Depo, Is.EqualTo(2));
+        Assert.That(r[5].Tip, Is.EqualTo(RobotTipi.Kontrol));
         for (int k = 0; k < r.Length; k++)
         {
-            // F3: robotlar devriye geziyor; konum degisir ama kendi deposunun
-            // hucre merkezleri arasinda kalir (devriye depo disina cikmaz).
+            // Robotlar is yapip depolar arasinda gezer; konum haritanin
+            // icinde ya da dis halkasinda (GIRIS, TESLIM) kalir.
             Assert.That(r[k].Id, Is.EqualTo(0x10 + k));
             Assert.That(r[k].BataryaYuzde, Is.InRange(1, 100));
-            Assert.That(r[k].XMm - (Icd.DepoAraligiMm * r[k].Depo), Is.InRange(2000, 22000));
-            Assert.That(r[k].YMm, Is.InRange(2000, 22000));
+            Assert.That(r[k].XMm, Is.InRange(-Harita.HucreMm, Harita.Sutun * Harita.HucreMm));
+            Assert.That(r[k].YMm, Is.InRange(-Harita.HucreMm, Harita.Satir * Harita.HucreMm));
             Assert.That(r[k].ZMm, Is.InRange(0, 6000));
         }
+    }
+
+    [Test]
+    public void Siparis_komutu_kabul_edilir_F4_bloklari_tutarli_okunur()
+    {
+        DispatcherOzeti once = Cozucu.Ozet(m.InputOku(Icd.InDspTaban, Icd.InDspBoyu));
+        Assert.That(once.EnvanterTutarli, Is.True);
+        Assert.That(once.UrunAktif, Is.GreaterThan(0));
+
+        m.HoldingYaz(Icd.HrOrderSku, new DispatcherKomutu(SiparisKomutu.Siparis, 0, 30).Registerler());
+        Assert.That(m.HoldingOku(Icd.HrOrderSku, Icd.HrSiparisSayisi), Is.EqualTo(new ushort[] { 0, 30, 0 }),
+                    "COMMAND hep 0 okunur");
+
+        DispatcherOzeti sonra = Cozucu.Ozet(m.InputOku(Icd.InDspTaban, Icd.InDspBoyu));
+        Assert.That(sonra.KomutSayaci, Is.EqualTo(once.KomutSayaci + 1));
+        Assert.That(sonra.SiparisAlinan + sonra.SiparisRed, Is.EqualTo(once.SiparisAlinan + once.SiparisRed + 1));
+
+        SiparisKaydi[] siparisler = Cozucu.Siparisler(m.InputOku(Icd.InSiparisTaban, Icd.InSiparisBoyu));
+        if (sonra.SonSonuc == KomutSonucu.Tamam)
+        {
+            SiparisKaydi s = siparisler.Single(k => k.Id == sonra.SonSiparis);
+            Assert.That((s.Sku, s.Km), Is.EqualTo(((byte)0, (ushort)30)));
+        }
+
+        ushort[] urunAlani = new ushort[Icd.InUrunBoyu];
+        foreach ((int adres, int adet) in Icd.UrunOkumalari)
+        {
+            m.InputOku(adres, adet).CopyTo(urunAlani, adres - Icd.InUrunTaban);
+        }
+        UrunKaydi[] urunler = Cozucu.Urunler(urunAlani);
+        Assert.That(urunler, Has.Length.EqualTo(sonra.UrunAktif));
+        Assert.That(urunler.Count(u => u.Durum == UrunDurumu.Rafta), Is.EqualTo(sonra.Rafta));
+
+        IsKaydi[] isler = Cozucu.Isler(m.InputOku(Icd.InIsTaban, Icd.RegOkumaAzami));
+        Assert.That(isler.All(j => j.Id != 0 && j.Durum != IsDurumu.Bos), Is.True);
+
+        ModbusIstisnasi e = Assert.Throws<ModbusIstisnasi>(
+            () => m.HoldingYaz(Icd.HrOrderSku, [(ushort)Skular.Sayi, 10, 1]))!;
+        Assert.That(e.Kod, Is.EqualTo(Icd.HataDeger), "gecersiz SKU");
     }
 
     [Test]
@@ -330,8 +370,8 @@ public class SimulatorUdpTestleri
         Assert.That(a.Robotlar.Select(r => (int)r.Id), Is.EqualTo(Enumerable.Range(0x10, 16)));
         foreach (TelemetriKaydi r in a.Robotlar)
         {
-            Assert.That(r.YMm, Is.InRange(Icd.KoridorYMm, Icd.IzgaraKenar * Icd.HucreMm), $"robot {r.Id:X2}");
-            Assert.That(r.XMm, Is.InRange(0, (2 * Icd.DepoAraligiMm) + (Icd.IzgaraKenar * Icd.HucreMm)));
+            Assert.That(r.YMm, Is.InRange(-Harita.HucreMm, Harita.Satir * Harita.HucreMm), $"robot {r.Id:X2}");
+            Assert.That(r.XMm, Is.InRange(-Harita.HucreMm, Harita.Sutun * Harita.HucreMm));
             Assert.That(r.ZMm, Is.InRange(0, 6000));
         }
 

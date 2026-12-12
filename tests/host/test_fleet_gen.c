@@ -1,7 +1,8 @@
 /* fleet_gen.c testleri: HNG-F-01 (12-16 robotluk, 3 depoya dagitilmis,
- * tohumla tekrarlanabilir filo). */
+ * tohumla tekrarlanabilir filo), F4 haritasindaki yerlesim kurallari. */
 #include "unity.h"
 #include "fleet_gen.h"
+#include "harita.h"
 
 #include <string.h>
 
@@ -9,6 +10,11 @@ void setUp(void) {}
 void tearDown(void) {}
 
 static robot_t filo[HNG_AZAMI_ROBOT];
+
+static uint32_t sabit_tip(uint8_t tip)
+{
+    return ((tip == HNG_ROBOT_YUKLEYICI) || (tip == HNG_ROBOT_KONTROL)) ? 1U : 0U;
+}
 
 static void test_ayni_tohum_ayni_filo(void)
 {
@@ -55,13 +61,13 @@ static void test_adet_12_ile_16_arasi_ve_hepsi_gorulur(void)
     }
 }
 
-/* Bir filonun butun kurallarini denetler. */
+/* Bir filonun butun kurallarini denetler (fleet_gen.h, filo_uret). */
 static void filo_kurallarini_denetle(uint32_t tohum)
 {
     uint8_t const n = filo_uret(tohum, filo);
-    int tasiyici[HNG_DEPO_SAYISI] = { 0 };
-    int yukleyici[HNG_DEPO_SAYISI] = { 0 };
     int tip_sayisi[HNG_ROBOT_TIP_SAYISI] = { 0 };
+    int depo_sayisi[HNG_DEPO_SAYISI] = { 0 };
+    uint8_t teslim_dolu[HRT_RAMPA_SAYISI] = { 0U, 0U };
     robot_t bos;
     uint8_t i;
     uint8_t j;
@@ -71,7 +77,8 @@ static void filo_kurallarini_denetle(uint32_t tohum)
     for (i = 0U; i < n; i++)
     {
         robot_t const *r = &filo[i];
-        int32_t const yerel_x = r->pos.x_mm - ((int32_t)r->depot * HNG_DEPO_ARALIGI_MM);
+        dugum_t const yer = harita_konumdan(r->pos);
+        pos_t const merkez = harita_merkez(yer);
 
         TEST_ASSERT_EQUAL_HEX8(HNG_DUGUM_ROBOT_ILK + i, r->id);
         TEST_ASSERT_TRUE(r->type < HNG_ROBOT_TIP_SAYISI);
@@ -79,46 +86,90 @@ static void filo_kurallarini_denetle(uint32_t tohum)
         TEST_ASSERT_EQUAL_UINT8(HNG_RDURUM_IDLE, r->state);
         TEST_ASSERT_EQUAL_HEX16(filo_tip_yetenekleri(r->type), r->caps);
         TEST_ASSERT_EQUAL_HEX16(HNG_CAP_HEPSI, r->caps_override);
-        TEST_ASSERT_TRUE((r->battery_pct >= 60U) && (r->battery_pct <= 100U));
         TEST_ASSERT_EQUAL_UINT16(0U, r->job_id);
+        TEST_ASSERT_EQUAL_HEX16(0xFFFFU, r->hedef_dugum);
 
-        /* Hucre merkezi: 2000 + 4000 i, i = 0..5; z = 0 */
-        TEST_ASSERT_TRUE((yerel_x >= 2000) && (yerel_x <= 22000));
-        TEST_ASSERT_EQUAL_INT32(0, (yerel_x - 2000) % HNG_HUCRE_MM);
-        TEST_ASSERT_TRUE((r->pos.y_mm >= 2000) && (r->pos.y_mm <= 22000));
-        TEST_ASSERT_EQUAL_INT32(0, (r->pos.y_mm - 2000) % HNG_HUCRE_MM);
+        /* Hucre merkezinde, yerde. */
+        TEST_ASSERT_TRUE(yer != (dugum_t)HRT_YOK);
+        TEST_ASSERT_EQUAL_INT32(merkez.x_mm, r->pos.x_mm);
+        TEST_ASSERT_EQUAL_INT32(merkez.y_mm, r->pos.y_mm);
         TEST_ASSERT_EQUAL_INT32(0, r->pos.z_mm);
+
+        if (r->type == HNG_ROBOT_YUKLEYICI)
+        {
+            /* Teslim yerinin iki yuvasinda, C deposuna sayilir. */
+            TEST_ASSERT_EQUAL_UINT8(HRT_TESLIM, harita_tur(yer));
+            TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_C, r->depot);
+            TEST_ASSERT_EQUAL_UINT8(100U, r->battery_pct);
+            teslim_dolu[(yer == harita_teslim(0U)) ? 0U : 1U]++;
+        }
+        else if (r->type == HNG_ROBOT_KONTROL)
+        {
+            TEST_ASSERT_EQUAL_HEX16(harita_kontrol(), yer);
+            TEST_ASSERT_EQUAL_UINT8(harita_depo(yer), r->depot);
+            TEST_ASSERT_EQUAL_UINT8(100U, r->battery_pct);
+        }
+        else
+        {
+            /* Hareketli: koridorda, kendi deposunda, batarya %60-100. */
+            TEST_ASSERT_EQUAL_UINT8(HRT_KORIDOR, harita_tur(yer));
+            TEST_ASSERT_EQUAL_UINT8(harita_depo(yer), r->depot);
+            TEST_ASSERT_TRUE((r->battery_pct >= 60U) && (r->battery_pct <= 100U));
+        }
 
         /* Iki robot ayni hucrede olamaz. */
         for (j = 0U; j < i; j++)
         {
-            TEST_ASSERT_FALSE((filo[j].pos.x_mm == r->pos.x_mm) && (filo[j].pos.y_mm == r->pos.y_mm));
+            TEST_ASSERT_TRUE(harita_konumdan(filo[j].pos) != yer);
         }
 
         tip_sayisi[r->type]++;
-        if (r->type == HNG_ROBOT_TASIYICI)
-        {
-            tasiyici[r->depot]++;
-        }
-        if (r->type == HNG_ROBOT_YUKLEYICI)
-        {
-            yukleyici[r->depot]++;
-        }
+        depo_sayisi[r->depot]++;
     }
 
-    for (i = 0U; i < HNG_DEPO_SAYISI; i++)
-    {
-        TEST_ASSERT_TRUE(tasiyici[i] >= 1);
-        TEST_ASSERT_TRUE(yukleyici[i] >= 1);
-    }
+    /* 3 TASIYICI, 2 YUKLEYICI (birer yuva), 1 KONTROL, diger tiplerden en az bir. */
+    TEST_ASSERT_TRUE(tip_sayisi[HNG_ROBOT_TASIYICI] >= 3);
+    TEST_ASSERT_EQUAL_INT(2, tip_sayisi[HNG_ROBOT_YUKLEYICI]);
+    TEST_ASSERT_EQUAL_UINT8(1U, teslim_dolu[0]);
+    TEST_ASSERT_EQUAL_UINT8(1U, teslim_dolu[1]);
+    TEST_ASSERT_EQUAL_INT(1, tip_sayisi[HNG_ROBOT_KONTROL]);
     for (i = 0U; i < HNG_ROBOT_TIP_SAYISI; i++)
     {
         TEST_ASSERT_TRUE(tip_sayisi[i] >= 1);
     }
+    /* C'de en az YUKLEYICI'ler var; toplam adet tutar. */
+    TEST_ASSERT_TRUE(depo_sayisi[HNG_DEPO_C] >= 2);
+    TEST_ASSERT_EQUAL_INT(n, depo_sayisi[0] + depo_sayisi[1] + depo_sayisi[2]);
+
     /* Filo disindaki kayitlar sifir. */
     for (i = n; i < HNG_AZAMI_ROBOT; i++)
     {
         TEST_ASSERT_EQUAL_MEMORY(&bos, &filo[i], sizeof(bos));
+    }
+}
+
+/* Hareketli robotlar zamanla her depoya duser (rastgele koridor). */
+static void test_hareketliler_uc_depoya_dagilir(void)
+{
+    int gorulen[HNG_DEPO_SAYISI] = { 0 };
+    uint32_t t;
+    uint8_t i;
+
+    for (t = 1U; t <= 50U; t++)
+    {
+        uint8_t const n = filo_uret(t * 104729U, filo);
+
+        for (i = 0U; i < n; i++)
+        {
+            if (sabit_tip(filo[i].type) == 0U)
+            {
+                gorulen[filo[i].depot]++;
+            }
+        }
+    }
+    for (i = 0U; i < HNG_DEPO_SAYISI; i++)
+    {
+        TEST_ASSERT_TRUE(gorulen[i] > 50);
     }
 }
 
@@ -188,6 +239,7 @@ int main(void)
     RUN_TEST(test_tohum_sifir_de_deterministik);
     RUN_TEST(test_adet_12_ile_16_arasi_ve_hepsi_gorulur);
     RUN_TEST(test_filo_kurallari_bircok_tohumda);
+    RUN_TEST(test_hareketliler_uc_depoya_dagilir);
     RUN_TEST(test_tip_yetenekleri_dokumanla_ayni);
     RUN_TEST(test_yetenek_bagimliliklari);
     return UNITY_END();

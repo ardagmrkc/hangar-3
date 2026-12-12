@@ -17,12 +17,14 @@
 uint16_t filo_tip_yetenekleri(uint8_t tip);
 
 /* Filoyu robotlar[0 .. adet-1]'e yazar ve adedi (12..16) dondurur.
- * Kalan kayitlar sifirlanir. Kurallar:
- *  - her depoda en az bir TASIYICI ve bir YUKLEYICI vardir,
- *  - GEZGIN, AGIR, HAZMAT, SAYIM ve KONTROL tiplerinden en az birer tane,
- *  - kalanlar rastgele tip ve depoda,
- *  - kimlikler 0x10'dan baslayarak sirali, her robot deposunun farkli bir
- *    hucresinin merkezinde (z = 0), batarya %60-100, durum IDLE. */
+ * Kalan kayitlar sifirlanir. Kurallar (F4 haritasi, bkz. harita.h):
+ *  - 3 TASIYICI; 2 YUKLEYICI (teslim yerinin iki yuvasinda); 1 KONTROL
+ *    (kontrol istasyonunda); GEZGIN, AGIR, HAZMAT, SAYIM'dan birer tane,
+ *  - kalanlar rastgele hareketli tipte (TASIYICI iki kat olasi; GEZGIN,
+ *    AGIR, HAZMAT, SAYIM),
+ *  - hareketli robotlar rastgele, birbirinden farkli koridor hucrelerinin
+ *    merkezinde (z = 0), batarya %60-100; sabit robotlar %100,
+ *  - depo bulunulan hucreden gelir, kimlikler 0x10'dan sirali, durum IDLE. */
 uint8_t filo_uret(uint32_t tohum, robot_t robotlar[HNG_AZAMI_ROBOT]);
 
 #endif /* FLEET_GEN_H */

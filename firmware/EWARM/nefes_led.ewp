@@ -360,6 +360,7 @@
                     <state>$PROJ_DIR$\..\App\fleet</state>
                     <state>$PROJ_DIR$\..\App\net</state>
                     <state>$PROJ_DIR$\..\App\diag</state>
+                    <state>$PROJ_DIR$\..\App\dispatch</state>
                     <state>$PROJ_DIR$\..\App\safety</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
@@ -1498,6 +1499,7 @@
                     <state>$PROJ_DIR$\..\App\fleet</state>
                     <state>$PROJ_DIR$\..\App\net</state>
                     <state>$PROJ_DIR$\..\App\diag</state>
+                    <state>$PROJ_DIR$\..\App\dispatch</state>
                     <state>$PROJ_DIR$\..\App\safety</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
@@ -2299,10 +2301,49 @@
         <group>
             <name>diag</name>
             <file>
+                <name>$PROJ_DIR$\..\App\diag\kilit.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\kilit.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\diag\reset_nedeni.c</name>
             </file>
             <file>
                 <name>$PROJ_DIR$\..\App\diag\reset_nedeni.h</name>
+            </file>
+        </group>
+        <group>
+            <name>dispatch</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\dispatcher.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\dispatcher.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\dispatcher_gorevi.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\dispatcher_gorevi.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\envanter.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\envanter.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\is_tablosu.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\is_tablosu.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\siparis_agaci.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\dispatch\siparis_agaci.h</name>
             </file>
         </group>
         <group>
@@ -2326,10 +2367,22 @@
                 <name>$PROJ_DIR$\..\App\fleet\fleet_gen.h</name>
             </file>
             <file>
+                <name>$PROJ_DIR$\..\App\fleet\harita.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\harita.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\fleet\kinematik.c</name>
             </file>
             <file>
                 <name>$PROJ_DIR$\..\App\fleet\kinematik.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\rezervasyon.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\fleet\rezervasyon.h</name>
             </file>
             <file>
                 <name>$PROJ_DIR$\..\App\fleet\robot.h</name>

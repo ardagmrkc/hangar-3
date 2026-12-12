@@ -1,0 +1,184 @@
+/*
+ * is_tablosu.c - is ve siparis tablolari (JobTableMutex, kilit 1)
+ */
+#include "is_tablosu.h"
+#include "kilit.h"
+#include "hangar_types.h"
+
+#include <stddef.h>
+#include <string.h>
+
+is_sayac_t g_is;
+
+static is_tablosu_t tablo;
+
+static uint32_t kilitle(void)
+{
+    uint32_t const alindi = kilit_al(KILIT_IS_TABLOSU);
+
+    if (alindi == 0U)
+    {
+        g_is.kilit_hatasi++;
+    }
+    return alindi;
+}
+
+void is_tablosu_sifirla(void)
+{
+    if (kilitle() != 0U)
+    {
+        /* Son kimlikler korunur: eski filodan gec kalan bir robot yazmasi
+         * yeni bir isle karismasin. */
+        uint16_t const is_id = tablo.son_is_id;
+        uint16_t const sip_id = tablo.son_siparis_id;
+
+        (void)memset(&tablo, 0, sizeof(tablo));
+        tablo.son_is_id = is_id;
+        tablo.son_siparis_id = sip_id;
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+}
+
+is_tablosu_t *is_tablosu_kilitle(void)
+{
+    return (kilitle() != 0U) ? &tablo : NULL;
+}
+
+void is_tablosu_birak(void)
+{
+    kilit_birak(KILIT_IS_TABLOSU);
+}
+
+uint32_t is_tablosu_kopyala(is_tablosu_t *hedef)
+{
+    uint32_t tamam = 0U;
+
+    if ((hedef != NULL) && (kilitle() != 0U))
+    {
+        *hedef = tablo;
+        kilit_birak(KILIT_IS_TABLOSU);
+        tamam = 1U;
+    }
+    return tamam;
+}
+
+/* Kilit tutulurken: id'li is, robotun ve epoch'u ayniysa. */
+static is_t *sahipli_is(uint16_t id, uint16_t epoch, uint8_t robot)
+{
+    uint32_t i;
+    is_t *bulunan = NULL;
+
+    for (i = 0U; (i < IS_AZAMI) && (bulunan == NULL); i++)
+    {
+        is_t *j = &tablo.isler[i];
+
+        if ((id != 0U) && (j->id == id))
+        {
+            if ((j->epoch == epoch) && (j->sahip == robot) &&
+                ((j->durum == IS_ASSIGNED) || (j->durum == IS_IN_PROGRESS)))
+            {
+                bulunan = j;
+            }
+            else
+            {
+                g_is.fencing_red++;
+            }
+            break;
+        }
+    }
+    return bulunan;
+}
+
+uint32_t is_kabul(uint16_t id, uint16_t epoch, uint8_t robot)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        is_t *j = sahipli_is(id, epoch, robot);
+
+        if (j != NULL)
+        {
+            j->durum = IS_IN_PROGRESS;
+            tamam = 1U;
+        }
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+    return tamam;
+}
+
+uint32_t is_ilerleme(uint16_t id, uint16_t epoch, uint8_t robot, uint16_t adim)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        is_t *j = sahipli_is(id, epoch, robot);
+
+        if (j != NULL)
+        {
+            j->adim = adim;
+            tamam = 1U;
+        }
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+    return tamam;
+}
+
+uint32_t is_bitir(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        is_t *j = sahipli_is(id, epoch, robot);
+
+        if (j != NULL)
+        {
+            j->sonuc = sonuc;
+            j->durum = ((sonuc == IS_SONUC_TAMAM) || (sonuc == IS_SONUC_HASARLI)) ? IS_DONE : IS_FAILED;
+            tamam = 1U;
+        }
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+    return tamam;
+}
+
+uint32_t is_reddet(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        is_t *j = sahipli_is(id, epoch, robot);
+
+        if (j != NULL)
+        {
+            /* Is beklemeye doner; Dispatcher baska robota (ya da sonra
+             * ayni robota) yeniden atar. Epoch artar: eski atama gecersiz. */
+            if ((robot >= HNG_DUGUM_ROBOT_ILK) && (robot <= HNG_DUGUM_ROBOT_SON))
+            {
+                j->red_maskesi |= (uint16_t)(1UL << ((uint32_t)robot - HNG_DUGUM_ROBOT_ILK));
+            }
+            j->sonuc = sonuc;
+            j->durum = IS_PENDING;
+            j->sahip = IS_YOK_ROBOT;
+            j->epoch++;
+            tamam = 1U;
+        }
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+    return tamam;
+}
+
+uint32_t is_gecerli(uint16_t id, uint16_t epoch, uint8_t robot)
+{
+    uint32_t gecerli = 0U;
+
+    if (kilitle() != 0U)
+    {
+        gecerli = (sahipli_is(id, epoch, robot) != NULL) ? 1U : 0U;
+        kilit_birak(KILIT_IS_TABLOSU);
+    }
+    return gecerli;
+}

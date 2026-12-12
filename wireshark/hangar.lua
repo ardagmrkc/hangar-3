@@ -8,6 +8,9 @@
 --
 -- CRC yeniden hesaplanir; uyusmazsa "hangar.crc.bad" uzman bilgisi eklenir.
 -- TELEMETRY (0x02) yuku robot basina 26 baytlik alt agaclara ayrilir.
+-- F4 is ve siparis mesajlari (TASK_ASSIGN/ACK/DONE, PROGRESS, MOVE_PKG,
+-- INVENTORY, ORDER_STATUS; firmware/App/net/bus.h) alanlarina ayrilir;
+-- hucre dugumleri (sutun, satir) olarak da gosterilir (harita.h).
 --
 -- Kurulum: Wireshark > Help > About > Folders > "Personal Lua Plugins"
 -- klasorune kopyalayin ve Analyze > Reload Lua Plugins (Ctrl+Shift+L).
@@ -19,6 +22,11 @@
 --   hangar.flags.auth == 1       kimlik dogrulamali cerceveler (F7)
 --   hangar.crc.bad               CRC hatali cerceveler
 --   hangar.robot.id == 0x1a && hangar.robot.z > 3000
+--   hangar.is.id == 233          bir isin butun mesajlari (atama, ack, ilerleme, bitis)
+--   hangar.is.tur == 3           TRANSFER atamalari
+--   hangar.is.sonuc != 0         basarisiz biten / reddedilen isler
+--   hangar.env.olay == 1         robotun bozuk urun bildirimleri
+--   hangar.sip.durum == 4        teslim edilen siparisler
 --
 -- Lua 5.2 (Wireshark 4.2 ve oncesi) ve 5.4 (Wireshark 4.4+) ile calisir:
 -- bit islemleri icin varsa "bit" / "bit32" kutuphanesi, yoksa 5.3+'in kendi
@@ -88,6 +96,35 @@ local DURUM = { [0] = "IDLE", [1] = "MOVING", [2] = "WORKING", [3] = "CHARGING",
 
 local ESTOP_KAPSAM = { [0x00] = "global" }
 
+-- F4 (dispatch/is_tablosu.h, fleet/davranis.h, net/bus.h, dispatch/envanter.h)
+local IS_TUR = { [1] = "PICK", [2] = "INSPECT", [3] = "TRANSFER", [4] = "LOAD", [5] = "COUNT",
+                 [6] = "RESCUE", [7] = "CHARGE", [8] = "EVAC", [9] = "IADE", [10] = "YERLESTIR" }
+local ONCELIK = { [0] = "TAHLIYE", [1] = "HAZMAT", [2] = "NORMAL", [3] = "SAYIM" }
+local IS_SONUC = { [0] = "TAMAM", [1] = "HASARLI", [2] = "YOL_YOK", [3] = "URUN_YOK",
+                   [4] = "KAYNAK_YOK", [5] = "MESGUL", [6] = "YETENEK" }
+local KABUL = { [0] = "RED", [1] = "KABUL" }
+local ISLEM = { [1] = "GIT", [2] = "Z", [3] = "BEKLE", [4] = "AL", [5] = "BIRAK", [6] = "KONTROL",
+                [7] = "SEVK", [8] = "SARJ", [9] = "KALK", [10] = "IN" }
+local MOVE_EYLEM = { [1] = "AL", [2] = "BIRAK" }
+local ENV_OLAY = { [1] = "BOZUK_BILDIRIM", [2] = "GIRIS", [3] = "SEVK_ARDA", [4] = "SEVK_BASKA",
+                   [5] = "IADE", [6] = "KONTROL_BOZUK" }
+local SIP_DURUM = { [0] = "BOS", [1] = "ALINDI", [2] = "STOK_BEKLIYOR", [3] = "HAZIRLANIYOR",
+                    [4] = "TESLIM_EDILDI", [5] = "BASARISIZ" }
+local SIP_ADIM = { [0] = "SEC", [1] = "PICK", [2] = "INSPECT", [3] = "TRANSFER", [4] = "LOAD",
+                   [5] = "BITTI" }
+local SIP_NEDEN = { [0] = "YOK", [1] = "STOK_YOK", [2] = "ZAMAN_ASIMI", [3] = "DENEME" }
+local KARGO = { [0] = "YOK", [1] = "ARDA", [2] = "BASKA" }
+local SKU = { [0] = "Elektronik", [1] = "Gida", [2] = "Kimyasal", [3] = "Makine parcasi",
+              [4] = "Tekstil", [5] = "Yedek parca" }
+
+-- Hucre dugumu (harita.h): dugum = (satir + 1) * 32 + (sutun + 1)
+local function hucre(d)
+    if d == 0xFFFF then
+        return "-"
+    end
+    return string.format("(%d, %d)", (d % 32) - 1, math.floor(d / 32) - 1)
+end
+
 ---------------------------------------------------------------------------
 -- Alanlar
 ---------------------------------------------------------------------------
@@ -130,6 +167,41 @@ f.hb_ariza   = ProtoField.uint8("hangar.hb.ariza", "ariza kodu", base.DEC)
 -- ESTOP: kapsam
 f.estop_kapsam = ProtoField.uint8("hangar.estop.kapsam", "kapsam", base.HEX, ESTOP_KAPSAM)
 
+-- F4 is mesajlari
+f.is_id      = ProtoField.uint16("hangar.is.id", "is", base.DEC)
+f.is_epoch   = ProtoField.uint16("hangar.is.epoch", "epoch", base.DEC)
+f.is_tur     = ProtoField.uint8("hangar.is.tur", "tur", base.DEC, IS_TUR)
+f.is_oncelik = ProtoField.uint8("hangar.is.oncelik", "oncelik", base.DEC, ONCELIK)
+f.is_urun    = ProtoField.uint16("hangar.is.urun", "urun", base.DEC)
+f.is_kaynak  = ProtoField.uint16("hangar.is.kaynak", "kaynak dugum", base.DEC)
+f.is_hedef   = ProtoField.uint16("hangar.is.hedef", "hedef dugum", base.DEC)
+f.is_kaynak_z = ProtoField.int16("hangar.is.kaynak_z", "kaynak z (mm)", base.DEC)
+f.is_hedef_z = ProtoField.int16("hangar.is.hedef_z", "hedef z (mm)", base.DEC)
+f.is_siparis = ProtoField.uint16("hangar.is.siparis", "siparis", base.DEC)
+f.is_caps    = ProtoField.uint16("hangar.is.req_caps", "req_caps", base.HEX)
+f.is_km      = ProtoField.uint16("hangar.is.km", "km", base.DEC)
+f.is_kabul   = ProtoField.uint8("hangar.is.kabul", "kabul", base.DEC, KABUL)
+f.is_sonuc   = ProtoField.uint8("hangar.is.sonuc", "sonuc / neden", base.DEC, IS_SONUC)
+f.pr_adim    = ProtoField.uint8("hangar.prog.adim", "tamamlanan adim", base.DEC)
+f.pr_islem   = ProtoField.uint8("hangar.prog.islem", "islem", base.DEC, ISLEM)
+f.pr_dugum   = ProtoField.uint16("hangar.prog.dugum", "dugum", base.DEC)
+f.pr_batarya = ProtoField.uint8("hangar.prog.batarya", "batarya (%)", base.DEC)
+f.mv_urun    = ProtoField.uint16("hangar.move.urun", "urun", base.DEC)
+f.mv_eylem   = ProtoField.uint8("hangar.move.eylem", "eylem", base.DEC, MOVE_EYLEM)
+f.mv_dugum   = ProtoField.uint16("hangar.move.dugum", "dugum", base.DEC)
+f.mv_z       = ProtoField.int16("hangar.move.z", "z (mm)", base.DEC)
+f.env_urun   = ProtoField.uint16("hangar.env.urun", "urun", base.DEC)
+f.env_olay   = ProtoField.uint8("hangar.env.olay", "olay", base.DEC, ENV_OLAY)
+f.env_dugum  = ProtoField.uint16("hangar.env.dugum", "dugum", base.DEC)
+f.sip_id     = ProtoField.uint16("hangar.sip.id", "siparis", base.DEC)
+f.sip_durum  = ProtoField.uint8("hangar.sip.durum", "durum", base.DEC, SIP_DURUM)
+f.sip_adim   = ProtoField.uint8("hangar.sip.adim", "adim", base.DEC, SIP_ADIM)
+f.sip_neden  = ProtoField.uint8("hangar.sip.neden", "neden", base.DEC, SIP_NEDEN)
+f.sip_kargo  = ProtoField.uint8("hangar.sip.kargo", "kargo", base.DEC, KARGO)
+f.sip_urun   = ProtoField.uint16("hangar.sip.urun", "urun", base.DEC)
+f.sip_is     = ProtoField.uint16("hangar.sip.is", "is", base.DEC)
+f.sip_sku    = ProtoField.uint8("hangar.sip.sku", "sku", base.DEC, SKU)
+
 local e_crc = ProtoExpert.new("hangar.crc.bad", "CRC hatali",
                               expert.group.CHECKSUM, expert.severity.ERROR)
 local e_boy = ProtoExpert.new("hangar.len.bad", "LEN paket boyuyla uyusmuyor",
@@ -138,7 +210,9 @@ local e_ver = ProtoExpert.new("hangar.ver.bad", "Bilinmeyen surum (VER 02 beklen
                               expert.group.PROTOCOL, expert.severity.WARN)
 local e_tlm = ProtoExpert.new("hangar.telemetry.bad", "TELEMETRY yuku 26'nin kati degil",
                               expert.group.MALFORMED, expert.severity.ERROR)
-hangar.experts = { e_crc, e_boy, e_ver, e_tlm }
+local e_yuk = ProtoExpert.new("hangar.payload.short", "Yuk bu mesaj tipi icin kisa",
+                              expert.group.MALFORMED, expert.severity.ERROR)
+hangar.experts = { e_crc, e_boy, e_ver, e_tlm, e_yuk }
 
 local BASLIK, CRC_BOYU, ETIKET, KAYIT = 12, 2, 16, 26
 
@@ -192,7 +266,103 @@ local function estop_coz(yuk, agac)
     return ", " .. (ESTOP_KAPSAM[yuk(0, 1):uint()] or string.format("kapsam %02X", yuk(0, 1):uint()))
 end
 
-local YUK_COZUCU = { [0x01] = heartbeat_coz, [0x02] = telemetri_coz, [0x7F] = estop_coz }
+-- Alan listesi: { alan, ofset, boy[, "hucre"] }; boy yetmezse uzman bilgisi.
+local function alanlari_ekle(yuk, agac, liste, gereken)
+    if yuk:len() < gereken then
+        agac:add_proto_expert_info(e_yuk, string.format("en az %d bayt bekleniyor, %d var",
+                                                        gereken, yuk:len()))
+        return false
+    end
+    for _, a in ipairs(liste) do
+        local oge = agac:add(a[1], yuk(a[2], a[3]))
+        if a[4] == "hucre" then
+            oge:append_text(" " .. hucre(yuk(a[2], a[3]):uint()))
+        end
+    end
+    return true
+end
+
+local function ad(tablo, v)
+    return tablo[v] or tostring(v)
+end
+
+local function gorev_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, {
+        { f.is_id, 0, 2 }, { f.is_epoch, 2, 2 }, { f.is_tur, 4, 1 }, { f.is_oncelik, 5, 1 },
+        { f.is_urun, 6, 2 }, { f.is_kaynak, 8, 2, "hucre" }, { f.is_hedef, 10, 2, "hucre" },
+        { f.is_kaynak_z, 12, 2 }, { f.is_hedef_z, 14, 2 }, { f.is_siparis, 16, 2 },
+        { f.is_caps, 18, 2 }, { f.is_km, 20, 2 } }, 22) then
+        return ""
+    end
+    return string.format(", is %d %s %s -> %s", yuk(0, 2):uint(), ad(IS_TUR, yuk(4, 1):uint()),
+                         hucre(yuk(8, 2):uint()), hucre(yuk(10, 2):uint()))
+end
+
+local function ack_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.is_id, 0, 2 }, { f.is_epoch, 2, 2 }, { f.is_kabul, 4, 1 },
+                                      { f.is_sonuc, 5, 1 } }, 6) then
+        return ""
+    end
+    local s = string.format(", is %d %s", yuk(0, 2):uint(), ad(KABUL, yuk(4, 1):uint()))
+    if yuk(4, 1):uint() == 0 then
+        s = s .. " (" .. ad(IS_SONUC, yuk(5, 1):uint()) .. ")"
+    end
+    return s
+end
+
+local function done_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.is_id, 0, 2 }, { f.is_epoch, 2, 2 }, { f.is_sonuc, 4, 1 },
+                                      { f.is_urun, 5, 2 } }, 7) then
+        return ""
+    end
+    return string.format(", is %d %s", yuk(0, 2):uint(), ad(IS_SONUC, yuk(4, 1):uint()))
+end
+
+local function ilerleme_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.is_id, 0, 2 }, { f.is_epoch, 2, 2 }, { f.pr_adim, 4, 1 },
+                                      { f.pr_islem, 5, 1 }, { f.pr_dugum, 6, 2, "hucre" },
+                                      { f.pr_batarya, 8, 1 } }, 9) then
+        return ""
+    end
+    return string.format(", is %d adim %d %s %s", yuk(0, 2):uint(), yuk(4, 1):uint(),
+                         ad(ISLEM, yuk(5, 1):uint()), hucre(yuk(6, 2):uint()))
+end
+
+local function move_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.mv_urun, 0, 2 }, { f.mv_eylem, 2, 1 },
+                                      { f.mv_dugum, 3, 2, "hucre" }, { f.mv_z, 5, 2 } }, 7) then
+        return ""
+    end
+    return string.format(", urun %d %s %s z=%d", yuk(0, 2):uint(), ad(MOVE_EYLEM, yuk(2, 1):uint()),
+                         hucre(yuk(3, 2):uint()), yuk(5, 2):int())
+end
+
+local function envanter_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.env_urun, 0, 2 }, { f.env_olay, 2, 1 },
+                                      { f.env_dugum, 3, 2, "hucre" } }, 5) then
+        return ""
+    end
+    return string.format(", urun %d %s %s", yuk(0, 2):uint(), ad(ENV_OLAY, yuk(2, 1):uint()),
+                         hucre(yuk(3, 2):uint()))
+end
+
+local function siparis_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.sip_id, 0, 2 }, { f.sip_durum, 2, 1 }, { f.sip_adim, 3, 1 },
+                                      { f.sip_neden, 4, 1 }, { f.sip_kargo, 5, 1 }, { f.sip_urun, 6, 2 },
+                                      { f.sip_is, 8, 2 }, { f.sip_sku, 10, 1 } }, 11) then
+        return ""
+    end
+    local s = string.format(", siparis %d %s %s", yuk(0, 2):uint(), ad(SIP_DURUM, yuk(2, 1):uint()),
+                            ad(SIP_ADIM, yuk(3, 1):uint()))
+    if yuk(4, 1):uint() ~= 0 then
+        s = s .. " (" .. ad(SIP_NEDEN, yuk(4, 1):uint()) .. ")"
+    end
+    return s
+end
+
+local YUK_COZUCU = { [0x01] = heartbeat_coz, [0x02] = telemetri_coz, [0x7F] = estop_coz,
+                     [0x20] = gorev_coz, [0x21] = ack_coz, [0x22] = done_coz, [0x23] = ilerleme_coz,
+                     [0x30] = move_coz, [0x60] = envanter_coz, [0x11] = siparis_coz }
 
 ---------------------------------------------------------------------------
 -- Ana cozucu

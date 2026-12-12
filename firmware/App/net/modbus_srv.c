@@ -17,6 +17,17 @@
  *    uretilir (0: donanim RNG); register her zaman kullanilan tohumu okur,
  *  - TELEMETRY_ENABLE ve TELEM_PERIOD_MS NetTx'e verilir.
  *
+ * F4:
+ *  - COMMAND (HR 12) yazilinca komut (ORDER_SKU, ORDER_KM ile) CmdQueue'ya
+ *    konur ve register sifirlanir; Dispatcher isler, sonucu ozette gorunur.
+ *    Kuyruk doluysa komut atilir ve CMD_QUEUE_DROPS artar.
+ *  - AUTO_RESTOCK coil'i Dispatcher'a verilir.
+ *  - Her istekten once siparis ozeti, siparis / urun / is tablolari kendi
+ *    kilitleriyle (sirayla, ikisi birden tutulmadan) kopyalanip register
+ *    dizilerine kodlanir. Kilit 10 ms'de alinamazsa onceki kopya kalir.
+ *  - Filo yeniden uretimi butun gorevlerin durmasini bekler (en fazla
+ *    250 ms, filo.h "durak"); bu sure boyunca istemcilere cevap gecikir.
+ *
  * HNG-R-01: sonsuz bekleme yok (select 1 s, alma DONTWAIT, gonderme 10 ms).
  * HNG-R-02: gorev statik; soketler ve select kumesi Plus-TCP'nin heap'inden
  * (dinamik bellek yalnizca Plus-TCP icin acik).
@@ -34,6 +45,12 @@
 #include "filo.h"
 #include "bus_router.h"
 #include "sys_olaylar.h"
+#include "dispatcher.h"
+#include "dispatcher_gorevi.h"
+#include "envanter.h"
+#include "is_tablosu.h"
+#include "kilit.h"
+#include "rezervasyon.h"
 
 #include <string.h>
 
@@ -79,6 +96,14 @@ static uint16_t          estop_sira;
 static volatile uint8_t  tlm_acik;
 static volatile uint16_t tlm_periyot_ms;
 
+/* F4 kopyalari (is tablosu ~3 KB): yiginda degil. Kopya alinamazsa onceki
+ * deger kalir (kopyalama fonksiyonlari yalnizca basarida yazar). */
+static is_tablosu_t      is_kopya;
+static urun_t            urun_kopya[ENV_URUN_AZAMI];
+static env_ozet_t        env_kopya;
+static dsp_ozet_t        dsp_kopya;
+static uint32_t          komut_dusen;
+
 /* ------------------------------------------------------------------------- */
 /* Register goruntusu                                                         */
 /* ------------------------------------------------------------------------- */
@@ -97,9 +122,36 @@ static uint32_t rastgele32(void)
     return sayi;
 }
 
+/* F4 bloklari: her tablo kendi kilidiyle kopyalanir (en fazla bir kilit
+ * tutulur), sonra register dizilerine kodlanir. */
+static void f4_guncelle(void)
+{
+    regmap_f4_ek_t ek;
+    uint32_t i;
+
+    (void)dispatcher_ozet(&dsp_kopya);
+    (void)is_tablosu_kopyala(&is_kopya);
+    (void)env_kopyala(urun_kopya, &env_kopya);
+
+    ek.rampa_bos = kaynak_bos(KAYNAK_RAMPA);
+    for (i = 0U; i < HNG_DEPO_SAYISI; i++)
+    {
+        ek.sarj_bos[i] = kaynak_bos((kaynak_id_t)((uint32_t)KAYNAK_SARJ_A + i));
+    }
+    ek.kilit_zaman_asimi = g_kilit.zaman_asimi;
+    ek.kilit_sira_ihlali = g_kilit.sira_ihlali;
+    ek.kaynak_red = g_kilit.kaynak_red;
+    ek.fencing_red = g_is.fencing_red;
+    ek.rez_engellenen = g_rez.engellenen;
+    ek.komut_dusen = komut_dusen;
+
+    regmap_f4_kodla(&goruntu, &dsp_kopya, &is_kopya, urun_kopya, &env_kopya, &ek,
+                    (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount()));
+}
+
 /* Her istekten once: degisen alanlar tazelenir. Robot kayitlari filo.c'de
- * kritik bolumde kopyalanir. */
-static void goruntu_guncelle(void)
+ * kritik bolumde kopyalanir. f4: siparis bloklari da tazelensin. */
+static void goruntu_guncelle(uint32_t f4)
 {
     uint8_t k;
 
@@ -119,6 +171,11 @@ static void goruntu_guncelle(void)
         /* F5'te depo modu maskesi de eklenecek (safety/caps). */
         goruntu.etkin_yetenek[k] = (uint16_t)(goruntu.robotlar[k].caps & goruntu.robotlar[k].caps_override);
         goruntu.hb_yasi_ms[k] = filo_hb_yasi(k);
+    }
+
+    if (f4 != 0U)
+    {
+        f4_guncelle();
     }
 
     g_modbus.sistem_durumu = sistem_durumu;
@@ -150,12 +207,31 @@ static void ayarlari_uygula(void)
 {
     if (ayarlar.rng_tohumu != filo_tohumu())
     {
-        filo_yeniden_uret(ayarlar.rng_tohumu);
+        if (filo_yeniden_uret(ayarlar.rng_tohumu) != 0U)
+        {
+            g_modbus.filo_uretimi++;
+        }
+        else
+        {
+            g_modbus.filo_uretim_hatasi++;  /* gorevler durmadi: eski filo surer */
+        }
         ayarlar.rng_tohumu = filo_tohumu();
-        g_modbus.filo_uretimi++;
     }
     tlm_acik = ayarlar.telemetri_acik;
     tlm_periyot_ms = ayarlar.telem_periyot_ms;
+    dispatcher_otomatik_stok(ayarlar.otomatik_stok);
+    if (ayarlar.komut != 0U)
+    {
+        if (dispatcher_komut_gonder(ayarlar.komut, ayarlar.siparis_sku, ayarlar.siparis_km) != 0U)
+        {
+            g_modbus.komut++;
+        }
+        else
+        {
+            komut_dusen++;              /* CmdQueue dolu */
+        }
+        ayarlar.komut = 0U;
+    }
     estop_yayini();
 }
 
@@ -282,11 +358,11 @@ static uint32_t adulari_isle(istemci_t *c)
             int const izin = kova_izin(&kova, (uint32_t)xTaskGetTickCount());
             size_t cevap_boyu;
 
-            goruntu_guncelle();
+            goruntu_guncelle(1U);
             ayarlar.rng_tohumu = filo_tohumu();     /* RNG_SEED okumasi */
             cevap_boyu = modbus_isle(c->tampon, adu_boyu, cevap, &baglam, (izin != 0) ? 0 : 1);
             ayarlari_uygula();
-            goruntu_guncelle();     /* E-STOP coil'i yazildiysa durum hemen gorunsun */
+            goruntu_guncelle(0U);   /* E-STOP coil'i yazildiysa durum hemen gorunsun */
 
             g_modbus.istek++;
             if (izin == 0)
@@ -378,7 +454,7 @@ static void modbus_gorevi(void *parametre)
     dinleyici_ac();
     kova_baslat(&kova, MODBUS_ORAN_HZ, MODBUS_PATLAMA, (uint32_t)xTaskGetTickCount());
     sistem_durumu = HNG_SISTEM_RUN;
-    goruntu_guncelle();
+    goruntu_guncelle(1U);
 
     for (;;)
     {

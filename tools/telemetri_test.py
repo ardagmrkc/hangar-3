@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""HANGAR-3 F3: telemetri ve robot otobusu kabul testi.
+"""HANGAR-3 F3/F4: telemetri ve robot otobusu kabul testi.
 
 Kart (ya da PC simulatoru) UDP 5001'e TELEMETRY (0x02, varsayilan 10 Hz),
 UDP 5002'ye robot otobusu aynasini (her robottan 10 Hz HEARTBEAT, E-STOP)
 yollar. Betik iki portu dinler, Modbus'tan filoyu okur ve dogrular:
   - cerceve: SYNC A5 5A, VER 02, CRC-16/CCITT-FALSE, LEN = 26 x robot sayisi
   - telemetri: periyot ve jitter, SEQ boslugu (kayip), robot id'leri, konum
-    kendi deposunda, z tip sinirinda, hiz v_max altinda, robotlar hareketli,
-    MOVE yetenegi olmayanlar yatayda yerinde
+    F4 haritasinin icinde, z tip sinirinda, hiz v_max altinda, robotlar
+    hareketli (F4: is / devriye / sarj), MOVE yetenegi olmayanlar yatayda yerinde
   - otobus: her robottan ~10 Hz heartbeat, robot basina SEQ suruyor
   - Modbus: HB_AGE < 300 ms, TELEM_PERIOD_MS 200 -> 5 Hz,
     TELEMETRY_ENABLE 0 -> akis durur, 1 -> geri gelir
   - --estop: E-STOP cercevesi 5002'de gorunur, butun robotlar STOPPED, hiz 0,
     konumlar donar (E-STOP kartta reset ile kalkar!)
+Yalnizca --ip adresinden gelen UDP paketleri sayilir (GUI'deki kaynak
+filtresi gibi): kart ve simulator ayni anda yayin yapsa da akislar karismaz;
+baska adresten gelenler sayilip yazdirilir.
 Yalnizca Python standart kutuphanesi; Modbus istemcisi modbus_test.py'den.
 
 Ornekler:
@@ -52,12 +55,16 @@ KAYIT = 26
 KAYIT_YAPISI = struct.Struct(">BBiiihhhBBHH")
 DURUM_STOPPED = 5
 
-# ---- Robot tipleri (firmware/App/fleet/davranis.c) -------------------------
-V_YATAY = {0: 2000, 1: 1500, 2: 800, 3: 1000, 4: 2500, 5: 0, 6: 500}
-V_DIKEY = {0: 0, 1: 500, 2: 500, 3: 500, 4: 1000, 5: 0, 6: 500}
+# ---- Robot tipleri (firmware/App/fleet/davranis.c, F4) ---------------------
+V_YATAY = {0: 2000, 1: 1500, 2: 800, 3: 1000, 4: 2500, 5: 0, 6: 0}
+V_DIKEY = {0: 0, 1: 1000, 2: 750, 3: 750, 4: 1500, 5: 0, 6: 500}
 Z_AZAMI = {0: 0, 1: 4500, 2: 3000, 3: 3000, 4: 6000, 5: 0, 6: 1500}
 CAP_MOVE = 0x0001
-DEPO_ARALIGI, DEPO_KENAR = 40000, 24000
+# F4 haritasi (firmware/App/fleet/harita.h): hucre 2500 mm, sutun -1..30,
+# satir -1..10 (dis halka dahil; GIRIS ve TESLIM dis halkada).
+HUCRE_MM = 2500
+X_ARALIGI = (-1 * HUCRE_MM, 31 * HUCRE_MM)
+Y_ARALIGI = (-1 * HUCRE_MM, 11 * HUCRE_MM)
 
 
 def crc16(veri):
@@ -99,8 +106,10 @@ def kayitlar(yuk):
 class Dinleyici:
     """UDP 5001 (telemetri) ve 5002 (otobus aynasi) alicisi."""
 
-    def __init__(self, bag_ip, tlm_port, bus_port):
+    def __init__(self, bag_ip, tlm_port, bus_port, kaynak):
         self.soketler = {}
+        self.kaynak = kaynak
+        self.yabanci = {}
         for ad, port in (("tlm", tlm_port), ("bus", bus_port)):
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
@@ -131,10 +140,13 @@ class Dinleyici:
             hazir, _, _ = select.select(list(self.soketler), [], [], kalan)
             for s in hazir:
                 try:
-                    veri = s.recv(2048)
+                    veri, gonderen = s.recvfrom(2048)
                 except (BlockingIOError, ConnectionResetError):
                     continue
                 t = time.perf_counter()
+                if self.kaynak is not None and gonderen[0] != self.kaynak:
+                    self.yabanci[gonderen[0]] = self.yabanci.get(gonderen[0], 0) + 1
+                    continue
                 try:
                     sonuc[self.soketler[s]].append((t, cerceve_coz(veri)))
                 except ValueError as h:
@@ -175,6 +187,9 @@ def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip):
     g = d.topla(sure)
     tlm, bus = g["tlm"], g["bus"]
     print(f"    {len(tlm)} telemetri, {len(bus)} otobus cercevesi, {len(g['bozuk'])} bozuk")
+    if d.yabanci:
+        print("    baska adresten gelip yok sayilan: "
+              + ", ".join(f"{a} {n} paket" for a, n in sorted(d.yabanci.items())))
     for port, neden, bas in g["bozuk"][:5]:
         print(f"      bozuk ({port}): {neden}  {bas}")
     r.denetle("telemetri geliyor", len(tlm) > 0)
@@ -214,9 +229,8 @@ def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip):
             id_tamam = False
             continue
         for i, k in enumerate(ks):
-            tip, depo = filo[i]["tip"], filo[i]["depo"]
-            yerel_x = k["x"] - DEPO_ARALIGI * depo
-            if not (0 <= yerel_x <= DEPO_KENAR and 0 <= k["y"] <= DEPO_KENAR
+            tip = filo[i]["tip"]
+            if not (X_ARALIGI[0] <= k["x"] < X_ARALIGI[1] and Y_ARALIGI[0] <= k["y"] < Y_ARALIGI[1]
                     and 0 <= k["z"] <= Z_AZAMI[tip] and k["durum"] in DURUM
                     and 0 <= k["batarya"] <= 100):
                 if sinir_tamam:
@@ -229,7 +243,7 @@ def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip):
                 hiz_tamam = False
             seriler[i].append((c["sira"], k))
     r.denetle(f"her cercevede robot id'leri 0x10..{ROBOT_ILK + robot_sayisi - 1:#04x}", id_tamam)
-    r.denetle("konumlar kendi deposunda, z tip sinirinda", sinir_tamam)
+    r.denetle("konumlar haritanin icinde, z tip sinirinda", sinir_tamam)
     r.denetle("hizlar tipin v_max'inin altinda", hiz_tamam)
 
     # Ardisik cerceveler arasi yol: v_max x gecen sure (+ yuvarlama payi)
@@ -259,7 +273,9 @@ def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip):
     print(f"    {len(hareketli)}/{robot_sayisi} robot hareket etti "
           f"(MOVE yetenekli {len(gezen)}); durumlar: "
           + ", ".join(f"{DURUM[s]} {n}" for s, n in sorted(_durum_sayimi(seriler).items())))
-    r.denetle("robotlar hareket ediyor (devriye)", len(hareketli) >= max(1, len(gezen) // 2),
+    # F4: robotlar yalnizca is, devriye ve sarj icin hareket eder; bos olan
+    # parkta bekler. Siparissiz bir anda da tarayicilar devriyededir.
+    r.denetle("en az bir robot hareket ediyor (is / devriye / sarj)", len(hareketli) >= 1,
               f"({len(hareketli)})")
     r.denetle("MOVE yetenegi olmayanlar yatayda yerinde", yerinde_mi)
 
@@ -366,7 +382,11 @@ def main():
     print(f"HANGAR-3 telemetri testi -> Modbus {arg.ip}:{arg.port}, "
           f"UDP {arg.tlm}/{arg.bus} dinleniyor")
     try:
-        d = Dinleyici(arg.dinle, arg.tlm, arg.bus)
+        try:
+            kaynak = socket.gethostbyname(arg.ip)
+        except OSError:
+            kaynak = None
+        d = Dinleyici(arg.dinle, arg.tlm, arg.bus, kaynak)
     except OSError as h:
         print(f"UDP portu acilamadi: {h} (GUI ya da baska bir test calisiyor olabilir)")
         return 1

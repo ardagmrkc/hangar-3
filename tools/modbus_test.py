@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""HANGAR-3 F2/F3: Modbus TCP kabul testi.
+"""HANGAR-3 F2/F3/F4: Modbus TCP kabul testi.
 
 Karta (varsayilan 192.168.10.2:502, Unit ID 1) baglanir ve ICD'deki register
 haritasini dogrular: FC01, FC02, FC03, FC04, FC05, FC06, FC16, exception
-kodlari, TCP akisinda bolunmus/birlesik istekler ve robot tablosu.
+kodlari, TCP akisinda bolunmus/birlesik istekler ve robot tablosu. F4: siparis
+ozeti, siparis / urun / is tablolari okunur, siparis komutu register'larinin
+deger denetimleri ve AUTO_RESTOCK coil'i denenir (siparis verilmez; 50
+siparislik kabul tools/siparis_test.py'de).
 Yalnizca Python standart kutuphanesi kullanir (pymodbus gerekmez).
 
 Ornekler:
@@ -30,7 +33,14 @@ IN_SISTEM_BOYU = 22
 IN_ROBOT_TABAN, ROBOT_BLOK = 100, 16
 IN_FAULT, IN_TIMING, IN_SECURE = 400, 500, 2000
 HR_TELEM, HR_LOG, HR_SEED = 0, 1, 2
-COIL_ESTOP, COIL_TELEM, COIL_LOG = 0, 1, 2
+HR_ORDER_SKU, HR_ORDER_KM, HR_COMMAND = 10, 11, 12
+COIL_ESTOP, COIL_TELEM, COIL_LOG, COIL_AUTO_RESTOCK = 0, 1, 2, 3
+# F4 bloklari (regmap.h): ozet, siparis, urun, is tablosu
+IN_DSP, IN_SIPARIS, IN_URUN, IN_IS = 600, 650, 800, 1200
+DSP_BOYU, SIPARIS_BOYU, URUN_BOYU, IS_BOYU = 48, 112, 128, 385
+DSP_KOMUT_SAYACI, DSP_OTOMATIK_STOK, DSP_ENV_TUTARLI = 14, 17, 30
+# F4 haritasi (harita.h): hucre 2500 mm, sutun -1..30, satir -1..10
+HUCRE_MM, DUGUM_SAYISI, DUGUM_YOK = 2500, 384, 0xFFFF
 
 SISTEM = {0: "INIT", 1: "RUN", 2: "ESTOP", 3: "SAFE"}
 RESET = {0: "POR", 1: "PIN", 2: "IWDG", 3: "SW", 4: "FAULT"}
@@ -182,7 +192,7 @@ def robot_coz(blok):
         "durum": blok[1] & 0xFF, "caps": blok[2], "eff": blok[3],
         "x": i32(blok, 4), "y": i32(blok, 6), "z": i32(blok, 8),
         "batarya": blok[10] >> 8, "ariza": blok[10] & 0xFF, "is": blok[11],
-        "epoch": blok[12], "hb": blok[13], "yedek": blok[14:16],
+        "epoch": blok[12], "hb": blok[13], "urun": blok[14], "hedef": blok[15],
     }
 
 
@@ -228,11 +238,10 @@ def robot_testi(m, r, robot_sayisi):
         print(f"    {rb['id']:#04x} {TIP.get(rb['tip'], '?'):10s} {DEPO[rb['depo']] if rb['depo'] < 3 else '?'}"
               f"    {DURUM.get(rb['durum'], '?'):8s} {rb['caps']:#06x} {rb['eff']:#06x} "
               f"{rb['x']:6d} {rb['y']:6d} {rb['z']:5d} {rb['batarya']:3d}%")
-        yerel_x = rb["x"] - 40000 * rb["depo"]
         if not (rb["id"] == 0x10 + k and rb["tip"] in TIP and rb["depo"] < 3
                 and rb["caps"] == TIP_CAPS.get(rb["tip"]) and 0 <= rb["batarya"] <= 100
-                and 2000 <= yerel_x <= 22000 and 2000 <= rb["y"] <= 22000
-                and rb["yedek"] == [0, 0]):
+                and -HUCRE_MM <= rb["x"] < 31 * HUCRE_MM and -HUCRE_MM <= rb["y"] < 11 * HUCRE_MM
+                and (rb["hedef"] == DUGUM_YOK or rb["hedef"] < DUGUM_SAYISI)):
             tamam = False
             print(f"      ^ tutarsiz kayit: {rb}")
     r.denetle("robot kayitlari ICD ile tutarli", tamam)
@@ -270,8 +279,9 @@ def yazma_testi(m, r):
     r.denetle("eski tohumla ayni filo geri geldi (id, tip)", filo_sonra == filo_once)
 
     print("FC01 / FC05 coil'ler, FC02 discrete input'lar")
-    c = m.bitler(1, 0, 3)
-    print(f"    coil: ESTOP_ENGAGE {c[0]}, TELEMETRY_ENABLE {c[1]}, LOG_STREAM_ENABLE {c[2]}")
+    c = m.bitler(1, 0, 4)
+    print(f"    coil: ESTOP_ENGAGE {c[0]}, TELEMETRY_ENABLE {c[1]}, LOG_STREAM_ENABLE {c[2]}, "
+          f"AUTO_RESTOCK {c[3]}")
     try:
         m.coil_yaz(COIL_TELEM, not c[1])
         r.denetle("FC05 TELEMETRY_ENABLE degisti", m.bitler(1, COIL_TELEM, 1) == [int(not c[1])])
@@ -293,11 +303,62 @@ def hata_testi(m, r):
     r.hata_bekle("FC04 126 register -> 03", 3, lambda: m.input_oku(100, 126))
     r.hata_bekle("FC03 adres 1000 (F7) -> 02", 2, lambda: m.holding_oku(1000, 1))
     r.hata_bekle("FC02 adres 4 -> 02", 2, lambda: m.bitler(2, 4, 1))
+    r.hata_bekle("FC01 adres 4 -> 02", 2, lambda: m.bitler(1, 4, 1))
     r.hata_bekle("FC2B (desteklenmiyor) -> 01", 1, lambda: m.istek(bytes([0x2B, 0x0E, 0x01, 0x00])))
     r.hata_bekle("FC15 (desteklenmiyor) -> 01", 1,
                  lambda: m.istek(bytes([0x0F, 0, 0, 0, 1, 1, 1])))
     r.hata_bekle("Unit ID 2 -> 0B", 0x0B,
                  lambda: m.istek(struct.pack(">BHH", 4, 0, 1), unit=2))
+
+
+def f4_testi(m, r):
+    print("F4: siparis ozeti 600-647, siparisler 650-761, urunler 800-927, isler 1200-1584")
+    ozet = m.input_oku(IN_DSP, DSP_BOYU)
+    siparis = m.input_oku(IN_SIPARIS, SIPARIS_BOYU)
+    urun = m.input_oku(IN_URUN, 125) + m.input_oku(IN_URUN + 125, URUN_BOYU - 125)
+    isler = []
+    for adres in range(IN_IS, IN_IS + IS_BOYU, 125):
+        isler += m.input_oku(adres, min(125, IN_IS + IS_BOYU - adres))
+    print(f"    siparis alinan {ozet[0]}, teslim {ozet[1]}, basarisiz {ozet[2]}, aktif {ozet[6]}; "
+          f"urun {ozet[23]}, stok {ozet[40:46]}, is {isler[0]}")
+    r.denetle("F4 bloklari okundu (48 + 112 + 128 + 385)",
+              (len(ozet), len(siparis), len(urun), len(isler)) == (48, 112, 128, 385))
+    r.denetle("ENV_TUTARLI = 1", ozet[DSP_ENV_TUTARLI] == 1)
+    n = isler[0]
+    r.denetle("is listesi: sayi <= 64, listenin otesi 0", n <= 64 and not any(isler[1 + 6 * n:]),
+              f"({n})")
+    urunler = [urun[i:i + 4] for i in range(0, 128, 4) if urun[i]]
+    r.denetle("urun sayisi ozetteki aktif urunle ayni", len(urunler) == ozet[23],
+              f"({len(urunler)} / {ozet[23]})")
+    r.denetle("urun kayitlari: sku 0-5, durum 1-5, dugum gecerli",
+              all((u[1] >> 8) < 6 and 1 <= (u[1] & 0xFF) <= 5 and (u[2] < DUGUM_SAYISI or u[2] == DUGUM_YOK)
+                  for u in urunler))
+    r.denetle("COMMAND her zaman 0 okunur", m.holding_oku(HR_COMMAND, 1) == [0])
+
+    print("F4: siparis komutu register'lari (10-12) ve AUTO_RESTOCK (coil 3)")
+    eski = m.holding_oku(HR_ORDER_SKU, 2)
+    sayac = m.input_oku(IN_DSP + DSP_KOMUT_SAYACI, 1)[0]
+    r.hata_bekle("FC16 sku 6 -> 03", 3, lambda: m.registerler_yaz(HR_ORDER_SKU, [6, 10, 1]))
+    r.hata_bekle("FC16 km 0 -> 03", 3, lambda: m.registerler_yaz(HR_ORDER_SKU, [0, 0, 1]))
+    r.hata_bekle("FC16 km 2001 -> 03", 3, lambda: m.registerler_yaz(HR_ORDER_SKU, [0, 2001, 1]))
+    r.hata_bekle("FC06 COMMAND 3 -> 03", 3, lambda: m.tek_register_yaz(HR_COMMAND, 3))
+    r.hata_bekle("FC03 adres 13 -> 02", 2, lambda: m.holding_oku(13, 1))
+    r.hata_bekle("FC04 adres 648 (bosluk) -> 02", 2, lambda: m.input_oku(648, 1))
+    r.hata_bekle("FC04 adres 928 -> 02", 2, lambda: m.input_oku(928, 1))
+    r.hata_bekle("FC04 adres 1585 -> 02", 2, lambda: m.input_oku(1585, 1))
+    time.sleep(0.1)
+    r.denetle("gecersiz komutlar Dispatcher'a gitmedi, ayarlar degismedi",
+              m.input_oku(IN_DSP + DSP_KOMUT_SAYACI, 1)[0] == sayac
+              and m.holding_oku(HR_ORDER_SKU, 2) == eski)
+    oto = m.bitler(1, COIL_AUTO_RESTOCK, 1)[0]
+    try:
+        m.coil_yaz(COIL_AUTO_RESTOCK, not oto)
+        time.sleep(0.1)
+        r.denetle("FC05 AUTO_RESTOCK degisti, ozette de gorunuyor",
+                  m.bitler(1, COIL_AUTO_RESTOCK, 1) == [int(not oto)]
+                  and m.input_oku(IN_DSP + DSP_OTOMATIK_STOK, 1) == [int(not oto)])
+    finally:
+        m.coil_yaz(COIL_AUTO_RESTOCK, bool(oto))
 
 
 def akis_testi(m, r):
@@ -401,6 +462,7 @@ def main():
         robot_testi(m, r, s[4])
         yazma_testi(m, r)
         hata_testi(m, r)
+        f4_testi(m, r)
         akis_testi(m, r)
         istemci_testi(arg.ip, arg.port, r)
 

@@ -16,6 +16,11 @@
  * Butun 16 gorev her zaman olusturulur (filo 12-16 robot); filoda olmayan
  * slotlar adim atmaz, yalnizca filo neslinin degisimine bakar (RNG_SEED
  * yazilinca filo yeniden uretilir).
+ *
+ * F4: TASK_ASSIGN (Dispatcher'dan, DST robot) davranis_mesaj ile islenir;
+ * robot isi kabul eder ya da reddeder (TASK_ACK), is tablosundaki kendi
+ * isini fencing (epoch) denetimiyle yazar. Filo yeniden uretilirken
+ * gorevler durakta bekler (filo.h).
  */
 #ifndef ROBOT_GOREVI_H
 #define ROBOT_GOREVI_H
@@ -32,6 +37,8 @@ typedef struct
     uint32_t adim;          /* atilan 50 ms adimi                          */
     uint32_t mesaj;         /* inbox'tan alinan mesaj                      */
     uint32_t estop;         /* E-STOP mesajiyla aninda durma               */
+    uint32_t gorev;         /* islenen TASK_ASSIGN (F4)                    */
+    uint32_t durak;         /* filo yenilenirken beklenen periyot          */
     uint32_t hb_dusen;      /* BusQueue dolu: heartbeat atildi             */
     uint32_t gecikme;       /* adim siniri kacirildi, yeniden hizalandi   */
     uint32_t en_az_yigin;   /* kelime                                      */
