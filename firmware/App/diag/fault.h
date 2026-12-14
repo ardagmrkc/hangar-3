@@ -32,6 +32,11 @@ void fault_yigin_tasmasi(const char *gorev_adi);
  * slot). */
 void fault_iwdg_kaydet(uint32_t wdg_maske, const char *ad);
 
+/* Gecerli IWDG kaydinin maskesine sonradan takilan gorevleri ekler (gorev
+ * adi ilk tespitte kalir). Ilk tespit ile IWDG reseti arasinda WdgMgr bir
+ * tur daha tarar: deadlock'ta ikinci gorev bir tur sonra gorulur. */
+void fault_iwdg_maske_ekle(uint32_t ek_maske);
+
 /* Gecerli IWDG kaydini siler (aclik denetcisinin yanlis alarmi). Diger
  * tipler korunur. */
 void fault_iwdg_iptal(void);

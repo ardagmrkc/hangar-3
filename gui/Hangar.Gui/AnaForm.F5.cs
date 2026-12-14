@@ -87,11 +87,11 @@ internal sealed partial class AnaForm
     private readonly Button enjDugmesi = new() { Text = "Enjekte et", AutoSize = true };
     private readonly Label enjNotu = new() { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 4, 8, 4), MaximumSize = new Size(560, 0) };
     private FaultKaydi? sonFault;
-    private (uint Pc, uint Lr, string Elf, string Program)? cozulen;
+    private (uint Pc, uint Lr, string Elf, DateTime ElfZamani, string Program)? cozulen;
     private KaynakYeri? pcYeri;
     private KaynakYeri? lrYeri;
     private uint? elfHash;
-    private string? elfHashYolu;
+    private (string Yol, DateTime Zaman, long Boy)? elfHashAnahtari;
     private bool cozuluyor;
 
     // ---- Log
@@ -585,11 +585,24 @@ internal sealed partial class AnaForm
             return;
         }
         string? hata = await SistemKomutuGonder(new SistemKomutu(SistemKomutTuru.Enjeksiyon, (ushort)t), $"FAULT_INJECT {ad}");
-        if (hata is not null)
+        if (hata is null)
         {
-            MessageBox.Show(this, $"Enjeksiyon gönderilemedi: {hata}\n(Release derlemesinde FAULT_INJECT kapalıdır: exception 03.)",
-                            Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
         }
+        if (hata.StartsWith(ModbusWorker.GonderilemediOneki, StringComparison.Ordinal))
+        {
+            // Yazma karta ulasmis olabilir: takilma turleri (ozellikle 8, mesgul
+            // dongu) Modbus gorevini de durdurur, cevap gelmeden kart resetlenir.
+            MessageBox.Show(this,
+                $"Kart cevap vermedi ve bağlantı koptu ({hata}).\n\n" +
+                "Komut büyük olasılıkla uygulandı: takılma türleri Modbus'ı da durdurur, ardından kart " +
+                "resetlenir. Tekrar basmayın; GUI yeniden bağlanınca kayıt bu sekmede görünür. İkinci bir " +
+                "enjeksiyon yeni açılışta ikinci fault sayılır (üçüncüde SAFE).",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        MessageBox.Show(this, $"Enjeksiyon gönderilemedi: {hata}\n(Release derlemesinde FAULT_INJECT kapalıdır: exception 03.)",
+                        Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     // ================================================================ goruntu
@@ -636,7 +649,10 @@ internal sealed partial class AnaForm
         Metin(enjNotu, (g?.EnjeksiyonAcik == true)
             ? $"Beklenen: {TaniAdlari.Enjeksiyonlar[secili].Beklenen}. Resetten sonra kayıt bu sekmede, " +
               "olaylar kara kutuda görünür (IWDG için HNG_IWDG_ENABLE=1 derlemesi gerekir)."
-            : "Bu derlemede kapalı (Release ya da HNG_FAULT_INJECT=0): kart komutu reddeder.");
+            : (g?.GuvenliMod == true)
+                ? "SAFE modda kapalı: Dispatcher ve robotlar çalışmadığı için enjeksiyon uygulanamaz. " +
+                  "Kartın RESET düğmesine basın (sayaç sıfırlanır)."
+                : "Bu derlemede kapalı (Release ya da HNG_FAULT_INJECT=0): kart komutu reddeder.");
     }
 
     private string CapsDurumMetni(Anlik? a, GuvenlikOzeti? g)
@@ -741,9 +757,12 @@ internal sealed partial class AnaForm
         {
             return "ELF seçilmedi";
         }
-        if (elfHashYolu != elf)
+        // Yol ayni kalsa da ELF yeniden derlenmis olabilir: zaman ve boy da anahtarda.
+        FileInfo fi = new(elf);
+        (string, DateTime, long) anahtar = (elf, fi.LastWriteTimeUtc, fi.Length);
+        if (elfHashAnahtari != anahtar)
         {
-            elfHashYolu = elf;
+            elfHashAnahtari = anahtar;
             try
             {
                 elfHash = ElfOkuyucu.SembolDegeri(elf, "hng_build_hash");
@@ -776,11 +795,13 @@ internal sealed partial class AnaForm
             return;
         }
         (uint pc, uint lr) = Addr2Line.SorguAdresleri(f);
-        if ((cozulen is { } c) && (c.Pc == pc) && (c.Lr == lr) && (c.Elf == elf) && (c.Program == program))
+        DateTime elfZamani = File.Exists(elf) ? File.GetLastWriteTimeUtc(elf) : DateTime.MinValue;
+        if ((cozulen is { } c) && (c.Pc == pc) && (c.Lr == lr) && (c.Elf == elf) && (c.ElfZamani == elfZamani) &&
+            (c.Program == program))
         {
             return;
         }
-        cozulen = (pc, lr, elf, program);
+        cozulen = (pc, lr, elf, elfZamani, program);
         pcYeri = null;
         lrYeri = null;
         if ((pc == 0) && (lr == 0))

@@ -192,6 +192,23 @@ void fault_iwdg_kaydet(uint32_t wdg_maske, const char *ad)
     __set_PRIMASK(primask);
 }
 
+void fault_iwdg_maske_ekle(uint32_t ek_maske)
+{
+    fault_record_t *const f = &taslak;
+    uint32_t const primask = __get_PRIMASK();
+
+    __disable_irq();
+    if ((fault_gecerli(&g_fault) != 0U) && (g_fault.type == FAULT_IWDG) &&
+        ((g_fault.wdg_maske | ek_maske) != g_fault.wdg_maske))
+    {
+        *f = g_fault;
+        f->wdg_maske |= ek_maske;
+        fault_muhurle(f);
+        kalici_kayda_yaz(f);
+    }
+    __set_PRIMASK(primask);
+}
+
 void fault_iwdg_iptal(void)
 {
     uint32_t const primask = __get_PRIMASK();

@@ -545,7 +545,8 @@ aynıdır (NUnit testi denetler).
 | 7 | Monitor | | |
 
 WdgMgr (öncelik 3) 100 ms'de bir tarar; takılan slot yoksa IWDG1'i (nominal 250 ms) besler. Takılan
-slot varsa beslemeyi bırakır, fault kaydına IWDG tipi, maske ve ilk takılanın adı yazılır. Açlık
+slot varsa beslemeyi bırakır, fault kaydına IWDG tipi, maske ve ilk takılanın adı yazılır; resetten
+önceki son taramada takılan yeni slotlar maskeye eklenir (ad değişmez). Açlık
 denetçisi (TIM2 CC1 kesmesi, 25 ms) WdgMgr 150 ms çalışmadıysa o an çalışan görevin adını yazar.
 En kötü reset süresi 486 ms. IWDG debugger'da durur. `HNG_IWDG_ENABLE=0` derlemesinde takılma
 loglanır ama reset olmaz.

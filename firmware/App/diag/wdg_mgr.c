@@ -110,7 +110,15 @@ static void wdg_mgr_gorevi(void *parametre)
         }
         else
         {
-            /* IWDG reseti bekleniyor */
+            /* IWDG reseti bekleniyor. Bu arada takilan baska gorev olursa
+             * (deadlock'un ikinci tarafi) kayda eklenir. */
+            uint32_t const yeni = takilan & ~g_wdg_mgr.takilan;
+
+            if (yeni != 0U)
+            {
+                g_wdg_mgr.takilan |= yeni;
+                fault_iwdg_maske_ekle(yeni);
+            }
         }
     }
 }

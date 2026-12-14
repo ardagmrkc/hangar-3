@@ -648,7 +648,10 @@ void modbus_srv_init(const acilis_bilgisi_t *a)
     goruntu.surum_ozeti = HNG_BUILD_HASH;
     fault_regmap_kodla(fault_son_kayit(), goruntu.fault);
 #if defined(HNG_FAULT_INJECT) && (HNG_FAULT_INJECT != 0)
-    ayarlar.enjeksiyon_izinli = 1U;
+    /* SAFE modda Dispatcher ve robotlar baslatilmaz: enjeksiyon hedefi
+     * hic calismaz, komut sessizce kabul edilip unutulurdu. Reddedilir
+     * (exception 03, guvenlik blogunda ENJEKSIYON = 0). */
+    ayarlar.enjeksiyon_izinli = (a->guvenli_mod == 0U) ? 1U : 0U;
 #endif
     logger_ayar((uint8_t)ayarlar.log_seviyesi, ayarlar.log_akisi_acik);
     /* SESSION_ID: her acilista yeni (F7: nonce'un ilk 7 bayti buradan). */

@@ -40,7 +40,7 @@ F0 donanımı:
 | F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Geçti** (11.12.2026, kartta): `modbus_test.py` 36/36, `--hiz` 39/39; Wireshark'ta FC03/04/16 doğru ayrıştı, 12 bilinçli hatalı isteğin 12'si doğru exception koduyla döndü, hatalı paket yok; GUI v0 27 dakikada 43.359 isteği exception'sız okudu (ayrıntılar: "Kartta alınan sonuçlar") |
 | F3 | 16 robot 10 Hz konum yayınlıyor, harita canlı | **Geçti** (11.12.2026, kartta): 3 Wireshark yakalamasında 16 / 15 / 13 robotluk filolar (tohuma göre), telemetri 100,000 ms (Modbus'tan 250 / 500 ms'ye geçti), robot başına 10 Hz heartbeat, SEQ kaybı ve CRC/LEN hatası 0, Modbus'ta 0 exception; E-STOP 3–8 ms'de otobüste, bütün robotlar bir sonraki heartbeat'te STOPPED. Testte bulunan saat hatası (+%0,84, ST-LINK MCO) giderildi: −%0,001 (ayrıntılar: "Kartta alınan sonuçlar (F3)"). PC'de: simülatörde `telemetri_test.py` 27/27, NUnit 44/44, host 99 test, IAR Debug/Release 0 hata / 0 uyarı |
 | F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 154 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 38/38, IAR Debug/Release 0 hata / 0 uyarı. **Kartta 50 siparişlik koşu henüz yapılmadı** (adımlar: "Kart testi (F4)") |
-| F5 | 6 fault tipi doğru tip + dosya:satır; HANG / döngü / meşgul / deadlock ≤ 500 ms'de doğru görev adıyla reset; 3 fault → SAFE; buton E-STOP ≤ 5 ms; mod matrisi; kara kutu fault'tan sonra görünüyor | **PC'de geçti** (14.12.2026): host 188 test (watchdog zaman hesabı, mod matrisi, kara kutu koruma / döküm, `caps_valid`), NUnit 83 geçti + 6 HIL atlandı, simülatöre karşı uçtan uca (fault kaydı, 51 kayıtlık döküm, MODE_SET, NACK), `modbus_test.py` 65/65 (`--estop` ile 69/69), `telemetri_test.py` 22/22, dissector 63/63, IAR Debug/Release 0 hata / 0 uyarı (`HNG_IWDG_ENABLE=1`). **Kart testleri henüz yapılmadı** (adımlar: "Kart testi (F5)") |
+| F5 | 6 fault tipi doğru tip + dosya:satır; HANG / döngü / meşgul / deadlock ≤ 500 ms'de doğru görev adıyla reset; 3 fault → SAFE; buton E-STOP ≤ 5 ms; mod matrisi; kara kutu fault'tan sonra görünüyor | **PC'de geçti** (14.12.2026): host 189 test (watchdog zaman hesabı, mod matrisi, kara kutu koruma / döküm, `caps_valid`), NUnit 83 geçti + 6 HIL atlandı, simülatöre karşı uçtan uca (fault kaydı, 51 kayıtlık döküm, MODE_SET, NACK), `modbus_test.py` 65/65 (`--estop` ile 69/69), `telemetri_test.py` 22/22, dissector 63/63, IAR Debug/Release 0 hata / 0 uyarı (`HNG_IWDG_ENABLE=1`). **Kart testleri henüz yapılmadı** (adımlar: "Kart testi (F5)") |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -1055,7 +1055,9 @@ SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable
   izlenmez).
 - **WdgMgr** (öncelik 3) 100 ms'de bir tarar; takılan yoksa IWDG1'i besler. Takılan varsa beslemeyi
   **kalıcı olarak** bırakır (görev kendine gelse de reset gelir), fault kaydına IWDG tipi, maske ve ilk
-  takılanın adını yazar, `WDG_STUCK` loglar. Önceliği bilerek düşük: CPU'yu yiyen bir görev WdgMgr'ı
+  takılanın adını yazar, `WDG_STUCK` loglar. IWDG son beslemeden en erken 222 ms sonra resetlediği için
+  bir tur daha tarar ve o turda takılan yeni görevleri maskeye ekler: deadlock'ta ikinci taraf bir tur
+  geç görülür (kartta ilk denemede maske yalnızca Dispatcher çıkmıştı). Önceliği bilerek düşük: CPU'yu yiyen bir görev WdgMgr'ı
   çalıştırmazsa IWDG de beslenmez.
 - **Açlık denetçisi:** meşgul döngüde suçlu WdgMgr değil, o an çalışan görevdir. TIM2 CC1 kesmesi
   (25 ms, NVIC 4: FreeRTOS kritik bölümleri maskelemez, API çağırmaz) WdgMgr 150 ms'dir çalışmadıysa
@@ -1168,12 +1170,12 @@ denetlenir (`hangar.log.crc.bad`). Örnek filtreler: `hangar.log.event == 0x0012
 | `test_fault_kayit.c` | 6 | CRC-32, mühür ve geçerlilik, görev adı, 400–431 kodlaması (2 karakter / register), boş kayıt ve doyma, SW → FAULT kesinleştirme |
 | `test_log_kayit.c` | 7 | kayıt düzeni ve CRC (0x29B1), argüman paketleme, ilk açılış, fault sonrası koruma ve döküm (REPLAY / SON), bozuk başlık, LOG_RECORD yükü, sel: kayıp ve seq |
 | `test_modlar.c` | 6 | `caps_valid`, dokümandaki mod matrisi, override ve sınırlar, SysEvents mod bitleri, Safety E-STOP ve MODE_SET / CAPS akışı |
-| `test_wdg.c` | 8 | zaman aşımları, sayaç 0'a dönmez, hiç gelmeyen izlenmez, düzenli check-in takılmaz, **takılma ≤ 500 ms'de reset** (hesap), maske okuma durumu değiştirmez, slot adları, boot döngüsü (3 → SAFE, 60 s, POR) |
+| `test_wdg.c` | 9 | zaman aşımları, sayaç 0'a dönmez, hiç gelmeyen izlenmez, düzenli check-in takılmaz, **takılma ≤ 500 ms'de reset** (hesap), deadlock'ta iki görev de maskede (ilk tespitten sonraki tarama), maske okuma durumu değiştirmez, slot adları, boot döngüsü (3 → SAFE, 60 s, POR) |
 | `test_davranis.c` (+2) | 13 | YANGIN: ürünü bırakır, tahliye; SIZINTI: HAZMAT dışı durur |
 | `test_dispatcher.c` (+3) | 11 | modlara göre atama kuralları, CAPS_OVERRIDE ile atama, mod kesintisinde işin yeniden kuyruğa girmesi |
 | `test_regmap.c` (+2) | 17 | fault ve güvenlik blokları, sistem komutu doğrulaması |
 
-Toplam **22 dosya, 188 test**, hepsi geçiyor. NUnit **83 geçti, 6 atlandı** (kart gerektiren HIL
+Toplam **22 dosya, 189 test**, hepsi geçiyor. NUnit **83 geçti, 6 atlandı** (kart gerektiren HIL
 testleri); F5 için ICD uyumu (`FREG_*`, `REG_GV_*`, olay ve kaynak kodları, WDG slot adları `wdg.c` ile),
 fault / CFSR çözümü, addr2line çıktısı, gerçek IAR ELF'inde BUILD_HASH, log kaydı / SEQ boşluğu / SQLite
 ve simülatöre karşı uçtan uca (fault kaydı, döküm, MODE_SET, NACK). `tools/modbus_test.py` F5 bloklarını
@@ -1194,8 +1196,10 @@ reddini dener; kartta Debug ile 66 denetim çıkar.
    satır ICD'deki tabloyla aynı olmalı (1–3 `enjeksiyon.c`, 5 `enjeksiyon.c` satırı kayıtta, 9 `kilit.c`;
    4'te görev adı Dispatcher). Her resette "Ardışık fault" artar: **üçüncüden sonra kart SAFE açılır**
    (Sistem durumu SAFE, robot ve Dispatcher yok) — kabulün bir maddesi. SAFE'te Dispatcher çalışmadığı
-   için enjeksiyon da çalışmaz: kartın **RESET** düğmesine basın (sayaç sıfırlanır), kalan üç türle
-   devam edin.
+   için kart enjeksiyonu reddeder (exception 03, GUI'de düğme kapalı): kartın **RESET** düğmesine basın
+   (sayaç sıfırlanır), kalan türlerle devam edin. Arada elle reset gerekmez; fault kartı kendisi
+   resetler. SAFE'e düşmeden sürdürmek için iki enjeksiyon arasında 60 s bekleyin (başarılı çalışma
+   sayacı sıfırlar) ya da RESET'e basın.
 4. **Takılmalar (≤ 500 ms):** lojik analizörü PE13 (D3) ve NRST'ye (Arduino güç başlığındaki RESET)
    bağlayın, NRST düşen kenarında tetikleyin. 6 HANG robot, 7 sonsuz döngü, 8 meşgul döngü, 10 deadlock:
    PE13 ↑ → NRST ↓ ≤ 500 ms (beklenen 300–490 ms), kayıtta tip IWDG ve görev adı sırasıyla Robot10,

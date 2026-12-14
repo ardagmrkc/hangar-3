@@ -354,11 +354,14 @@ public sealed class ModbusWorker : IAsyncDisposable
             }
             catch (Exception e)
             {
-                is_.Sonuc.TrySetResult($"Gönderilemedi: {e.Message}");
+                is_.Sonuc.TrySetResult(GonderilemediOneki + e.Message);
                 throw;
             }
         }
     }
+
+    /// <summary>Komut sirasinda baglanti koptu (yazma gitmis olabilir); sonuc metni bununla baslar.</summary>
+    public const string GonderilemediOneki = "Gönderilemedi: ";
 
     private ushort[]? GuvenlikOku()
     {

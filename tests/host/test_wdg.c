@@ -93,6 +93,67 @@ static uint32_t takilma_reset_ms(uint32_t c)
     return sonuc - c;
 }
 
+/* Deadlock: Dispatcher c'de, Robot10 c + d'de (d <= 70 ms: 20 ms bekleme ve
+ * robotun 50 ms'lik turu) son kez check-in yapar. WdgMgr ilk tespitte IWDG'yi
+ * birakir; IWDG en erken son besleme + 222 ms'de resetler, araya bir tarama
+ * daha girer. Iki gorev de resetten onceki maskede olmali (kartta ilk
+ * denemede yalnizca Dispatcher kaydedilmisti: maske ilk tespitte donuyordu). */
+#define IWDG_EN_KISA_MS     222U    /* reload 250, LSI 36 kHz */
+
+static uint32_t deadlock_maskesi(uint32_t c, uint32_t d)
+{
+    uint32_t son_besleme = 0U;
+    uint32_t maske = 0U;
+    uint32_t reset = 0xFFFFFFFFUL;
+    uint32_t t;
+
+    for (t = 0U; t < reset; t += 10U)
+    {
+        if ((t <= c) && ((t % 50U) == 0U))
+        {
+            wdg_checkin(WDG_DISPATCHER);
+        }
+        if ((t <= (c + d)) && ((t % 50U) == 0U))
+        {
+            wdg_checkin(WDG_ROBOT0);
+        }
+        if ((t % TUR_MS) == 0U)
+        {
+            uint32_t const takilan = wdg_tara(t);
+
+            if ((takilan == 0U) && (maske == 0U))
+            {
+                son_besleme = t;
+            }
+            else if (maske == 0U)
+            {
+                maske = takilan;            /* ilk tespit: besleme biter */
+                reset = son_besleme + IWDG_EN_KISA_MS;
+            }
+            else
+            {
+                maske |= takilan;           /* wdg_mgr.c: fault_iwdg_maske_ekle */
+            }
+        }
+    }
+    return maske;
+}
+
+static void test_deadlock_iki_gorev_de_maskede(void)
+{
+    uint32_t c;
+    uint32_t d;
+
+    for (c = 1000U; c < 1100U; c += 50U)
+    {
+        for (d = 0U; d <= 70U; d += 10U)
+        {
+            wdg_baslat();
+            TEST_ASSERT_EQUAL_HEX32((1UL << WDG_DISPATCHER) | (1UL << WDG_ROBOT0), deadlock_maskesi(c, d));
+        }
+    }
+}
+
 static void test_takilma_500ms_icinde(void)
 {
     uint32_t c;
@@ -167,6 +228,7 @@ int main(void)
     RUN_TEST(test_hic_gelmeyen_izlenmez);
     RUN_TEST(test_duzenli_checkin_takilmaz);
     RUN_TEST(test_takilma_500ms_icinde);
+    RUN_TEST(test_deadlock_iki_gorev_de_maskede);
     RUN_TEST(test_takilan_maske_durumu_degistirmez);
     RUN_TEST(test_slot_adlari);
     RUN_TEST(test_boot_dongusu);

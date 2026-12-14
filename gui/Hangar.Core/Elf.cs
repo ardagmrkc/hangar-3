@@ -149,6 +149,35 @@ public static partial class Addr2Line
                                                 int zamanAsimiMs = 5000)
     {
         ArgumentNullException.ThrowIfNull(adresler);
+        IReadOnlyList<KaynakYeri> ilk = BirKezCoz(program, elf, adresler, zamanAsimiMs);
+
+        // IAR ELF'inde bazi komut adreslerinin satiri yok: addr2line orada bir
+        // yerel etiket ("??enjeksiyon_denetle_5") ve "dosya:?" verir (kartta
+        // sifira bolmede UDIV'in kendisi). Ayni komutun bir onceki baytina
+        // sorulunca satir gelir; sonuc yine asil adresle dondurulur.
+        List<int> eksik = [.. Enumerable.Range(0, ilk.Count).Where(i => (ilk[i].Satir == 0) && (ilk[i].Adres > 1))];
+        if (eksik.Count == 0)
+        {
+            return ilk;
+        }
+        IReadOnlyList<KaynakYeri> ikinci = BirKezCoz(program, elf, [.. eksik.Select(i => ilk[i].Adres - 1)], zamanAsimiMs);
+        List<KaynakYeri> sonuc = [.. ilk];
+        for (int k = 0; k < eksik.Count; k++)
+        {
+            KaynakYeri y = ikinci[k];
+            if (y.Satir > 0)
+            {
+                KaynakYeri eski = ilk[eksik[k]];
+                sonuc[eksik[k]] = new KaynakYeri(eski.Adres, y.Fonksiyon.Length > 0 ? y.Fonksiyon : eski.Fonksiyon,
+                                                 y.Dosya, y.Satir);
+            }
+        }
+        return sonuc;
+    }
+
+    private static IReadOnlyList<KaynakYeri> BirKezCoz(string program, string elf, IReadOnlyList<uint> adresler,
+                                                       int zamanAsimiMs)
+    {
         ProcessStartInfo bilgi = new(program)
         {
             RedirectStandardOutput = true,

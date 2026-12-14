@@ -8,7 +8,9 @@
  *    takilan slot yoksa IWDG beslenir. Takilan slot varsa IWDG bir daha
  *    beslenmez (kilitli: gorev kendine gelse de reset gelir), fault kaydina
  *    IWDG tipi, takilan maske ve ilk takilan gorevin adi yazilir; reset
- *    IWDG'den gelir. Dusuk oncelik bilerek: CPU'yu yiyen bir gorev WdgMgr'i
+ *    IWDG'den gelir. Son beslemeden en erken 222 ms sonra geldigi icin
+ *    tespitten sonra bir tur (100 ms) daha taranir; o turda takilan yeni
+ *    gorevler (deadlock'un ikinci tarafi) maskeye eklenir. Dusuk oncelik bilerek: CPU'yu yiyen bir gorev WdgMgr'i
  *    calistirmazsa IWDG beslenmez (aclik da yakalanir).
  *  - Aclik denetcisi: TIM2 CC1 kesmesi (25 ms, oncelik 4: FreeRTOS kritik
  *    bolumleri onu maskelemez, FreeRTOS API'si cagirmaz). WdgMgr 150 ms'dir
@@ -47,7 +49,7 @@
 typedef struct
 {
     uint32_t tur;
-    uint32_t takilan;           /* ilk tespit edilen maske (kilitli)        */
+    uint32_t takilan;           /* takilan maske (0 degilse IWDG kilitli)  */
     uint32_t aclik;             /* aclik denetcisi tetiklendi               */
     uint32_t besleme;
     uint8_t  iwdg_acik;
