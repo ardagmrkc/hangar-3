@@ -225,6 +225,21 @@ uint8_t filo_depolari(uint8_t depolar[HNG_AZAMI_ROBOT])
     return adet;
 }
 
+uint8_t filo_tipleri(uint8_t tipler[HNG_AZAMI_ROBOT])
+{
+    uint8_t adet;
+    uint8_t k;
+
+    taskENTER_CRITICAL();
+    adet = robot_sayisi;
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        tipler[k] = robotlar[k].type;
+    }
+    taskEXIT_CRITICAL();
+    return adet;
+}
+
 void filo_hb_kaydet(uint8_t k)
 {
     if (k < HNG_AZAMI_ROBOT)

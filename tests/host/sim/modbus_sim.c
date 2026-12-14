@@ -27,6 +27,9 @@
  *    100 ms'de bir kara kutuya yazilir ve LOG_STREAM_ENABLE aciksa 40'arli
  *    LOG_RECORD (0x90) cerceveleriyle 5003'e gider. FAULT_INJECT yoktur
  *    (kartta da yalnizca debug derlemesinde).
+ *  - F6: robot arizasi (SYS_KOMUT_ROBOT_ARIZA) simulatorde hep aciktir:
+ *    robot hemen arizalanir / onarilir; COMM'daki robotun heartbeat'i
+ *    kesilir, Modbus robot kaydi (kartta filo tablosu) donar.
  * Kartta Dispatcher komutu CmdQueue uzerinden en gec 50 ms sonra isler;
  * burada komut istek islenirken hemen islenir.
  * Kartta 192.168.10.1:5001 (telemetri), 192.168.10.255:5002 (otobus
@@ -250,12 +253,14 @@ static void filo_adim(void)
     {
         robot_t *const r = &filo.w.robotlar[k];
 
-        if (filo.hb_sayac >= HB_ADIM_SAYISI)
+        if ((filo.hb_sayac >= HB_ADIM_SAYISI) && (davranis_sessiz(&filo.w.davranis[k]) == 0U))
         {
             bus_mesaj_t m;
 
+            /* F6: COMM arizasindaki robot heartbeat gondermez */
+
             /* kartta BusRouter heartbeat'i kaydeder ve 5002'ye aynalar */
-            bus_hb_hazirla(&m, r, filo.hb_sira[k]);
+            bus_hb_hazirla(&m, r, filo.w.davranis[k].dugum, filo.hb_sira[k]);
             filo.hb_sira[k]++;
             filo.son_hb_ms[k] = simdi;
             bus_yayinla(&m);
@@ -578,6 +583,17 @@ static void sys_komut_isle(void)
         }
         f5_bus(&b);
         break;
+    case SYS_KOMUT_ROBOT_ARIZA:
+        /* F6: kartta robot gorevi bir sonraki adimda uygular; burada hemen */
+        if (ayarlar.sys_arg1 < filo.w.adet)
+        {
+            dunya_ariza(&filo.w, (uint8_t)ayarlar.sys_arg1, (uint8_t)ayarlar.sys_arg2);
+        }
+        else
+        {
+            son_sys_sonuc = SYS_SONUC_RED;
+        }
+        break;
     default:
         son_sys_sonuc = SYS_SONUC_YOK;      /* ENJEKSIYON: simulatorde yok */
         break;
@@ -647,6 +663,19 @@ static void f4_guncelle(void)
     ek.fencing_red = g_is.fencing_red;
     ek.rez_engellenen = g_rez.engellenen;
     ek.askiya = g_is.askiya;
+    ek.robot_ariza_izinli = ayarlar.robot_ariza_izinli;
+    for (uint8_t k = 0U; k < filo.w.adet; k++)
+    {
+        dv_sayac_t const *const c = &filo.w.davranis[k].sayac;
+
+        ek.kendi_toparlama += c->toparlama;
+        ek.servis_ustlenme += c->servis_ustlenme;
+        ek.servis_onarim += c->servis_onarim;
+        if (c->en_uzun_servis_ms > ek.en_uzun_servis_ms)
+        {
+            ek.en_uzun_servis_ms = c->en_uzun_servis_ms;
+        }
+    }
     regmap_f4_kodla(&goruntu, &o, &t, urunler, &e, &ek, filo.w.simdi_ms);
 }
 
@@ -664,7 +693,8 @@ static void goruntu_guncelle(void)
     goruntu.calisma_s = (uint32_t)((simdi - baslangic_ms) / 1000U);
     goruntu.polis_kaybi = (uint16_t)(kova.dusurulen & 0xFFFFU);
     goruntu.robot_sayisi = filo.w.adet;
-    memcpy(goruntu.robotlar, filo.w.robotlar, sizeof(goruntu.robotlar));
+    /* F6: kartta filo tablosu; COMM arizasindaki robotun kaydi donar */
+    memcpy(goruntu.robotlar, filo.w.gorunen, sizeof(goruntu.robotlar));
     for (uint8_t k = 0U; k < HNG_AZAMI_ROBOT; k++)
     {
         uint64_t const yas = simdi - filo.son_hb_ms[k];
@@ -845,6 +875,7 @@ int main(int argc, char **argv)
     baslangic_ms = simdi_ms();
     srand((unsigned)baslangic_ms);
     regmap_ayarlar_varsayilan(&ayarlar);
+    ayarlar.robot_ariza_izinli = 1U;    /* F6: simulatorde robot arizasi hep acik */
     safety_durum_baslat(&guv);
     log_host_sifirla();
     log_host_kapasite(LOG_KUYRUK);              /* kartta LogQueue 128 */

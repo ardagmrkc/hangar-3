@@ -30,6 +30,23 @@
  *     elinden almaz (temel oncelik gerekir): yoksa askiya alinan is de
  *     yaslandiginda geri almaya kalkar, iki is birbirini keserdi. Robot
  *     yine yoksa is bekler; 30 s'den uzun bekleyen is alarm sayilir.
+ *
+ * F6 ariza devri (her turun basinda, siparislerden once):
+ *  - tespit: robot kaydinda durum FAULT (oz bildirim: MOTOR, BATARYA),
+ *    heartbeat yasi > DSP_HB_OLU_MS (3 heartbeat kacti: COMM) ya da isin
+ *    kirasi doldu (robot DSP_KIRA_MS boyunca PROGRESS yazmadi: TAKILI).
+ *    Arizali robota is atanmaz; robot onarilip isini birakinca (job_id 0,
+ *    heartbeat taze, durum FAULT degil) yeniden adaydir,
+ *  - devir: robotun suren isleri SUSPENDED olur, sahip 0, epoch artar.
+ *    Urun robottaysa robotun hucresinde ARIZADA olur, is RESCUE'ya doner
+ *    (kaynak: o hucre, hedef: asil isin hedefi, yetenek urunden: CARRY,
+ *    agirsa HEAVY, tehlikeliyse HAZMAT). Robot urunu hedefe birakmis ama
+ *    TASK_DONE yazamadan arizalandiysa is tamam sayilir (tam bir kez).
+ *    Is ayni turda bos robota atanir (FAILOVER logu: tespitten atamaya
+ *    sure); robot yoksa bekler. Isin robotu DSP_DEVIR_AZAMI kez arizalanirsa
+ *    is FAILED (IS_SONUC_DEVIR) ve alarm,
+ *  - arizali robot hucre rezervasyonlarini korur; digerleri cevresinden
+ *    gecer.
  * TASK_ASSIGN mesajlari kilit icinde hazirlanir, kilit birakildiktan sonra
  * bloklamadan gonderilir (dokuman, kural: mutex tutarken bloklama yok).
  * Robot uyarilari da kilit birakildiktan sonra gider.
@@ -70,6 +87,17 @@
 #define DSP_ASKIYA_BEKLEME_MS   15000U
 /* Ayni is en fazla bu kadar askiya alinir; sonra kesilmez (o da biter). */
 #define DSP_ASKIYA_AZAMI        2U
+/* F6 ariza devri (dokuman: 100 ms heartbeat, 3 kacan = olu; her PROGRESS
+ * kirayi 1 s uzatir; 3 basarisiz devirden sonra FAILED). */
+#define DSP_HB_OLU_MS           300U
+#define DSP_KIRA_MS             1000U
+#define DSP_DEVIR_AZAMI         3U
+
+/* Ariza tespiti (EVT_ROBOT_FAULT tespit alani) */
+#define DSP_TESPIT_YOK          0U      /* saglam / dondu                 */
+#define DSP_TESPIT_HB           1U      /* heartbeat kesildi              */
+#define DSP_TESPIT_RAPOR        2U      /* robot FAULT bildirdi           */
+#define DSP_TESPIT_KIRA         3U      /* isin kirasi doldu              */
 
 /* Komutlar (CmdQueue, ORDER_NEW yukunun ilk bayti) */
 #define DSP_KOMUT_SIPARIS       1U
@@ -101,6 +129,18 @@ typedef struct
     uint32_t askiya_istek;          /* robottan isi birakmasi istendi */
     uint32_t askiya_geri;           /* istek geri alindi (sure doldu, gerek kalmadi) */
     uint32_t mod_kesti;             /* F5: mod / CAPS_OVERRIDE kesti, is yeniden kuyrukta */
+    uint32_t robot_ariza;           /* F6: tespit edilen robot arizasi */
+    uint32_t kira_doldu;            /* F6: kirasi dolan is             */
+    uint32_t devir;                 /* F6: yeni robota atanan devir    */
+    uint32_t kurtarma;              /* F6: urun robottaydi, RESCUE     */
+    uint32_t devir_tamam;           /* F6: urun hedefteydi, is tamam   */
+    uint32_t devir_basarisiz;       /* F6: DSP_DEVIR_AZAMI, is FAILED  */
+    uint32_t robot_donen;           /* F6: onarilip yeniden aday       */
+    uint32_t son_devir_ms;          /* F6: tespitten atamaya           */
+    uint32_t en_uzun_devir_ms;
+    uint16_t arizali_maske;         /* F6: bit k: robot k arizali      */
+    uint8_t  ariza_tespit[HNG_AZAMI_ROBOT]; /* F6: DSP_TESPIT_* (robot k) */
+    uint8_t  ariza_kod[HNG_AZAMI_ROBOT];    /* F6: HNG_ARIZA_*           */
     uint16_t aktif_is;              /* ACTIVE_JOBS: ASSIGNED + IN_PROGRESS */
     uint16_t bekleyen_is;           /* PENDING_JOBS */
     uint16_t aktif_siparis;
@@ -132,6 +172,11 @@ void dispatcher_otomatik_stok(uint8_t acik);
  * deposuna is atanmaz, YANGIN'da tasima isi yok, SIZINTI'da yalnizca HAZMAT
  * robotlari. */
 void dispatcher_depo_modlari(const uint8_t modlar[HNG_DEPO_SAYISI]);
+
+/* F6: robotlarin heartbeat yaslari (ms, k = 0..15); firmware'de Dispatcher
+ * gorevi her turda filo_hb_yasi'ndan, PC'de dunya verir. Verilmezse 0
+ * (taze) sayilir. */
+void dispatcher_hb_yaslari(const uint16_t yas[HNG_AZAMI_ROBOT]);
 
 /* 50 ms'lik tur. robotlar: filonun anlik kopyasi. */
 void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint32_t simdi_ms);

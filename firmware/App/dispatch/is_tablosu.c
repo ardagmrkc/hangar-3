@@ -78,30 +78,34 @@ static void is_logu(uint8_t seviye, uint16_t olay, uint16_t id, uint16_t epoch, 
     log_olay(LOG_SRC_DISPATCHER, seviye, olay, a, 6U);
 }
 
-/* Kilit tutulurken: id'li is, robotun ve epoch'u ayniysa. */
+/* Kilit tutulurken: id'li is, robotun ve epoch'u ayniysa. Is yoksa (F6:
+ * devredilen is bitip silindiyse) ya da epoch / sahip uyusmuyorsa yazma
+ * eskidir: sayilir ve loglanir. */
 static is_t *sahipli_is(uint16_t id, uint16_t epoch, uint8_t robot)
 {
     uint32_t i;
     is_t *bulunan = NULL;
+    uint32_t eski = (id != 0U) ? 1U : 0U;
 
-    for (i = 0U; (i < IS_AZAMI) && (bulunan == NULL); i++)
+    for (i = 0U; (i < IS_AZAMI) && (id != 0U); i++)
     {
         is_t *j = &tablo.isler[i];
 
-        if ((id != 0U) && (j->id == id))
+        if (j->id == id)
         {
             if ((j->epoch == epoch) && (j->sahip == robot) &&
                 ((j->durum == IS_ASSIGNED) || (j->durum == IS_IN_PROGRESS)))
             {
                 bulunan = j;
-            }
-            else
-            {
-                g_is.fencing_red++;
-                is_logu(HNG_LOG_WARN, EVT_STALE_EPOCH, id, epoch, robot, 0U);
+                eski = 0U;
             }
             break;
         }
+    }
+    if (eski != 0U)
+    {
+        g_is.fencing_red++;
+        is_logu(HNG_LOG_WARN, EVT_STALE_EPOCH, id, epoch, robot, 0U);
     }
     return bulunan;
 }
@@ -117,6 +121,7 @@ uint32_t is_kabul(uint16_t id, uint16_t epoch, uint8_t robot)
         if (j != NULL)
         {
             j->durum = IS_IN_PROGRESS;
+            j->kira_yeni = 1U;
             tamam = 1U;
         }
         kilit_birak(KILIT_IS_TABLOSU);
@@ -126,7 +131,7 @@ uint32_t is_kabul(uint16_t id, uint16_t epoch, uint8_t robot)
 
 uint32_t is_ilerleme(uint16_t id, uint16_t epoch, uint8_t robot, uint16_t adim)
 {
-    uint32_t tamam = 0U;
+    uint32_t sonuc = IS_YAZ_KILIT;
 
     if (kilitle() != 0U)
     {
@@ -135,26 +140,32 @@ uint32_t is_ilerleme(uint16_t id, uint16_t epoch, uint8_t robot, uint16_t adim)
         if (j != NULL)
         {
             j->adim = adim;
-            tamam = 1U;
+            j->kira_yeni = 1U;
+            sonuc = IS_YAZ_TAMAM;
+        }
+        else
+        {
+            sonuc = IS_YAZ_RED;
         }
         kilit_birak(KILIT_IS_TABLOSU);
     }
-    return tamam;
+    return sonuc;
 }
 
 uint32_t is_bitir(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc)
 {
-    uint32_t tamam = 0U;
+    uint32_t tamam = IS_YAZ_KILIT;
 
     if (kilitle() != 0U)
     {
         is_t *j = sahipli_is(id, epoch, robot);
 
+        tamam = IS_YAZ_RED;
         if (j != NULL)
         {
             j->sonuc = sonuc;
             j->durum = ((sonuc == IS_SONUC_TAMAM) || (sonuc == IS_SONUC_HASARLI)) ? IS_DONE : IS_FAILED;
-            tamam = 1U;
+            tamam = IS_YAZ_TAMAM;
             if (j->durum == IS_DONE)
             {
                 is_logu(HNG_LOG_INFO, EVT_JOB_DONE, id, epoch, robot, sonuc);

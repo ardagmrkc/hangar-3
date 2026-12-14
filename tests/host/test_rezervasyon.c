@@ -141,6 +141,57 @@ static void test_robotu_birak_ve_engeller(void)
     TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_sahibi(REZ_KATMAN_HAVA, H(11, 1)));
 }
 
+/* F6: arizali robot iki hucre tutar (bulundugu ve onundeki); hucreleri
+ * yalnizca o hareketsizken kalici engeldir. */
+static void test_hareketsiz_robot(void)
+{
+    static uint8_t engel[HRT_DUGUM_SAYISI];
+    int32_t i;
+    uint32_t say = 0U;
+    uint32_t d;
+
+    for (i = 0; i < 4; i++)
+    {
+        TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R1, REZ_KATMAN_YER, H(i, 1)));
+    }
+    TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R2, REZ_KATMAN_YER, H(10, 1)));
+    rez_robotu_birak_iki(R1, REZ_KATMAN_YER, H(1, 1), H(2, 1));
+    TEST_ASSERT_EQUAL_UINT32(2U, rez_robot_hucre_sayisi(R1, REZ_KATMAN_YER));
+    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_sahibi(REZ_KATMAN_YER, H(0, 1)));
+    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_sahibi(REZ_KATMAN_YER, H(3, 1)));
+
+    rez_hareketsiz_engeller(R2, REZ_KATMAN_YER, engel);
+    for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
+    {
+        say += engel[d];
+    }
+    TEST_ASSERT_EQUAL_UINT32(0U, say);      /* kimse arizali degil */
+
+    rez_hareketsiz_yaz(R1, 1U);
+    TEST_ASSERT_EQUAL_UINT8(1U, rez_hareketsiz(R1));
+    TEST_ASSERT_EQUAL_UINT8(0U, rez_hareketsiz(R2));
+    rez_hareketsiz_engeller(R2, REZ_KATMAN_YER, engel);
+    for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
+    {
+        say += engel[d];
+    }
+    TEST_ASSERT_EQUAL_UINT32(2U, say);
+    TEST_ASSERT_EQUAL_UINT8(1U, engel[H(1, 1)]);
+    TEST_ASSERT_EQUAL_UINT8(1U, engel[H(2, 1)]);
+    rez_hareketsiz_engeller(R1, REZ_KATMAN_YER, engel);     /* kendi hucreleri degil */
+    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(1, 1)]);
+    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(10, 1)]);           /* R2 hareketli */
+
+    rez_hareketsiz_yaz(R1, 0U);
+    rez_hareketsiz_engeller(R2, REZ_KATMAN_YER, engel);
+    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(1, 1)]);
+    rez_hareketsiz_yaz(R1, 1U);
+    rez_sifirla();
+    TEST_ASSERT_EQUAL_UINT8(0U, rez_hareketsiz(R1));
+    rez_hareketsiz_yaz(0x05U, 1U);                          /* gecersiz kimlik */
+    TEST_ASSERT_EQUAL_UINT8(0U, rez_hareketsiz(0x05U));
+}
+
 static void test_hedef_ve_konum_kayitlari(void)
 {
     rez_hedef_yaz(R1, H(7, 7));
@@ -189,6 +240,7 @@ int main(void)
     RUN_TEST(test_katmanlar_bagimsiz);
     RUN_TEST(test_yol_boyunca_sirali);
     RUN_TEST(test_robotu_birak_ve_engeller);
+    RUN_TEST(test_hareketsiz_robot);
     RUN_TEST(test_hedef_ve_konum_kayitlari);
     RUN_TEST(test_gecersiz_girdiler);
     RUN_TEST(test_kilit_sirasi);

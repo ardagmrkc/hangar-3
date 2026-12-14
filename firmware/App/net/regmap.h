@@ -173,6 +173,29 @@
 #define REG_IN_IS_TABAN             1200U
 #define REG_IS_BLOK_BOYU            6U
 #define REG_IN_IS_BOYU              (1U + (REG_IS_BLOK_BOYU * IS_AZAMI))  /* 385 */
+
+/* ---- F6: ariza devri 1600-1631 -------------------------------------------- */
+/* Sayaclar 16 bit, 0xFFFF'te doyar. Robot k'nin Dispatcher gorusu: 1616 + k
+ * (tespit ust bayt DSP_TESPIT_*, kod alt bayt HNG_ARIZA_*). */
+#define REG_IN_DEVIR_TABAN          1600U
+#define REG_IN_DEVIR_BOYU           32U
+#define REG_DV_ROBOT_ARIZA          0U  /* tespit edilen robot arizasi        */
+#define REG_DV_KIRA_DOLDU           1U  /* kirasi dolan is                    */
+#define REG_DV_DEVIR                2U  /* yeni robota atanan devir (FAILOVER) */
+#define REG_DV_KURTARMA             3U  /* urun robottaydi: RESCUE            */
+#define REG_DV_DEVIR_TAMAM          4U  /* urun hedefteydi: is tamam sayildi  */
+#define REG_DV_DEVIR_BASARISIZ      5U  /* 3 devir: is FAILED                 */
+#define REG_DV_ROBOT_DONEN          6U  /* onarilip yeniden aday              */
+#define REG_DV_SON_DEVIR_MS         7U  /* tespitten atamaya, son devir       */
+#define REG_DV_EN_UZUN_DEVIR_MS     8U
+#define REG_DV_ARIZALI_MASKE        9U  /* bit k: Dispatcher robot k'yi arizali sayiyor */
+#define REG_DV_STALE                10U /* eski epoch'la reddedilen yazma (16 bit) */
+#define REG_DV_ARIZA_IZINLI         11U /* 1: SYS_KOMUT_ROBOT_ARIZA kabul edilir */
+#define REG_DV_KENDI_TOPARLAMA      12U /* COMM / TAKILI robot kendini toparladi */
+#define REG_DV_SERVIS_USTLENME      13U /* servis robotu talebi ustlendi      */
+#define REG_DV_SERVIS_ONARIM        14U /* servis robotu onardi (SERVIS BITTI) */
+#define REG_DV_EN_UZUN_SERVIS_DS    15U /* talepten onarima en uzun, 0.1 s    */
+#define REG_DV_ROBOT                16U /* 16-31: robot k tespit/kod          */
 #define REG_IS_ID                   0U
 #define REG_IS_TUR_DURUM            1U  /* tur (ust), IS_* durum (alt)         */
 #define REG_IS_SAHIP_ONCELIK        2U  /* sahip robot (ust, 0 yok), oncelik (alt) */
@@ -225,7 +248,8 @@
 #define SYS_KOMUT_MOD               3U  /* MODE_SET: arg1 depo, arg2 mod       */
 #define SYS_KOMUT_CAPS              4U  /* CAPS_OVERRIDE: arg1 robot k, arg2 maske */
 #define SYS_KOMUT_ENJEKSIYON        5U  /* FAULT_INJECT: arg1 ENJ_* (debug)    */
-#define SYS_KOMUT_SAYISI            6U
+#define SYS_KOMUT_ROBOT_ARIZA       6U  /* F6: arg1 robot k, arg2 HNG_ARIZA_* | HNG_ARIZA_KALICI (0 onar; debug, simulator) */
+#define SYS_KOMUT_SAYISI            7U
 
 #define SYS_SONUC_YOK               0U
 #define SYS_SONUC_TAMAM             1U
@@ -275,6 +299,8 @@ typedef struct
     /* F5: sahibi kodlar (fault_regmap_kodla, guvenlik blogu) */
     uint16_t fault[REG_IN_FAULT_RECORD_BOYU];
     uint16_t guvenlik[REG_IN_GUVENLIK_BOYU];
+    /* F6: regmap_f4_kodla doldurur */
+    uint16_t devir[REG_IN_DEVIR_BOYU];
 } regmap_goruntu_t;
 
 /* F4 ozetinin dispatcher / envanter disindaki kaynaklari. */
@@ -289,6 +315,11 @@ typedef struct
     uint32_t rez_engellenen;
     uint32_t komut_dusen;
     uint32_t askiya;            /* is tablosu: robotun askiya aldigi is */
+    uint8_t  robot_ariza_izinli;/* F6: SYS_KOMUT_ROBOT_ARIZA acik        */
+    uint32_t kendi_toparlama;   /* F6: robot sayaclarinin toplami        */
+    uint32_t servis_ustlenme;
+    uint32_t servis_onarim;
+    uint32_t en_uzun_servis_ms;
 } regmap_f4_ek_t;
 
 typedef struct
@@ -307,6 +338,7 @@ typedef struct
     uint16_t sys_arg1;          /* HR 21 */
     uint16_t sys_arg2;          /* HR 22 */
     uint8_t  enjeksiyon_izinli; /* 1: FAULT_INJECT kabul edilir (debug)   */
+    uint8_t  robot_ariza_izinli;/* F6: 1: ROBOT_ARIZA kabul edilir (debug, simulator) */
 } regmap_ayarlar_t;
 
 /* Acilis degerleri: TELEM 100 ms, LOG INFO, tohum 0, TELEMETRY_ENABLE 1,

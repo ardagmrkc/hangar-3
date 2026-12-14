@@ -1,5 +1,7 @@
 /* fleet_gen.c testleri: HNG-F-01 (12-16 robotluk, 3 depoya dagitilmis,
- * tohumla tekrarlanabilir filo), F4 haritasindaki yerlesim kurallari. */
+ * tohumla tekrarlanabilir filo), F4 haritasindaki yerlesim kurallari.
+ * F6: isletme filosu 12-13 (16 kimlikten 3'u servis robotunun), sonda depo
+ * basina bir servis robotu kendi park yerinde: toplam 15-16. */
 #include "unity.h"
 #include "fleet_gen.h"
 #include "harita.h"
@@ -47,15 +49,19 @@ static void test_tohum_sifir_de_deterministik(void)
 static void test_adet_12_ile_16_arasi_ve_hepsi_gorulur(void)
 {
     int gorulen[HNG_AZAMI_ROBOT + 1U] = { 0 };
+    uint32_t const isletme_azami = HNG_AZAMI_ROBOT - HNG_SERVIS_ROBOT_SAYISI;
     uint32_t t;
 
     for (t = 1U; t <= 2000U; t++)
     {
         uint8_t const n = filo_uret(t * 2654435761U, filo);
-        TEST_ASSERT_TRUE((n >= HNG_ASGARI_ROBOT) && (n <= HNG_AZAMI_ROBOT));
-        gorulen[n]++;
+        uint8_t const isletme = (uint8_t)(n - HNG_SERVIS_ROBOT_SAYISI);
+
+        TEST_ASSERT_TRUE((isletme >= HNG_ASGARI_ROBOT) && (isletme <= isletme_azami));
+        TEST_ASSERT_TRUE(n <= HNG_AZAMI_ROBOT);
+        gorulen[isletme]++;
     }
-    for (t = HNG_ASGARI_ROBOT; t <= HNG_AZAMI_ROBOT; t++)
+    for (t = HNG_ASGARI_ROBOT; t <= isletme_azami; t++)
     {
         TEST_ASSERT_TRUE(gorulen[t] > 0);
     }
@@ -109,6 +115,16 @@ static void filo_kurallarini_denetle(uint32_t tohum)
             TEST_ASSERT_EQUAL_UINT8(harita_depo(yer), r->depot);
             TEST_ASSERT_EQUAL_UINT8(100U, r->battery_pct);
         }
+        else if (r->type == HNG_ROBOT_SERVIS)
+        {
+            /* F6: son uc kimlik, depo basina bir, servis park yerinde. */
+            TEST_ASSERT_TRUE(i >= (n - HNG_SERVIS_ROBOT_SAYISI));
+            TEST_ASSERT_EQUAL_UINT8(i - (n - HNG_SERVIS_ROBOT_SAYISI), r->depot);
+            TEST_ASSERT_EQUAL_HEX16(harita_servis_parki(r->depot), yer);
+            TEST_ASSERT_EQUAL_UINT8(HRT_PARK, harita_tur(yer));
+            TEST_ASSERT_EQUAL_UINT8(harita_depo(yer), r->depot);
+            TEST_ASSERT_EQUAL_UINT8(100U, r->battery_pct);
+        }
         else
         {
             /* Hareketli: koridorda, kendi deposunda, batarya %60-100. */
@@ -133,6 +149,7 @@ static void filo_kurallarini_denetle(uint32_t tohum)
     TEST_ASSERT_EQUAL_UINT8(1U, teslim_dolu[0]);
     TEST_ASSERT_EQUAL_UINT8(1U, teslim_dolu[1]);
     TEST_ASSERT_EQUAL_INT(1, tip_sayisi[HNG_ROBOT_KONTROL]);
+    TEST_ASSERT_EQUAL_INT((int)HNG_SERVIS_ROBOT_SAYISI, tip_sayisi[HNG_ROBOT_SERVIS]);
     for (i = 0U; i < HNG_ROBOT_TIP_SAYISI; i++)
     {
         TEST_ASSERT_TRUE(tip_sayisi[i] >= 1);

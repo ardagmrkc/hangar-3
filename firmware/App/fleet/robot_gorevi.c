@@ -18,6 +18,14 @@
  * (SysEvents bitleri); davranis depo modlarini da alir (YANGIN tahliyesi).
  * MODE_SET ve CAPS_OVERRIDE mesajlari robotu yalnizca uyandirir: deger
  * paylasilan durumdan okunur, kayip mesaj durumu bozmaz.
+ *
+ * F6: robot_ariza_iste ile gelen ariza istegi turun basinda uygulanir
+ * (davranis_ariza). COMM arizasinda heartbeat ve filo kaydi yazilmaz,
+ * gelen mesajlar atilir (servis robotunun SERVIS mesaji haric: dogrudan
+ * baglanir). Servis robotlari BusRouter'in dinleyici filtresiyle gelen
+ * HEARTBEAT / FAULT_REPORT / SERVIS mesajlarini davranis_mesaj'a verir.
+ * Davranisin F6 sayaclari (kendini toparlama, servis) her adimda
+ * g_robot_sayac'a kopyalanir (ModbusSrv toplar).
  */
 #include "FreeRTOS.h"
 #include "task.h"
@@ -46,6 +54,7 @@
 /* F5: her robot saniyede bir POS kaydi yazar (16 robot: 16 kayit/s). Kara
  * kutu (256 kayit) boylece fault'tan onceki ~10 s'nin konumlarini tutar. */
 #define POS_ADIM_SAYISI     (1000U / KIN_ADIM_MS)
+#define ARIZA_ISTEK_BITI    0x80U   /* istek bekliyor; alt bitler HNG_ARIZA_* */
 
 typedef struct
 {
@@ -71,6 +80,7 @@ static __no_init uint8_t inbox_alani[HNG_AZAMI_ROBOT][ROBOT_INBOX_DERINLIGI * si
 static QueueHandle_t inbox[HNG_AZAMI_ROBOT];
 static TaskHandle_t  gorev_h[HNG_AZAMI_ROBOT];
 static __no_init robot_baglam_t baglam[HNG_AZAMI_ROBOT] @ ".axi_sram";
+static volatile uint8_t ariza_istegi[HNG_AZAMI_ROBOT];  /* ModbusSrv yazar */
 
 static const char gorev_adi[HNG_AZAMI_ROBOT][8] =
 {
@@ -115,7 +125,7 @@ static void heartbeat_gonder(robot_baglam_t *b)
 {
     bus_mesaj_t m;
 
-    bus_hb_hazirla(&m, &b->r, b->hb_sira);
+    bus_hb_hazirla(&m, &b->r, b->d.dugum, b->hb_sira);
     b->hb_sira++;
     if (bus_gonder(&m) == 0U)
     {
@@ -138,23 +148,55 @@ static void pos_logu(const robot_t *r)
     log_olay(r->id, HNG_LOG_INFO, EVT_POS, a, 16U);
 }
 
+/* F6: bekleyen ariza istegi (tek bayt; ModbusSrv yazar, robot siler). */
+static void ariza_denetle(robot_baglam_t *b)
+{
+    uint8_t istek;
+
+    taskENTER_CRITICAL();
+    istek = ariza_istegi[b->k];
+    ariza_istegi[b->k] = 0U;
+    taskEXIT_CRITICAL();
+    if ((istek & ARIZA_ISTEK_BITI) != 0U)
+    {
+        davranis_ariza(&b->d, &b->r, (uint8_t)(istek & (uint8_t)~ARIZA_ISTEK_BITI));
+        if (davranis_sessiz(&b->d) == 0U)
+        {
+            filo_robot_yaz(b->k, &b->r, b->nesil);
+        }
+    }
+}
+
 static void adim_at(robot_baglam_t *b)
 {
     uint16_t eff;
+    uint32_t sessiz;
 
     if (ulTaskNotifyTake(pdTRUE, 0U) != 0U)
     {
         davranis_askiya_iste(&b->d);    /* Dispatcher: isini birak */
     }
+    ariza_denetle(b);
     eff = etkin_yetenek_tazele(b);
     davranis_adim(&b->d, &b->r, eff, hareket_izni(), KIN_ADIM_MS);
-    filo_robot_yaz(b->k, &b->r, b->nesil);
+    sessiz = davranis_sessiz(&b->d);
+    g_robot_sayac[b->k].toparlama = b->d.sayac.toparlama;
+    g_robot_sayac[b->k].servis_ustlenme = b->d.sayac.servis_ustlenme;
+    g_robot_sayac[b->k].servis_onarim = b->d.sayac.servis_onarim;
+    g_robot_sayac[b->k].en_uzun_servis_ms = b->d.sayac.en_uzun_servis_ms;
+    if (sessiz == 0U)
+    {
+        filo_robot_yaz(b->k, &b->r, b->nesil);
+    }
 
     b->hb_sayac++;
     if (b->hb_sayac >= HB_ADIM_SAYISI)
     {
         b->hb_sayac = 0U;
-        heartbeat_gonder(b);
+        if (sessiz == 0U)
+        {
+            heartbeat_gonder(b);
+        }
     }
 
     b->pos_sayac++;
@@ -169,7 +211,24 @@ static void mesaj_isle(robot_baglam_t *b, const bus_mesaj_t *m)
 {
     g_robot_sayac[b->k].mesaj++;
 
-    if ((m->tip == HNG_TIP_ESTOP) && (b->aktif != 0U))
+    if ((davranis_sessiz(&b->d) != 0U) && (m->tip != HNG_TIP_SERVIS))
+    {
+        g_robot_sayac[b->k].sessiz_atilan++;    /* F6: COMM: robota ulasmaz */
+    }
+    else if (((m->tip == HNG_TIP_SERVIS) || (m->tip == HNG_TIP_HEARTBEAT) ||
+              (m->tip == HNG_TIP_FAULT_REPORT)) && (b->aktif != 0U))
+    {
+        /* F6: servis robotu hatti dinler (saniyede ~150 heartbeat: kisa
+         * yol, yetenek gerekmez); arizali robota SERVIS (onarim kaydi
+         * hemen yazilir). */
+        davranis_mesaj(&b->d, &b->r, 0U, m);
+        if ((m->tip == HNG_TIP_SERVIS) && (davranis_sessiz(&b->d) == 0U))
+        {
+            filo_robot_yaz(b->k, &b->r, b->nesil);
+        }
+        g_robot_sayac[b->k].dinlenen++;
+    }
+    else if ((m->tip == HNG_TIP_ESTOP) && (b->aktif != 0U))
     {
         /* SysEvents biti zaten kurulu; mesaj robotu sinir beklemeden
          * uyandirdi: ilerleme olmadan (dt 0) hiz 0, durum STOPPED. */
@@ -302,6 +361,18 @@ void dsp_robot_uyar(uint8_t robot_id)
             (void)xTaskNotifyGive(h);
         }
     }
+}
+
+uint32_t robot_ariza_iste(uint8_t k, uint8_t kod)
+{
+    uint32_t yazildi = 0U;
+
+    if ((k < HNG_AZAMI_ROBOT) && ((uint8_t)(kod & (uint8_t)~HNG_ARIZA_KALICI) < HNG_ARIZA_SAYISI))
+    {
+        ariza_istegi[k] = (uint8_t)(ARIZA_ISTEK_BITI | kod);    /* tek bayt yazma */
+        yazildi = 1U;
+    }
+    return yazildi;
 }
 
 uint32_t robot_inbox_gonder(uint8_t k, const bus_mesaj_t *m)

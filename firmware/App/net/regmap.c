@@ -29,6 +29,7 @@ static const blok_t input_bloklari[] =
     { REG_IN_SIPARIS_TABAN, REG_IN_SIPARIS_BOYU },
     { REG_IN_URUN_TABAN,    REG_IN_URUN_BOYU },
     { REG_IN_IS_TABAN,      REG_IN_IS_BOYU },
+    { REG_IN_DEVIR_TABAN,   REG_IN_DEVIR_BOYU },
     { REG_IN_SECURE_RESP,   REG_IN_SECURE_RESP_BOYU }
 };
 
@@ -108,6 +109,7 @@ void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a)
         a->sys_arg1 = 0U;
         a->sys_arg2 = 0U;
         a->enjeksiyon_izinli = 0U;
+        a->robot_ariza_izinli = 0U;
     }
 }
 
@@ -274,6 +276,41 @@ static void is_kodla(uint16_t d[REG_IN_IS_BOYU], const is_tablosu_t *t, uint32_t
     d[0] = n;
 }
 
+/* F6 devir blogu (1600-1631). */
+static void devir_kodla(uint16_t d[REG_IN_DEVIR_BOYU], const dsp_ozet_t *o,
+                        const regmap_f4_ek_t *ek)
+{
+    uint32_t k;
+
+    (void)memset(d, 0, REG_IN_DEVIR_BOYU * sizeof(uint16_t));
+    if (o != NULL)
+    {
+        d[REG_DV_ROBOT_ARIZA] = doymali16(o->robot_ariza);
+        d[REG_DV_KIRA_DOLDU] = doymali16(o->kira_doldu);
+        d[REG_DV_DEVIR] = doymali16(o->devir);
+        d[REG_DV_KURTARMA] = doymali16(o->kurtarma);
+        d[REG_DV_DEVIR_TAMAM] = doymali16(o->devir_tamam);
+        d[REG_DV_DEVIR_BASARISIZ] = doymali16(o->devir_basarisiz);
+        d[REG_DV_ROBOT_DONEN] = doymali16(o->robot_donen);
+        d[REG_DV_SON_DEVIR_MS] = doymali16(o->son_devir_ms);
+        d[REG_DV_EN_UZUN_DEVIR_MS] = doymali16(o->en_uzun_devir_ms);
+        d[REG_DV_ARIZALI_MASKE] = o->arizali_maske;
+        for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+        {
+            d[REG_DV_ROBOT + k] = (uint16_t)(((uint16_t)o->ariza_tespit[k] << 8U) | o->ariza_kod[k]);
+        }
+    }
+    if (ek != NULL)
+    {
+        d[REG_DV_STALE] = doymali16(ek->fencing_red);
+        d[REG_DV_ARIZA_IZINLI] = ek->robot_ariza_izinli;
+        d[REG_DV_KENDI_TOPARLAMA] = doymali16(ek->kendi_toparlama);
+        d[REG_DV_SERVIS_USTLENME] = doymali16(ek->servis_ustlenme);
+        d[REG_DV_SERVIS_ONARIM] = doymali16(ek->servis_onarim);
+        d[REG_DV_EN_UZUN_SERVIS_DS] = doymali16(ek->en_uzun_servis_ms / 100U);
+    }
+}
+
 void regmap_f4_kodla(regmap_goruntu_t *g, const dsp_ozet_t *o, const is_tablosu_t *t,
                      const urun_t urunler[ENV_URUN_AZAMI], const env_ozet_t *e,
                      const regmap_f4_ek_t *ek, uint32_t simdi_ms)
@@ -289,6 +326,7 @@ void regmap_f4_kodla(regmap_goruntu_t *g, const dsp_ozet_t *o, const is_tablosu_
         siparis_kodla(g->siparis, t, simdi_ms);
         urun_kodla(g->urun, urunler);
         is_kodla(g->isler, t, simdi_ms);
+        devir_kodla(g->devir, o, ek);
     }
 }
 
@@ -320,6 +358,10 @@ static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
     else if ((a >= REG_IN_GUVENLIK_TABAN) && (a < (REG_IN_GUVENLIK_TABAN + REG_IN_GUVENLIK_BOYU)))
     {
         d = g->guvenlik[a - REG_IN_GUVENLIK_TABAN];
+    }
+    else if ((a >= REG_IN_DEVIR_TABAN) && (a < (REG_IN_DEVIR_TABAN + REG_IN_DEVIR_BOYU)))
+    {
+        d = g->devir[a - REG_IN_DEVIR_TABAN];
     }
     else
     {
@@ -533,6 +575,17 @@ static reg_sonuc_t sys_komut_gecerli(const regmap_ayarlar_t *a, uint16_t komut,
     else if (komut == SYS_KOMUT_ENJEKSIYON)
     {
         if ((a->enjeksiyon_izinli == 0U) || (arg1 == ENJ_YOK) || (arg1 >= ENJ_SAYISI))
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
+    else if (komut == SYS_KOMUT_ROBOT_ARIZA)
+    {
+        /* kalici bayragi yalnizca ariza ile (onarim 0 yalin) */
+        uint16_t const kod = (uint16_t)(arg2 & (uint16_t)~(uint16_t)HNG_ARIZA_KALICI);
+
+        if ((a->robot_ariza_izinli == 0U) || (arg1 >= HNG_AZAMI_ROBOT) || (kod >= HNG_ARIZA_SAYISI) ||
+            ((kod == HNG_ARIZA_YOK) && (arg2 != HNG_ARIZA_YOK)))
         {
             sonuc = REG_HATA_DEGER;
         }

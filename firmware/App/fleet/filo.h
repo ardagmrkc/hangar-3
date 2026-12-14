@@ -73,6 +73,10 @@ void filo_robot_yaz(uint8_t k, const robot_t *r, uint32_t nesil);
  * sayisini dondurur. */
 uint8_t filo_depolari(uint8_t depolar[HNG_AZAMI_ROBOT]);
 
+/* BusRouter (F6): robotlarin tipleri (dinleyici servis robotlari icin);
+ * robot sayisini dondurur. */
+uint8_t filo_tipleri(uint8_t tipler[HNG_AZAMI_ROBOT]);
+
 /* BusRouter: robot k'nin heartbeat'i geldi. */
 void filo_hb_kaydet(uint8_t k);
 

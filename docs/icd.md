@@ -1,4 +1,4 @@
-# HANGAR-3 ICD — Modbus TCP register haritası (F2), UDP akışları (F3), siparişler (F4), fault / log / modlar (F5)
+# HANGAR-3 ICD — Modbus TCP register haritası (F2), UDP akışları (F3), siparişler (F4), fault / log / modlar (F5), arıza devri (F6)
 
 Kaynak: sistem tasarım dokümanı, ICD bölümü (Modbus). Kod karşılıkları:
 `firmware/App/net/regmap.h` (adresler), `firmware/App/proto/hangar_types.h` (durum kodları, çerçeve
@@ -67,7 +67,7 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 | 0 | `FW_VERSION` | `0x0200` |
 | 1 | `SYSTEM_STATE` | INIT 0, RUN 1, ESTOP 2, SAFE 3 **(F2)**. Açılışta INIT, Modbus sunucusu dinlemeye başlayınca RUN, E-STOP'ta ESTOP. **F5:** art arda 3 fault / IWDG resetinden sonra SAFE (robotlar ve Dispatcher başlatılmaz; Modbus, telemetri ve log çalışır) |
 | 2–3 | `UPTIME_S` | 32 bit, saniye |
-| 4 | `ROBOT_COUNT` | 12–16 (HNG-F-01) |
+| 4 | `ROBOT_COUNT` | 12–16 (HNG-F-01); **F6:** 15–16 (12–13 işletme + 3 SERVIS) |
 | 5–7 | `DEPOT_MODE` A, B, C | NORMAL 0, YANGIN 1, SIZINTI 2, BAKIM 3 **(F2)** |
 | 8 | `CPU_LOAD_PERMILLE` | binde; **F5:** Monitor görevi 1 s'de bir, FreeRTOS çalışma süresi istatistiğinden (IDLE payı) |
 | 9 | `ACTIVE_JOBS` | iş tablosunda ASSIGNED / IN_PROGRESS iş sayısı (F4) |
@@ -93,17 +93,18 @@ GUI üç istekte okur: 100–224 (125), 225–349 (125), 350–355 (6). Filoda o
 | +4–5 | x | int32, mm (üst kelime önce) |
 | +6–7 | y | int32, mm (F4 haritası: bkz. "Dünya modeli") |
 | +8–9 | z | int32, mm |
-| +10 | batarya / arıza | üst bayt batarya %, alt bayt arıza kodu |
+| +10 | batarya / arıza | üst bayt batarya %, alt bayt arıza kodu (F6: YOK 0, MOTOR 1, BATARYA 2; COMM 3'teki robot susar, kaydı arızadan önceki haliyle donar; TAKILI 4 kayda yazılmaz, kalıcıysa iki toparlama denemesinden sonra FAULT ile yazılır; bkz. "Arıza devri") |
 | +11 | job_id | 0 = iş yok |
 | +12 | job_epoch | |
 | +13 | heartbeat yaşı | ms, robotun son HEARTBEAT'inden beri (F3); 0xFFFF'te doyar, filoda olmayan robotta 0 |
 | +14 | ürün | taşıdığı ürünün id'si, 0 = yok (F4) |
 | +15 | hedef | gittiği hücrenin düğümü, 0xFFFF = yok (F4) |
 
-**Robot tipleri (F2):** GEZGIN 0, TASIYICI 1, AGIR 2, HAZMAT 3, SAYIM 4, KONTROL 5, YUKLEYICI 6.
+**Robot tipleri (F2):** GEZGIN 0, TASIYICI 1, AGIR 2, HAZMAT 3, SAYIM 4, KONTROL 5, YUKLEYICI 6;
+**F6:** SERVIS 7 (arızalı robotu yerinde onarır, iş almaz).
 
 **Yetenek bitleri (F2):** MOVE 0x001, SCAN 0x002, DETECT 0x004, CARRY 0x008, HEAVY 0x010,
-HAZMAT 0x020, COUNT 0x040, INSPECT 0x080, LOAD 0x100.
+HAZMAT 0x020, COUNT 0x040, INSPECT 0x080, LOAD 0x100; **F6:** SERVIS 0x200.
 
 | Tip | caps |
 |---|---|
@@ -114,6 +115,7 @@ HAZMAT 0x020, COUNT 0x040, INSPECT 0x080, LOAD 0x100.
 | SAYIM | MOVE \| SCAN \| COUNT (0x0043) |
 | KONTROL | SCAN \| INSPECT (0x0082) |
 | YUKLEYICI | CARRY \| LOAD (0x0108) |
+| SERVIS (F6) | MOVE \| SERVIS (0x0201) |
 
 > Doküman tutarsızlığı: dokümanın tip tablosunda YUKLEYICI'nin yetenekleri CARRY | LOAD
 > (MOVE yok, v_max 500 mm/s), ama aynı doküman "CARRY, MOVE gerektirir" kuralını koyuyor.
@@ -130,7 +132,12 @@ Hareketli robotlar birbirinden farklı rastgele koridor hücrelerinin merkezinde
 F3'te robotlar devriye geziyordu; F4'te Dispatcher'ın verdiği işleri yapar, boşta park yerine,
 bataryası %30'un altına düşünce şarja gider.
 
-Örnek tohumlar: **73** → 16 robot; **12345** → 12 robot.
+**F6:** işletme filosu en çok 13 robottur (12–16 çekilir, 13'te kesilir; 13 ve altı F4 ile aynı
+filo). Ardına son üç kimlikle 3 SERVIS robotu eklenir: depo A, B, C'ye birer tane, deponun servis
+park yerinde (o deponun son park hücresi, üst sıra), %100. Servis robotları rastgelelik tüketmez;
+yalnızca kendi park yerlerinde durur, diğer robotlar o hücrelere park etmez.
+
+Örnek tohumlar: **73** → 16 robot (13 + 3 SERVIS); **12345** → 15 robot (12 + 3 SERVIS).
 
 ### Dünya modeli (F4)
 
@@ -186,7 +193,8 @@ Sayaçlar açılıştan (ya da filo yeniden üretiminden) beri, 16 bit, 0xFFFF't
 | 647 | en uzun HAZMAT bekleme | s, temel önceliği HAZMAT olan işin PENDING / SUSPENDED en uzun beklemesi |
 
 **Yaşlanma ve preemption (F4):** PENDING / SUSPENDED iş oluşturulduğundan beri her 30 s'de bir
-öncelik kademesi kazanır, en çok HAZMAT (1) kademesine kadar (TAHLIYE 0 güvenliğe ayrılmış).
+öncelik kademesi kazanır, en çok HAZMAT (1) kademesine kadar (TAHLIYE 0 güvenliğe ve F6'dan beri
+kurtarma işine ayrılmış).
 Atama sırası: etkin öncelik, eşitse temel öncelik (yaşlanan normal iş HAZMAT işinin önüne geçmez),
 nadir yetenek, siparişe bağlı iş (ikisi de yaşlıysa atlanır), en eski. Uygun robot yoksa ve işin
 temel önceliği süren bir işinkinden yüksekse Dispatcher o işin robotuna task notification ile
@@ -212,7 +220,7 @@ istek geri alınır. Sabit istasyon işleri (INSPECT, LOAD) ve iki kez askıya a
 **Sipariş durumu:** BOS 0, ALINDI 1, STOK_BEKLIYOR 2, HAZIRLANIYOR 3, TESLIM_EDILDI 4, BASARISIZ 5.
 **Adım:** SEC 0, PICK 1, INSPECT 2, TRANSFER 3, LOAD 4, BITTI 5.
 **Neden:** YOK 0, STOK_YOK 1 (stok yok ya da 5 dk'da gelmedi), ZAMAN_ASIMI 2 (ayrılmış, F4'te
-kullanılmıyor), DENEME 3 (adımın işi 5 kez başarısız).
+kullanılmıyor), DENEME 3 (adımın işi 5 kez başarısız), DEVIR 4 (F6: işin robotu 3 kez arızalandı).
 
 **SKU (F4):** Elektronik 0 (5 kg), Gıda 1 (12 kg), Kimyasal 2 (15 kg, tehlikeli: HAZMAT taşır),
 Makine parçası 3 (40 kg, ağır: HEAVY taşır), Tekstil 4 (3 kg), Yedek parça 5 (20 kg).
@@ -224,8 +232,8 @@ Makine parçası 3 (40 kg, ağır: HEAVY taşır), Tekstil 4 (3 kg), Yedek parç
 | Ofset | İçerik | Kodlama |
 |---|---|---|
 | +0 | id | 0 = boş yuva |
-| +1 | sku / durum | üst bayt sku, alt bayt durum: YOK 0, RAFTA 1, TASINIYOR 2, KONTROLDE 3, RAMPADA 4, GIRISTE 5 |
-| +2 | düğüm | bulunduğu hücre; taşınırken 0xFFFF |
+| +1 | sku / durum | üst bayt sku, alt bayt durum: YOK 0, RAFTA 1, TASINIYOR 2, KONTROLDE 3, RAMPADA 4, GIRISTE 5, YERDE 6 (F5 YANGIN: taşıyıcı bulunduğu hücreye bıraktı), ARIZADA 7 (F6: arızalı robotun üstünde) |
+| +2 | düğüm | bulunduğu hücre; taşınırken 0xFFFF; ARIZADA: arızalı robotun hücresi |
 | +3 | bayrak / tutan | üst bayt görünür bayraklar (0x02 bozuk olduğu biliniyor, 0x04 paketli), alt bayt taşıyan robot |
 
 Ürünün gerçek bozukluğu arayüze gitmez; yalnızca tarayan robotun bildirdiği ya da kontrol
@@ -245,8 +253,8 @@ istasyonunun bulduğu bozukluk (0x02) görünür.
 | +4 | ürün | |
 | +5 | yaş | s, oluşturulduğundan beri |
 
-**İş türü:** PICK 1, INSPECT 2, TRANSFER 3, LOAD 4, COUNT 5, RESCUE 6 (F6), CHARGE 7, EVAC 8 (F5),
-IADE 9, YERLESTIR 10. **Durum (doküman):** BOS 0, PENDING 1, ASSIGNED 2, IN_PROGRESS 3,
+**İş türü:** PICK 1, INSPECT 2, TRANSFER 3, LOAD 4, COUNT 5, RESCUE 6 (F6: arızalı robotun
+üstündeki ürünü alıp işin hedefine götürür; öncelik TAHLIYE 0), CHARGE 7, EVAC 8 (F5), IADE 9, YERLESTIR 10. **Durum (doküman):** BOS 0, PENDING 1, ASSIGNED 2, IN_PROGRESS 3,
 SUSPENDED 4, DONE 5, FAILED 6. **Öncelik:** TAHLIYE 0, HAZMAT 1, NORMAL 2, SAYIM 3.
 
 ### Fault kaydı 400–431 (F5, `FAULT_RECORD`)
@@ -297,11 +305,36 @@ ASSERT'te satır numarası kayıtta doğrudan vardır.
 | 15 | `ENJEKSIYON` | 1: bu derlemede FAULT_INJECT açık (IAR Debug) |
 | 16–31 | `CAPS_OVERRIDE` | robot *k*'nin kısıtlama maskesi (0xFFFF = kısıtlama yok) |
 
+### Arıza devri bloğu 1600–1631 (F6)
+
+Sayaçlar açılıştan (ya da filo yeniden üretiminden) beri, 16 bit, 0xFFFF'te doyar; tek istekte
+okunur. Kurallar: "Arıza devri (F6)".
+
+| Adres | Ad | Anlam |
+|---|---|---|
+| 1600 | `ROBOT_ARIZA` | Dispatcher'ın tespit ettiği robot arızası |
+| 1601 | `KIRA_DOLDU` | kirası dolan iş (TAKILI robot) |
+| 1602 | `DEVIR` | yeni robota atanan devredilmiş iş (`FAILOVER` logu) |
+| 1603 | `KURTARMA` | ürün arızalı robotun üstündeydi: iş RESCUE'ya döndü |
+| 1604 | `DEVIR_TAMAM` | ürün zaten hedefteydi: iş tamam sayıldı (tam bir kez) |
+| 1605 | `DEVIR_BASARISIZ` | üçüncü arızada iş FAILED (sonuç DEVIR) |
+| 1606 | `ROBOT_DONEN` | onarılıp yeniden aday sayılan robot |
+| 1607 | `SON_DEVIR_MS` | son devrin tespitten yeni atamaya süresi, ms |
+| 1608 | `EN_UZUN_DEVIR_MS` | en uzun devir süresi, ms |
+| 1609 | `ARIZALI_MASKE` | bit *k*: Dispatcher robot *k*'yi arızalı sayıyor |
+| 1610 | `STALE` | eski epoch'la reddedilen yazma (= 637 `fencing red`) |
+| 1611 | `ARIZA_IZINLI` | 1: `ROBOT_ARIZA` sistem komutu kabul edilir (IAR Debug, simülatör) |
+| 1612 | `KENDI_TOPARLAMA` | COMM / TAKILI robot kendini toparladı (robot sayaçlarının toplamı) |
+| 1613 | `SERVIS_USTLENME` | servis robotu bir talebi üstlendi (`SERVIS` USTLEN) |
+| 1614 | `SERVIS_ONARIM` | servis robotu onardı (`SERVIS` BITTI) |
+| 1615 | `EN_UZUN_SERVIS_DS` | talepten onarıma en uzun süre, 0,1 s |
+| 1616–1631 | `ROBOT_ARIZA_K` | robot *k*: üst bayt tespit (YOK 0, HEARTBEAT 1, RAPOR 2, KIRA 3), alt bayt arıza kodu |
+
 ### Sonraki fazların blokları (okunabilir, hepsi 0)
 
 | Adres | Ad | Faz |
 |---|---|---|
-| 500–559 | `TIMING_TABLE` | F6 |
+| 500–559 | `TIMING_TABLE` | F8 |
 | 2000–2071 | `SECURE_RESP` | F7 |
 
 ## Holding register'lar (FC03 oku, FC06 / FC16 yaz)
@@ -341,6 +374,7 @@ ASSERT'te satır numarası kayıtta doğrudan vardır.
 | 3 | `MODE_SET` | depo (A 0, B 1, C 2) | mod (NORMAL 0, YANGIN 1, SIZINTI 2, BAKIM 3) | Safety → SysEvents mod bitleri |
 | 4 | `CAPS_OVERRIDE` | robot *k* (0..15) | maske | Safety; `caps_valid` bozuksa RED + `CAPS_NACK` logu |
 | 5 | `FAULT_INJECT` | tür (1..11, aşağıda) | — | yalnızca IAR Debug (`HNG_FAULT_INJECT=1`); Release'te ve simülatörde exception 03 |
+| 6 | `ROBOT_ARIZA` | robot *k* (0..15) | arıza kodu (YOK 0 = onar, MOTOR 1, BATARYA 2, COMM 3, TAKILI 4); **F6:** \| 0x40 = kalıcı (kendini toparlayamaz, servis gerekir; 0x40 tek başına geçersiz) | **F6**; robot görevi bir sonraki 50 ms adımında uygular. IAR Debug'da ve simülatörde açık (1611 = 1), Release'te exception 03; filoda olmayan robot: RED |
 
 - Değerler RAM'dedir; kart resetlenince açılış değerlerine döner.
 - 1000 `SECURE_REQ_LEN`, 1001–1070 `SECURE_REQ_DATA`: **F7**. F2'de bu adresler exception 02 verir.
@@ -390,7 +424,7 @@ x 42000, y −4000, z 1500, vx −1500, vy 0, vz 500, %87, arıza yok, iş 0x123
 
 | Mesaj | TYPE | SRC → DST | Yük | Sıklık |
 |---|---|---|---|---|
-| HEARTBEAT | 01 | robot (10–1F) → 01 | 4 bayt: durum, batarya %, arıza, 0 | robot başına 100 ms'de bir |
+| HEARTBEAT | 01 | robot (10–1F) → 01 | 6 bayt: durum, batarya %, arıza, 0, düğüm u16 (F6) | robot başına 100 ms'de bir |
 | E-STOP | 7F | 01 → FF | 1 bayt: 00 = global | `ESTOP_ENGAGE` yazılınca bir kez |
 | TASK_ASSIGN | 20 | 01 → robot | 22 bayt, aşağıda | atamada; ACK 500 ms'de gelmezse tekrar (en çok 4 gönderim) |
 | TASK_ACK | 21 | robot → 01 | 6 bayt: iş, epoch, kabul (1 / 0), neden (iş sonucu kodu) | her TASK_ASSIGN'a |
@@ -402,11 +436,17 @@ x 42000, y −4000, z 1500, vx −1500, vy 0, vz 500, %87, arıza yok, iş 0x123
 | MODE_SET | 40 | 01 → FA / FB / FC | 2 bayt: depo, yeni mod | **F5**, Safety modu değiştirince (robotu 50 ms adımını beklemeden uyandırır) |
 | CAPS_OVERRIDE | 41 | 01 → robot | 2 bayt: maske (u16) | **F5**, geçerli CAPS_OVERRIDE'da |
 | ACK (NACK) | 80 | 01 → 00 | 6 bayt: istek tipi (41), kabul (0 = NACK), robot, neden (1: yetenek bağımlılığı), maske (u16) | **F5**, reddedilen CAPS_OVERRIDE'da |
+| FAULT_REPORT | 51 | robot → 01 | 10 bayt: kod u8, batarya % u8, iş u16, epoch u16, ürün u16, düğüm u16 | **F6**, MOTOR / BATARYA arızasında (kalıcı TAKILI'da toparlama bitince), servis gelene kadar 1 s'de bir tekrar; onarımda kod 0 |
+| SERVIS | 52 | servis robotu → arızalı robot | 6 bayt: işlem u8 (USTLEN 1, BASLA 2, BITTI 3, BIRAK 4), robot u8, kod u8, 0, servis robotunun düğümü u16 | **F6**, talebi üstlenince, onarıma başlayınca / bitirince, vazgeçince |
 
 Dokümandaki örnek E-STOP: `A5 5A 02 7F 01 FF 00 00 00 2A 00 01 00 EE 34` (SEQ 42).
 F5 mesajlarının asıl değeri Safety'nin durumundadır (robot eff_caps'i oradan okur); otobüs mesajı
 robotu uyandırır ve Wireshark'ta görünmesini sağlar. E-STOP'un kaynağı (buton / Modbus) yükte değil,
 `ESTOP` log olayındadır.
+**Dinleyiciler (F6, CAN kabul filtresi gibi):** BusRouter HEARTBEAT, FAULT_REPORT ve SERVIS
+mesajlarını DST'den başka, gönderen dışındaki bütün SERVIS tipi robotlara da verir. Servis robotları
+böylece hattı dinleyip hangi robotun bozuk ya da sessiz olduğunu anlar. Aynada (5002) çerçeve bir
+kez görünür.
 HEARTBEAT'in SEQ'i robot başına ayrı sayaçtır. 16 robotla 5002'de ~160 çerçeve/s akar; F4 iş
 mesajları buna saniyede birkaç çerçeve ekler.
 
@@ -424,13 +464,16 @@ mesajları buna saniyede birkaç çerçeve ekler.
 - **İş sonucu (TASK_DONE sonucu, TASK_ACK nedeni):** TAMAM 0, HASARLI 1 (INSPECT: ürün bozuk),
   YOL_YOK 2, URUN_YOK 3, KAYNAK_YOK 4 (DockSem / rampa yuvası yok), MESGUL 5, YETENEK 6,
   ASKIYA 7 (Dispatcher isteğiyle bırakıldı, iş SUSPENDED; yalnızca TASK_DONE), MOD 8 (F5: depo modu
-  ya da CAPS_OVERRIDE işin yeteneğini kaldırdı; Dispatcher işi uygun bir robota yeniden atar).
+  ya da CAPS_OVERRIDE işin yeteneğini kaldırdı; Dispatcher işi uygun bir robota yeniden atar),
+  DEVIR 9 (F6: işin robotu 3 kez arızalandı; yalnızca JOB_FAIL logunda).
 - **PROGRESS işlemi:** GIT 1, Z 2, BEKLE 3, AL 4, BIRAK 5, KONTROL 6, SEVK 7, SARJ 8, KALK 9, IN 10.
 - **INVENTORY olayı:** BOZUK_BILDIRIM 1, GIRIS 2, SEVK_ARDA 3, SEVK_BASKA 4, IADE 5, KONTROL_BOZUK 6.
   F4'te kabloya yalnızca robotların bozuk bildirimi (1) çıkar; diğerleri ayrılmıştır.
 - **Fencing:** robot yalnızca kendi işine, TASK_ASSIGN'daki epoch'la yazar. İş başka robota
   devredilince epoch artar ve eski sahibin geç kalan ACK / PROGRESS / DONE'u reddedilir
-  (`fencing red`, 637).
+  (`fencing red`, 637; F6: iş silinmişse de reddedilir ve `STALE_EPOCH` loglanır).
+- **Kira (F6):** IN_PROGRESS işin robotu en geç 500 ms'de bir PROGRESS gönderir (iş adımı
+  bitmese de, işlem kodu o anki adım); her PROGRESS kirayı 1000 ms uzatır.
 - ORDER_NEW (10) kabloya çıkmaz: ModbusSrv → Dispatcher komutu CmdQueue'dan geçer.
 - Wireshark: `wireshark/hangar.lua` bu yüklerin hepsini alanlarına ayırır (ör. `hangar.is.id == 233`,
   `hangar.sip.durum == 4`).
@@ -522,11 +565,69 @@ Argümanlar little-endian; boş bırakılan baytlar 0.
 | 0012 | JOB_ASSIGN | DISPATCHER | iş u16, epoch u16, robot u8, tür u8, öncelik u8 |
 | 0013 / 0014 | JOB_DONE / JOB_FAIL | DISPATCHER | iş u16, epoch u16, robot u8, sonuç u8 (FAIL: WARN) |
 | 0015 | PREEMPT | DISPATCHER | iş u16, lehine iş u16, robot u8 |
-| 0020 / 0021 | ROBOT_FAULT / FAILOVER | — | F6 |
+| 0020 | ROBOT_FAULT | DISPATCHER | robot id u8, tespit u8 (YOK 0 = robot geri döndü, INFO; HEARTBEAT 1, RAPOR 2, KIRA 3: WARN), arıza kodu u8, —, heartbeat yaşı ms u16 @4, iş u16 @6 |
+| 0021 | FAILOVER | DISPATCHER | iş u16, yeni epoch u16, eski robot u8 @4, yeni robot u8 @5, süre ms u16 @6 (tespitten atamaya), tür u8 @8, devir sayısı u8 @9 (WARN) |
 | 0022 | STALE_EPOCH | DISPATCHER | iş u16, epoch u16, robot u8 (fencing reddi, WARN) |
 | 0023 | POS | robot | x i32, y i32, z i32, durum u8 @12, batarya u8 @13, iş u16 @14 (robot başına 1 Hz) |
-| 0030–0032 | BUDGET_OVERRUN, LOCK_TIMEOUT, QUEUE_FULL | — | F6 (LOCK_TIMEOUT: kilit u8, QUEUE_FULL: kuyruk u8) |
+| 0024 | ROBOT_ARIZA | robot | arıza kodu u8 (0 = onarıldı, INFO; değilse WARN), durum u8, iş u16 @2, epoch u16 @4, ürün u16 @6, onaran u8 @8 (ELLE 0, KENDI 1, SERVIS 2) (F6, robotun kendi kaydı) |
+| 0025 | SERVIS | servis robotu | işlem u8 (USTLEN 1, BASLA 2, BITTI 3, BIRAK 4), robot id u8, arıza kodu u8, —, talepten beri süre u16 @4 (0,1 s), servis robotunun düğümü u16 @6 (F6, INFO) |
+| 0030–0032 | BUDGET_OVERRUN, LOCK_TIMEOUT, QUEUE_FULL | — | F8 (LOCK_TIMEOUT: kilit u8, QUEUE_FULL: kuyruk u8) |
 | 0040–0042 | SEC_TAG_FAIL, SEC_REPLAY, NET_POLICED | — | F7 |
+
+## Arıza devri (F6)
+
+Doküman HNG-F-06 / HIL-03: arızalı robotun işi en geç 500 ms'de başka robota geçer, her iş tam bir
+kez biter. Dispatcher her 50 ms'lik turunun başında robotları denetler:
+
+| Tespit | Koşul | Arıza |
+|---|---|---|
+| HEARTBEAT 1 | heartbeat yaşı > 300 ms | COMM: robot susar (heartbeat yok, filo kaydı donar, gelen mesajları atar) |
+| RAPOR 2 | robot kaydında durum FAULT | MOTOR / BATARYA: robot durur, FAULT_REPORT gönderir |
+| KIRA 3 | IN_PROGRESS işin kirası doldu (1000 ms PROGRESS yok) | TAKILI: program donar, heartbeat sürer |
+
+- Arızalı robot aday sayılmaz (`ARIZALI_MASKE`). Robot onarılınca (durum FAULT değil, heartbeat
+  taze, kaydında iş yok) geri alınır: `ROBOT_FAULT` tespit 0, `ROBOT_DONEN` artar.
+- **Devir:** iş sahipsiz kalır, epoch artar. Ürün arızalı robotun üstündeyse ürün ARIZADA olur
+  (robotun hücresinde, tutan o robot) ve iş RESCUE'ya döner: kaynak o hücre, hedef ve öncelik
+  aynı. Ürün zaten işin hedefindeyse iş DONE sayılır (`DEVIR_TAMAM`, `JOB_DONE`); siparişin akışı
+  sürer. Diğer durumlarda iş olduğu gibi SUSPENDED olur ve ilk uygun robota atanır (`FAILOVER`).
+- Aynı iş üçüncü kez devredilecekse FAILED olur (sonuç DEVIR 9, `DEVIR_BASARISIZ`); siparişse
+  sipariş BASARISIZ (neden DEVIR 4).
+- **Zombi robot:** onarılan robot işine eski epoch'la bir PROGRESS yazar. Red alırsa (iş devredildi)
+  işi bırakır: ARIZADA ürünü bulunduğu hücreye indirir (YERDE; Dispatcher ona yerleştirme işi açar),
+  rampa yuvasını ve rezervasyonlarını bırakır, IDLE olur.
+- Sahipsiz ARIZADA ürün (iş ve sipariş yok) için Dispatcher RESCUE işi açar (rafa ya da bozuksa
+  iade rafına).
+- Robot arızası Modbus'tan enjekte edilir (`ROBOT_ARIZA`, sistem komutu 6); kartta yalnızca
+  FAULT_INJECT'li derlemede. Kabul testi: `tools/failover_test.py`, host'ta `tests/host/test_devir.c`.
+- Devrin ≤ 500 ms sınırı, tespit anında işin yeteneğini taşıyan boş bir robot varsa geçerlidir;
+  yoksa iş dokümandaki gibi bekler (PENDING) ve süre `SON_DEVIR_MS`'e yazılır (bekleme, WCET değil
+  kuyruk gecikmesidir).
+- Arızalı robot yalnızca bulunduğu hücreyi ve (iki hücre arasındaysa) önündekini tutar; hücreleri
+  planlamada kalıcı engeldir, diğer robotlar onun çekilmesini beklemez, çevresinden dolaşır.
+
+### Onarım (F6)
+
+| Arıza | Kim onarır | Süre |
+|---|---|---|
+| COMM | robot kendini toparlar (iletişim birimi yeniden başlar) | 5 s |
+| TAKILI | robotun kendi watchdog'u programı sıfırlar | 3 s |
+| kalıcı COMM (0x40) | iki deneme başarısız, robot sessiz kalır; servis robotu 12 s sessizliği duyar | 12 s + yol + 5 s |
+| kalıcı TAKILI (0x40) | iki deneme sonra robot FAULT olur, FAULT_REPORT gönderir; servis robotu | 6 s + yol + 5 s |
+| MOTOR / BATARYA | servis robotu (batarya değişimi: %100) | yol + 20 s / 10 s |
+
+- **Talep:** servis robotu kod ≠ 0 FAULT_REPORT, durumu FAULT ve kodu ≠ 0 HEARTBEAT ya da 12 s
+  sessizlik duyunca o robot için talep açar (son bilinen düğümüyle); kod 0 FAULT_REPORT /
+  HEARTBEAT ya da `SERVIS` BITTI talebi kapatır.
+- **Üstlenme:** boştaki (park ya da boş, batarya ≥ %30) servis robotu en yakın üstlenilmemiş talep
+  için uzaklıkla orantılı bekler (250 mm başına 1 ms), sonra USTLEN yayınlar; yakın olan önce
+  davranır. Aynı anda üstlenen iki robottan kimliği küçük olan kazanır, diğeri bırakır (CAN
+  önceliği gibi). Yolu olmayan (başka arızalı robot geçidi kesiyor) talebi bırakır ve 10 s atlar.
+- **Onarım:** arızalı robotun komşu hücresine yanaşır, BASLA gönderir (robot artık FAULT_REPORT
+  tekrarlamaz), süre dolunca BITTI: robot onarılır (`ROBOT_ARIZA` onaran SERVIS), servis robotu
+  kendi park yerine döner. Talep yoldayken kapanırsa (robot başka yoldan onarıldı) BIRAK gönderip
+  geri döner.
+- Onarılan robot zombi denetiminden geçer (yukarıda); Dispatcher onu yeniden aday sayar.
 
 ## Watchdog (F5)
 
@@ -573,10 +674,10 @@ loglanır ama reset olmaz.
 |---|---|---|
 | 5 Hz | FC04 0–21 (1) + robot blokları (3) | 20 |
 | 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 440–471 (F5), FC04 500–559 | 6 |
-| 2 Hz (F4) | FC04 600–647, 650–761, ürünler 800–924 + 925–927, iş tablosu 1200–1324 (+ en çok 3) | 10–14 |
+| 2 Hz (F4) | FC04 600–647, 650–761, ürünler 800–924 + 925–927, iş tablosu 1200–1324 (+ en çok 3), 1600–1631 (F6) | 12–16 |
 | yazmadan sonra | coil: sistem bloğu + coil + DI (3); ayar: FC03 0–3 (1); sipariş: 600–647 (1); sistem komutu (F5): 440–471 önce, FC16 20–22, sonuç gelene kadar 440–471 (20 ms arayla en çok 10), sonra sistem bloğu | — |
 
-Toplam ~35–40 istek/s; kartın 100 istek/s sınırının yarısından az. GUI ile bir test betiği aynı
+Toplam ~37–42 istek/s; kartın 100 istek/s sınırının yarısından az. GUI ile bir test betiği aynı
 anda çalışırsa ikisinin toplamı sınırı aşabilir ve exception 06 görülür (beklenen davranış;
 `tools/siparis_test.py` ~12 istek/s okur, GUI ile birlikte çalışabilir).
 

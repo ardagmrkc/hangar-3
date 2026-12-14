@@ -11,6 +11,7 @@ public enum RobotTipi : byte
     Sayim = 4,
     Kontrol = 5,
     Yukleyici = 6,
+    Servis = 7,         // F6: arizali robotu yerinde onarir, is almaz
 }
 
 [Flags]
@@ -26,6 +27,7 @@ public enum Yetenek : ushort
     Count = 0x0040,
     Inspect = 0x0080,
     Load = 0x0100,
+    Servis = 0x0200,    // F6
 }
 
 public enum RobotDurumu : byte
@@ -54,6 +56,7 @@ public enum MesajTipi : byte
     CapsOverride = 0x41,
     HazardReport = 0x50,
     FaultReport = 0x51,
+    Servis = 0x52,      // F6: servis robotu -> arizali robot (dinleyicilere de)
     Inventory = 0x60,
     Estop = 0x7F,
     Ack = 0x80,
@@ -125,6 +128,7 @@ public enum SiparisNedeni : byte
     StokYok = 1,
     ZamanAsimi = 2,
     Deneme = 3,
+    Devir = 4,      // F6: isin robotu 3 kez arizalandi
 }
 
 /// <summary>Urun durumu (envanter.h URUN_*).</summary>
@@ -137,6 +141,7 @@ public enum UrunDurumu : byte
     Rampada = 4,
     Giriste = 5,
     Yerde = 6,      // F5 YANGIN: tasiyici bulundugu hucreye birakti
+    Arizada = 7,    // F6: arizali robotun ustunde (tutan o robot)
 }
 
 /// <summary>Arayuze giden urun bayraklari (ENV_B_*; gercek bozukluk gizlidir).</summary>
@@ -173,6 +178,21 @@ public enum IsDurumu : byte
     Suspended = 4,
     Done = 5,
     Failed = 6,
+}
+
+/// <summary>Robotun bildirdigi is sonucu (IS_SONUC_*; JOB_DONE / JOB_FAIL logu).</summary>
+public enum IsSonucu : byte
+{
+    Tamam = 0,
+    Hasarli = 1,
+    YolYok = 2,
+    UrunYok = 3,
+    KaynakYok = 4,
+    Mesgul = 5,
+    Yetenek = 6,
+    Askiya = 7,
+    Mod = 8,
+    Devir = 9,      // F6: isin robotu 3 kez arizalandi (Dispatcher)
 }
 
 /// <summary>Is onceligi (IS_ONC_*): 0 en acil.</summary>
@@ -244,7 +264,7 @@ public static class Skular
 public static class Adlar
 {
     private static readonly string[] Tipler =
-        ["GEZGİN", "TAŞIYICI", "AĞIR", "HAZMAT", "SAYIM", "KONTROL", "YÜKLEYİCİ"];
+        ["GEZGİN", "TAŞIYICI", "AĞIR", "HAZMAT", "SAYIM", "KONTROL", "YÜKLEYİCİ", "SERVİS"];
 
     private static readonly string[] Durumlar =
         ["BOŞTA", "HAREKETTE", "ÇALIŞIYOR", "ŞARJDA", "ARIZA", "DURDU"];
@@ -258,8 +278,14 @@ public static class Adlar
         ["-", "ALINDI", "STOK BEKLİYOR", "HAZIRLANIYOR", "TESLİM EDİLDİ", "BAŞARISIZ"];
 
     private static readonly string[] SiparisAdimlari = ["ürün seçimi", "PICK", "INSPECT", "TRANSFER", "LOAD", "bitti"];
-    private static readonly string[] SiparisNedenleri = ["-", "stok yok", "zaman aşımı", "iş tekrar tekrar başarısız"];
-    private static readonly string[] UrunDurumlari = ["-", "rafta", "taşınıyor", "kontrolde", "rampada", "girişte", "yerde (yangın)"];
+    private static readonly string[] SiparisNedenleri =
+        ["-", "stok yok", "zaman aşımı", "iş tekrar tekrar başarısız", "robot 3 kez arızalandı"];
+
+    private static readonly string[] UrunDurumlari =
+        ["-", "rafta", "taşınıyor", "kontrolde", "rampada", "girişte", "yerde", "arızalı robotta"];
+
+    private static readonly string[] IsSonuclari =
+        ["TAMAM", "HASARLI", "YOL YOK", "ÜRÜN YOK", "KAYNAK YOK", "MEŞGUL", "YETENEK", "ASKIYA", "MOD", "DEVİR"];
 
     private static readonly string[] IsTurleri =
         ["?", "PICK", "INSPECT", "TRANSFER", "LOAD", "COUNT", "RESCUE", "CHARGE", "EVAC", "İADE", "YERLEŞTİR"];
@@ -267,7 +293,7 @@ public static class Adlar
     private static readonly string[] IsDurumlari =
         ["-", "BEKLİYOR", "ATANDI", "SÜRÜYOR", "ASKIDA", "BİTTİ", "BAŞARISIZ"];
 
-    private static readonly string[] Oncelikler = ["0 tahliye", "1 hazmat", "2 normal", "3 sayım"];
+    private static readonly string[] Oncelikler = ["0 tahliye / kurtarma", "1 hazmat", "2 normal", "3 sayım"];
     private static readonly string[] Kargolar = ["-", "ArdaKargo", "Başka kargo"];
     private static readonly string[] KomutSonuclari = ["-", "kabul edildi", "tablo / kapı dolu", "geçersiz"];
 
@@ -286,6 +312,7 @@ public static class Adlar
     public static string Urun(UrunDurumu d) => Bul(UrunDurumlari, (int)d);
     public static string IsTurAdi(IsTuru t) => Bul(IsTurleri, (int)t);
     public static string IsDurumAdi(IsDurumu d) => Bul(IsDurumlari, (int)d);
+    public static string IsSonucAdi(IsSonucu s) => Bul(IsSonuclari, (int)s);
     public static string Oncelik(IsOnceligi o) => Bul(Oncelikler, (int)o);
     public static string KargoAdi(Kargo k) => Bul(Kargolar, (int)k);
     public static string Sonuc(KomutSonucu s) => Bul(KomutSonuclari, (int)s);

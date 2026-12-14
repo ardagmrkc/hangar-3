@@ -14,6 +14,9 @@
 
 #define HNG_AZAMI_ROBOT         16U     /* dugum 0x10 .. 0x1F */
 #define HNG_ASGARI_ROBOT        12U     /* HNG-F-01: 12-16 robotluk filo */
+/* F6: filonun son uc kimligi servis robotlaridir (depo basina bir, kendi
+ * park yerinde); isletme robotu en fazla 16 - 3 = 13 (README, F6). */
+#define HNG_SERVIS_ROBOT_SAYISI 3U
 
 /* Depo yerlesimi (F4): uc bitisik 25 m x 25 m depo, hucre 2500 mm;
  * bkz. harita.h. */

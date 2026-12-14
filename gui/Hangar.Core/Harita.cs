@@ -102,6 +102,32 @@ public static class Harita
 
     public static bool Gecerli(ushort dugum) => dugum < DugumSayisi;
 
+    /// <summary>
+    /// F6: deponun servis park yeri (harita.c harita_servis_parki): park
+    /// hucreleri alttan uste, soldan saga sirali; depodaki sonuncusu.
+    /// </summary>
+    public static ushort ServisParki(int depo)
+    {
+        ushort sonuc = Yok;
+        for (int satir = 0; satir < Satir; satir++)
+        {
+            for (int sutun = 0; sutun < Sutun; sutun++)
+            {
+                if ((Tur(sutun, satir) == HucreTuru.Park) && ((sutun / DepoKenar) == depo))
+                {
+                    sonuc = Dugum(sutun, satir);
+                }
+            }
+        }
+        return sonuc;
+    }
+
+    public static bool ServisParkiMi(int sutun, int satir)
+    {
+        ushort d = Dugum(sutun, satir);
+        return (d != Yok) && Enumerable.Range(0, Icd.DepoSayisi).Any(depo => ServisParki(depo) == d);
+    }
+
     /// <summary>Hucre merkezi (mm).</summary>
     public static (int X, int Y) Merkez(ushort dugum) =>
         ((SutunNo(dugum) * HucreMm) + (HucreMm / 2), (SatirNo(dugum) * HucreMm) + (HucreMm / 2));

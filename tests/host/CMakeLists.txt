@@ -134,6 +134,7 @@ hng_test(test_fault_kayit test_fault_kayit.c)
 hng_test(test_log_kayit test_log_kayit.c)
 hng_test(test_wdg test_wdg.c)
 hng_test(test_modlar test_modlar.c)
+hng_test(test_devir test_devir.c)
 
 # ---- Kartsiz Modbus TCP simulatoru (tools/modbus_test.py, GUI, NUnit) -------
 # Testlerle ayni uygulama kodunu TCP (Modbus) ve UDP (telemetri, otobus

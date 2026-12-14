@@ -42,6 +42,44 @@
  *    tahliye noktasina (dis kapi, GIRIS) gider; hicbir depoda YANGIN
  *    kalmayinca normal davranisa doner. SIZINTI ve BAKIM'da MOVE yoktur:
  *    robot yerinde durur, isini (ve urununu) korur.
+ *  - F6 ariza devri: robot isi surdukce her DV_KIRA_YENILEME_MS'de bir
+ *    PROGRESS gonderip is_ilerleme ile kirayi yeniler. Is tablosu yazmayi
+ *    reddederse (is baska robota devredildi: epoch eski) robot isi birakir:
+ *    urunu ARIZADA ise bulundugu hucreye indirir, DockSem'i geri verir, bos
+ *    kalir (zombi robot eski isine donmez),
+ *  - F6 ariza modeli (davranis_ariza): COMM'da robot oldugu yerde guvenli
+ *    durur ve susar (heartbeat, mesaj, filo kaydi yok; robot gorevi
+ *    davranis_sessiz ile bakar); MOTOR ve BATARYA'da durur, durumu FAULT,
+ *    FAULT_REPORT gonderir, heartbeat surer; TAKILI'da is programi donar,
+ *    heartbeat surer ama kira yenilenmez (Dispatcher kiradan yakalar).
+ *    Onarilinca robot kendini sinar: isi varsa eski epoch'la PROGRESS
+ *    gonderir; is devredildiyse reddedilir (STALE_EPOCH) ve isi birakir,
+ *    devredilmediyse (ariza tespitten kisa surduyse) isine devam eder,
+ *  - RESCUE isi (F6): kaynak arizali robotun hucresidir; robot hucreye
+ *    girmez, bos koridor komsusuna yanasip urunu alir, sonra hedefe gore
+ *    (kontrol, iade, raf ya da rampa) asil isin kalan adimlarini yapar.
+ *  - F6 kendini toparlama: COMM'daki robot DV_COMM_TOPARLA_MS sonra
+ *    iletisim birimini yeniden baslatir (CAN'daki bus-off kurtarmasi gibi),
+ *    TAKILI robotun kendi watchdog'u DV_TAKILI_TOPARLA_MS sonra programi
+ *    sifirlar; ardindan robot kendini sinar (yukaridaki onarim). Ariza
+ *    kalici ise (HNG_ARIZA_KALICI) DV_TOPARLA_DENEME deneme basarisiz olur:
+ *    TAKILI robot FAULT'a gecip FAULT_REPORT gonderir, COMM robot sessiz
+ *    kalir; ikisini de servis robotu onarir.
+ *  - F6 arizali robot (durumu FAULT) servis robotu yanina varana kadar
+ *    FAULT_REPORT'u DV_RAPOR_TEKRAR_MS'de bir tekrarlar (J1939 DM1 gibi).
+ *  - F6 servis robotu (HNG_ROBOT_SERVIS; Dispatcher'dan is almaz): ortak
+ *    hatti dinler (bus_dinleyenler: HEARTBEAT, FAULT_REPORT, SERVIS). Her
+ *    robot icin son duyulma zamanini, hucresini ve ariza kodunu tutar.
+ *    FAULT_REPORT, heartbeat'te FAULT ya da DV_SV_SESSIZ_MS sessizlik
+ *    (kendini toparlayamayan COMM) "servis talebi"dir. Bosta (park ya da
+ *    bos) ve bataryasi yeten servis robotu en yakin ustlenilmemis talebe
+ *    uzakligiyla orantili bir sure bekler (yakin olan once davranir), sonra
+ *    SERVIS USTLEN yayinlar; ayni talebi ayni anda ustlenen iki robottan
+ *    kimligi kucuk olan kalir (CAN tahkimi gibi), digeri vazgecer. Robotun
+ *    komsu hucresine yanasir, SERVIS BASLA, ariza turune gore onarim suresi
+ *    (DV_SERVIS_*_MS), SERVIS BITTI: arizali robot onarilir (kendini
+ *    sinar). Sonra kendi park yerine doner. Talep baska yoldan kapanirsa
+ *    (robot kendini toparladi, elle onarildi) yoldan doner (SERVIS BIRAK).
  *
  * Modul donanimdan bagimsizdir: firmware'de robot gorevi, PC'de simulator
  * ve host testleri ayni kodu calistirir. Paylasilan tablolara (is tablosu,
@@ -76,6 +114,18 @@
 #define DV_INSPECT_MS           2000U
 #define DV_COUNT_MS             1000U
 #define DV_YUKLEME_Z_MM         1500
+#define DV_KIRA_YENILEME_MS     500U    /* F6: Dispatcher kirayi 1 s uzatir    */
+#define DV_COMM_TOPARLA_MS      5000U   /* F6: iletisim birimi yeniden baslar  */
+#define DV_TAKILI_TOPARLA_MS    3000U   /* F6: robotun kendi watchdog'u        */
+#define DV_TOPARLA_DENEME       2U      /* F6: kalici arizada deneme sayisi    */
+#define DV_RAPOR_TEKRAR_MS      1000U   /* F6: FAULT_REPORT tekrari            */
+#define DV_SV_SESSIZ_MS         12000U  /* F6: 2 x 5 s toparlama + pay: sessiz robot servis ister */
+#define DV_SV_MM_BASINA_MS      250U    /* F6: ustlenme gecikmesi: her 250 mm 1 ms */
+#define DV_SV_YOLSUZ_MS         10000U  /* F6: yolu yok (arizali robot kesiyor): bu sure atla */
+#define DV_SERVIS_MOTOR_MS      20000U  /* F6: onarim sureleri (ariza turune gore) */
+#define DV_SERVIS_BATARYA_MS    10000U  /*     batarya degisimi                    */
+#define DV_SERVIS_DIGER_MS      5000U   /*     COMM / TAKILI (kalici)              */
+#define DV_SV_YOK               0xFFU
 
 /* Tip parametreleri (dokuman "Robot tipleri"; z hizlari dokumanda yok). */
 typedef struct
@@ -96,11 +146,13 @@ typedef struct
 #define DV_OP_SARJ      8U
 #define DV_OP_KALK      9U      /* drone: yerden havaya                     */
 #define DV_OP_IN        10U     /* drone: havadan yere                      */
+#define DV_OP_ONAR      11U     /* F6 servis: deger: onarim suresi (ms)     */
 
 #define DV_YER_RAF      1U
 #define DV_YER_KONTROL  2U
 #define DV_YER_RAMPA    3U
 #define DV_YER_IADE     4U
+#define DV_YER_YANAS    5U      /* DV_OP_GIT: hedef gecilebilir olsa da komsusuna yanas (F6 RESCUE) */
 
 /* Modlar */
 #define DV_MOD_BOS      0U
@@ -108,6 +160,12 @@ typedef struct
 #define DV_MOD_SARJ     2U
 #define DV_MOD_PARK     3U
 #define DV_MOD_TAHLIYE  4U      /* F5: YANGIN, dis kapiya gidiyor */
+#define DV_MOD_SERVIS   5U      /* F6: servis robotu arizali robota gidiyor / onariyor */
+
+/* F6 servis robotunun dinleyerek tuttugu tablo (robot k basina) */
+#define DV_SV_BILINMIYOR 0U
+#define DV_SV_SAGLAM     1U
+#define DV_SV_TALEP      2U     /* servis gerekiyor */
 
 typedef struct
 {
@@ -135,7 +193,35 @@ typedef struct
     uint32_t mod_kesti;     /* F5: mod / CAPS_OVERRIDE isi kesti */
     uint32_t yere_birakma;  /* F5: YANGIN'da urun yere birakildi */
     uint32_t tahliye;       /* F5: tahliyeye cikis            */
+    uint32_t ariza;         /* F6: enjekte edilen ariza       */
+    uint32_t zombi;         /* F6: devredilen isi birakti     */
+    uint32_t kira;          /* F6: kira yenileme (PROGRESS)   */
+    uint32_t toparlama;     /* F6: kendini toparladi          */
+    uint32_t servis_ustlenme; /* F6 servis robotu: ustlendi   */
+    uint32_t servis_onarim; /* F6 servis robotu: onardi       */
+    uint32_t servis_birakma; /* F6 servis robotu: vazgecti    */
+    uint32_t en_uzun_servis_ms; /* F6: talepten BITTI'ye en uzun */
 } dv_sayac_t;
+
+/* F6: servis robotunun hat dinleme tablosu */
+typedef struct
+{
+    uint32_t simdi_ms;                      /* robotun kendi saati (adimlar) */
+    uint32_t son_ms[HNG_AZAMI_ROBOT];       /* son duyulma (heartbeat, rapor) */
+    uint32_t talep_ms[HNG_AZAMI_ROBOT];     /* talebin acildigi an  */
+    uint32_t yolsuz_ms[HNG_AZAMI_ROBOT];    /* bu ana kadar atla (yol yoktu) */
+    dugum_t  dugum[HNG_AZAMI_ROBOT];        /* son bilinen hucre    */
+    uint8_t  kod[HNG_AZAMI_ROBOT];          /* HNG_ARIZA_*          */
+    uint8_t  durum[HNG_AZAMI_ROBOT];        /* DV_SV_*              */
+    uint8_t  ustlenen[HNG_AZAMI_ROBOT];     /* ustlenen servis robotu (0: yok) */
+    uint8_t  hedef;                         /* ustlendigim robot k (DV_SV_YOK) */
+    uint8_t  aday;                          /* geri sayimdaki robot k */
+    uint8_t  basla_bekliyor;                /* program guvenli noktada kurulacak */
+    uint8_t  iptal;                         /* talep kapandi: yoldan don */
+    uint32_t geri_sayim_ms;
+    dugum_t  ev;                            /* kendi park yeri */
+    uint16_t rsv;
+} dv_servis_t;
 
 typedef struct
 {
@@ -163,6 +249,16 @@ typedef struct
     uint8_t      depo_modu[HNG_DEPO_SAYISI]; /* F5: HNG_MOD_*        */
     uint8_t      tahliye_bitti; /* F5: tahliye noktasina varildi (ya da yol yok) */
     uint32_t     tahliye_bekleme_ms;    /* F5: tahliyede tikali gecen toplam */
+    uint8_t      ariza;         /* F6: HNG_ARIZA_* (enjekte)         */
+    uint8_t      batarya_once;  /* F6: BATARYA arizasindan onceki    */
+    uint32_t     kira_ms;       /* F6: son kira yenilemeden beri     */
+    uint8_t      kalici;        /* F6: ariza kalici (toparlanamaz)   */
+    uint8_t      toparla_deneme;/* F6: kendini toparlama denemesi    */
+    uint8_t      serviste;      /* F6: servis robotu yaninda (BASLA) */
+    uint8_t      onaran;        /* F6: son onarim (HNG_ONARIM_*)     */
+    uint32_t     toparla_ms;    /* F6                                */
+    uint32_t     rapor_ms;      /* F6: FAULT_REPORT tekrari          */
+    dv_servis_t  sv;            /* F6: yalnizca SERVIS tipi          */
 
     dugum_t      yol[YOL_AZAMI_BOY];
     uint16_t     yol_boyu;
@@ -205,7 +301,9 @@ void davranis_baslat(davranis_t *d, robot_t *r, uint32_t tohum);
 void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
                    uint32_t hareket_izni, uint32_t dt_ms);
 
-/* Otobusten gelen mesaj (TASK_ASSIGN). Digerleri yok sayilir. */
+/* Otobusten gelen mesaj: TASK_ASSIGN; F6: SERVIS (arizali robota;
+ * COMM'da da alinir: servis robotu dogrudan baglanir); servis robotunda
+ * dinlenen HEARTBEAT / FAULT_REPORT / SERVIS. Digerleri yok sayilir. */
 void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
                     const bus_mesaj_t *m);
 
@@ -218,5 +316,14 @@ void davranis_askiya_iste(davranis_t *d);
 /* F5: depo modlari (HNG_MOD_*); her adimdan once (robot gorevi SysEvents'ten,
  * simulator kendi durumundan). */
 void davranis_depo_modlari(davranis_t *d, const uint8_t modlar[HNG_DEPO_SAYISI]);
+
+/* F6: robota ariza enjekte eder (kod HNG_ARIZA_*, istege bagli
+ * | HNG_ARIZA_KALICI) ya da elle onarir (HNG_ARIZA_YOK). Kartta robot
+ * gorevi kendi baglaminda, PC'de dunya cagirir. Ariza ve onarim robotun
+ * logunda EVT_ROBOT_ARIZA olur. */
+void davranis_ariza(davranis_t *d, robot_t *r, uint8_t kod);
+
+/* F6: robot COMM arizasinda mi (heartbeat, mesaj ve filo kaydi kesilir). */
+uint32_t davranis_sessiz(const davranis_t *d);
 
 #endif /* DAVRANIS_H */

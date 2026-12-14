@@ -17,6 +17,7 @@
 #define N   HNG_CAP_COUNT
 #define I   HNG_CAP_INSPECT
 #define L   HNG_CAP_LOAD
+#define V   HNG_CAP_SERVIS
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -48,6 +49,7 @@ static const uint16_t beklenen[HNG_ROBOT_TIP_SAYISI][MOD_SAYISI] =
     /* SAYIM     */ { M | S | N,         M | S,     0U,               0U },
     /* KONTROL   */ { S | I,             S,         0U,               0U },
     /* YUKLEYICI */ { C | L,             0U,        0U,               0U },
+    /* SERVIS    */ { M | V,             M,         0U,               0U },     /* F6 */
 };
 
 static void test_mod_matrisi(void)

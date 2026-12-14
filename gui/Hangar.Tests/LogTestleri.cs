@@ -84,6 +84,40 @@ public class LogTestleri
     }
 
     [Test]
+    public void F6_ariza_ve_devir_olaylari_aciklanir()
+    {
+        byte[] r = new byte[20];
+        r[0] = 0x1A;
+        r[1] = (byte)ArizaTespiti.Hb;
+        r[2] = (byte)ArizaKodu.Comm;
+        BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(4), 350);
+        BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(6), 4);
+        LogKaydi rf = LogKaydi.Coz(LogKaydi.Kodla(0, 0, 3, LogSeviyesi.Warn, OlayKodu.RobotFault, r))!;
+        Assert.That(LogBicim.Aciklama(rf),
+                    Is.EqualTo("robot 0x1A arızalı: heartbeat kesildi, İLETİŞİM, heartbeat yaşı 350 ms, iş 4"));
+        r[1] = (byte)ArizaTespiti.Yok;
+        rf = LogKaydi.Coz(LogKaydi.Kodla(0, 0, 3, LogSeviyesi.Info, OlayKodu.RobotFault, r))!;
+        Assert.That(LogBicim.Aciklama(rf), Is.EqualTo("robot 0x1A geri döndü (onarıldı)"));
+
+        byte[] d = new byte[20];
+        BinaryPrimitives.WriteUInt16LittleEndian(d, 4);
+        BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(2), 2);
+        d[4] = 0x1A;
+        d[5] = 0x11;
+        BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(6), 150);
+        d[8] = (byte)IsTuru.Rescue;
+        d[9] = 1;
+        LogKaydi fo = LogKaydi.Coz(LogKaydi.Kodla(0, 0, 3, LogSeviyesi.Warn, OlayKodu.Failover, d))!;
+        Assert.That(LogBicim.Aciklama(fo), Is.EqualTo("iş 4 (dönem 2) devredildi: robot 0x1A → 0x11, 150 ms, RESCUE, 1. devir"));
+        Assert.That(LogBicim.Olay(OlayKodu.RobotAriza), Is.EqualTo("ROBOT_ARIZA"));
+
+        byte[] j = new byte[20];
+        j[5] = (byte)IsSonucu.Devir;
+        LogKaydi jf = LogKaydi.Coz(LogKaydi.Kodla(0, 0, 3, LogSeviyesi.Warn, OlayKodu.JobFail, j))!;
+        Assert.That(LogBicim.Aciklama(jf), Does.EndWith("sonuç DEVİR"));
+    }
+
+    [Test]
     public void SEQ_boslugu_kayip_kayit_olarak_sayilir_geri_gitmesi_yeniden_baslama()
     {
         using LogDinleyici d = new(0);

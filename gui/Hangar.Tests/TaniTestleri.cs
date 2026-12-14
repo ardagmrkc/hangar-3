@@ -88,6 +88,32 @@ public class TaniTestleri
     }
 
     [Test]
+    public void Ariza_devri_blogu_cozulur()
+    {
+        ushort[] r = new ushort[Icd.InDevirBoyu];
+        r[Icd.DvRobotAriza] = 3;
+        r[Icd.DvDevir] = 2;
+        r[Icd.DvKurtarma] = 1;
+        r[Icd.DvSonDevirMs] = 50;
+        r[Icd.DvEnUzunDevirMs] = 0xFFFF;
+        r[Icd.DvArizaliMaske] = 0x0201;
+        r[Icd.DvStale] = 4;
+        r[Icd.DvArizaIzinli] = 1;
+        r[Icd.DvRobot + 9] = (ushort)(((int)ArizaTespiti.Hb << 8) | (int)ArizaKodu.Comm);
+
+        DevirOzeti o = TaniCozucu.Devir(r)!;
+        Assert.That((o.RobotAriza, o.Devir, o.Kurtarma, o.SonDevirMs, o.EnUzunDevirMs, o.Stale),
+                    Is.EqualTo(((ushort)3, (ushort)2, (ushort)1, (ushort)50, (ushort)0xFFFF, (ushort)4)));
+        Assert.That(o.ArizaIzinli && o.Arizali(0) && o.Arizali(9) && !o.Arizali(1) && !o.Arizali(16), Is.True);
+        Assert.That(o.Robotlar[9], Is.EqualTo((ArizaTespiti.Hb, ArizaKodu.Comm)));
+        Assert.That(o.Robotlar[0], Is.EqualTo((ArizaTespiti.Yok, ArizaKodu.Yok)));
+        Assert.That(TaniCozucu.Devir(new ushort[5]), Is.Null);
+        Assert.That(TaniAdlari.Arizalar, Has.Length.EqualTo((int)ArizaKodu.Takili + 1));
+        Assert.That(TaniAdlari.Tespit(ArizaTespiti.Kira), Is.EqualTo("kira doldu"));
+        Assert.That(TaniAdlari.Komut(SistemKomutTuru.RobotAriza), Is.EqualTo("ROBOT_ARIZA"));
+    }
+
+    [Test]
     public void CFSR_HFSR_ve_WDG_maskesi_adlandirilir()
     {
         Assert.That(TaniCozucu.Cfsr(0x02000000), Is.EqualTo("DIVBYZERO"));

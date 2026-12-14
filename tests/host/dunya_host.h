@@ -14,6 +14,9 @@
  * Dispatcher'in robot uyarisi (dsp_robot_uyar; kartta task notification)
  * burada robotun davranisina hemen yazilir; robot bir sonraki adiminda
  * gorur (kartta da bir sonraki 50 ms adiminda).
+ * F6: Dispatcher kartta oldugu gibi filonun "gorunen" kopyasini alir: COMM
+ * arizasindaki robotun kaydi donar (robot filo kaydini yazmaz) ve
+ * heartbeat'i kesilir (kartta 100 ms'de bir; burada da 2 adimda bir).
  */
 #ifndef DUNYA_HOST_H
 #define DUNYA_HOST_H
@@ -35,6 +38,9 @@ typedef struct
     uint32_t   yonlenen;        /* robota dagitilan mesaj */
     uint32_t   aynalanan;       /* aynaya giden mesaj     */
     uint8_t    depo_modu[HNG_DEPO_SAYISI];  /* HNG_MOD_* (F5)      */
+    robot_t    gorunen[HNG_AZAMI_ROBOT];    /* F6: Dispatcher'in gordugu (filo tablosu) */
+    uint32_t   son_hb_ms[HNG_AZAMI_ROBOT];  /* F6: son heartbeat   */
+    uint8_t    hb_sayac;
 } dunya_t;
 
 /* Paylasilan tablolar, filo ve davranislar bastan (ayni tohum, ayni dunya). */
@@ -42,6 +48,10 @@ void dunya_kur(dunya_t *w, uint32_t tohum);
 
 /* 50 ms. izin: 0 ise robotlar durur (E-STOP). ayna NULL olabilir. */
 void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna);
+
+/* F6: robot k'ye ariza (HNG_ARIZA_*) ya da onarim (HNG_ARIZA_YOK). Kartta
+ * robot_ariza_iste; burada hemen uygulanir. */
+void dunya_ariza(dunya_t *w, uint8_t k, uint8_t kod);
 
 /* Testler: dsp_robot_uyar cagri sayisi ve son uyarilan robot (dunya
  * kurulmadan Dispatcher tek basina calistirildiginda da sayilir). */

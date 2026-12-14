@@ -259,6 +259,13 @@ static uint32_t tutarlilik(void)
                 ok = 0U;
             }
             break;
+        case URUN_ARIZADA:
+            if ((u->tutan < HNG_DUGUM_ROBOT_ILK) || (u->tutan > HNG_DUGUM_ROBOT_SON) ||
+                (u->dugum >= HRT_DUGUM_SAYISI))
+            {
+                ok = 0U;
+            }
+            break;
         default:
             ok = 0U;
             break;
@@ -454,6 +461,7 @@ uint32_t env_kopyala(urun_t hedef[ENV_URUN_AZAMI], env_ozet_t *ozet)
                 case URUN_KONTROLDE: ozet->kontrolde++; break;
                 case URUN_RAMPADA:   ozet->rampada++;   break;
                 case URUN_YERDE:     ozet->yerde++;     break;
+                case URUN_ARIZADA:   ozet->arizada++;   break;
                 default:             ozet->giriste++;   break;
                 }
                 if (u->sku < ENV_SKU_SAYISI)
@@ -677,7 +685,8 @@ uint32_t env_al(uint16_t urun, uint8_t robot, dugum_t dugum)
 
         if ((i < ENV_URUN_AZAMI) && (urunler[i].dugum == dugum) &&
             ((urunler[i].durum == URUN_RAFTA) || (urunler[i].durum == URUN_KONTROLDE) ||
-             (urunler[i].durum == URUN_GIRISTE) || (urunler[i].durum == URUN_YERDE)))
+             (urunler[i].durum == URUN_GIRISTE) || (urunler[i].durum == URUN_YERDE) ||
+             (urunler[i].durum == URUN_ARIZADA)))
         {
             urun_t *u = &urunler[i];
 
@@ -825,6 +834,51 @@ uint32_t env_yere_birak(uint16_t urun, uint8_t robot, dugum_t dugum)
         else
         {
             g_env.hata++;
+        }
+        kilit_birak(KILIT_ENVANTER);
+    }
+    return tamam;
+}
+
+uint32_t env_arizaya_al(uint16_t urun, uint8_t robot, dugum_t dugum)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        uint32_t const i = tasinan(urun, robot);
+
+        if ((i < ENV_URUN_AZAMI) && (dugum < HRT_DUGUM_SAYISI))
+        {
+            urunler[i].durum = URUN_ARIZADA;
+            urunler[i].dugum = dugum;
+            urunler[i].z = 0;
+            tamam = 1U;
+        }
+        else
+        {
+            g_env.hata++;
+        }
+        kilit_birak(KILIT_ENVANTER);
+    }
+    return tamam;
+}
+
+uint32_t env_arizadan_indir(uint16_t urun, uint8_t robot, dugum_t dugum)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        uint32_t const i = bul(urun);
+
+        if ((i < ENV_URUN_AZAMI) && (urunler[i].durum == URUN_ARIZADA) &&
+            (urunler[i].tutan == robot) && (urunler[i].dugum == dugum) &&
+            (harita_gecilir(dugum, 0U) != 0U))
+        {
+            urunler[i].durum = URUN_YERDE;
+            urunler[i].tutan = 0U;
+            tamam = 1U;
         }
         kilit_birak(KILIT_ENVANTER);
     }

@@ -28,7 +28,8 @@ static const uint16_t tip_yetenekleri[HNG_ROBOT_TIP_SAYISI] =
                HNG_CAP_DETECT),                                                     /* HAZMAT    */
     (uint16_t)(HNG_CAP_MOVE | HNG_CAP_SCAN | HNG_CAP_COUNT),                        /* SAYIM     */
     (uint16_t)(HNG_CAP_SCAN | HNG_CAP_INSPECT),                                     /* KONTROL   */
-    (uint16_t)(HNG_CAP_CARRY | HNG_CAP_LOAD)                                        /* YUKLEYICI */
+    (uint16_t)(HNG_CAP_CARRY | HNG_CAP_LOAD),                                       /* YUKLEYICI */
+    (uint16_t)(HNG_CAP_MOVE | HNG_CAP_SERVIS)                                       /* SERVIS (F6) */
 };
 
 /* Ek robotlarin tipi bu tablodan esit olasilikla secilir: tasiyici iki kat
@@ -104,6 +105,13 @@ uint8_t filo_uret(uint32_t tohum, robot_t robotlar[HNG_AZAMI_ROBOT])
 
     adet = (uint8_t)(HNG_ASGARI_ROBOT +
                      rastgele(&durum, (HNG_AZAMI_ROBOT - HNG_ASGARI_ROBOT) + 1U));
+    /* F6: son uc kimlik servis robotlarinin; isletme filosu en fazla 13.
+     * Servis robotlari rastgele sayi tuketmez: 13'e kadar filo F4'teki
+     * gibi uretilir. */
+    if (adet > (HNG_AZAMI_ROBOT - HNG_SERVIS_ROBOT_SAYISI))
+    {
+        adet = (uint8_t)(HNG_AZAMI_ROBOT - HNG_SERVIS_ROBOT_SAYISI);
+    }
 
     for (i = 0U; i < adet; i++)
     {
@@ -159,5 +167,23 @@ uint8_t filo_uret(uint32_t tohum, robot_t robotlar[HNG_AZAMI_ROBOT])
         r->hedef_dugum = 0xFFFFU;
     }
 
-    return adet;
+    /* F6: servis robotlari, depo basina bir, kendi park yerlerinde. */
+    for (i = 0U; i < HNG_SERVIS_ROBOT_SAYISI; i++)
+    {
+        robot_t *r = &robotlar[adet + i];
+        dugum_t const yer = harita_servis_parki(i);
+
+        r->id = (uint8_t)(HNG_DUGUM_ROBOT_ILK + adet + i);
+        r->type = HNG_ROBOT_SERVIS;
+        r->state = HNG_RDURUM_IDLE;
+        r->caps = filo_tip_yetenekleri(HNG_ROBOT_SERVIS);
+        r->caps_override = HNG_CAP_HEPSI;
+        r->pos = harita_merkez(yer);
+        r->pos.z_mm = 0;
+        r->depot = i;
+        r->battery_pct = 100U;
+        r->hedef_dugum = 0xFFFFU;
+    }
+
+    return (uint8_t)(adet + HNG_SERVIS_ROBOT_SAYISI);
 }

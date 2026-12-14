@@ -445,6 +445,37 @@ dugum_t harita_park(uint8_t i)
     return (i < park_sayisi) ? parklar[i] : (dugum_t)HRT_YOK;
 }
 
+dugum_t harita_servis_parki(uint8_t depo)
+{
+    dugum_t sonuc = (dugum_t)HRT_YOK;
+    uint8_t i;
+
+    /* parklar alttan uste, soldan saga dizili: depodaki son park en ust sirada */
+    for (i = 0U; i < park_sayisi; i++)
+    {
+        if (harita_depo(parklar[i]) == depo)
+        {
+            sonuc = parklar[i];
+        }
+    }
+    return sonuc;
+}
+
+uint8_t harita_servis_parki_mi(dugum_t d)
+{
+    uint8_t depo;
+    uint8_t evet = 0U;
+
+    for (depo = 0U; depo < HNG_DEPO_SAYISI; depo++)
+    {
+        if ((d != (dugum_t)HRT_YOK) && (harita_servis_parki(depo) == d))
+        {
+            evet = 1U;
+        }
+    }
+    return evet;
+}
+
 dugum_t harita_kontrol(void)
 {
     return kontrol_d;

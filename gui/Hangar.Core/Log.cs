@@ -44,6 +44,8 @@ public enum OlayKodu : ushort
     Failover = 0x0021,
     StaleEpoch = 0x0022,
     Pos = 0x0023,
+    RobotAriza = 0x0024,
+    Servis = 0x0025,        // F6: servis robotunun islemi
     BudgetOverrun = 0x0030,
     LockTimeout = 0x0031,
     QueueFull = 0x0032,
@@ -210,7 +212,21 @@ public static class LogBicim
             OlayKodu.JobAssign => string.Format(K, "iş {0} (dönem {1}) → robot {2}: {3}, öncelik {4}", U16(0), U16(2),
                 Robot(a[4]), Adlar.IsTurAdi((IsTuru)a[5]), a[6]),
             OlayKodu.JobDone or OlayKodu.JobFail => string.Format(K, "iş {0} (dönem {1}), robot {2}, sonuç {3}",
-                U16(0), U16(2), Robot(a[4]), a[5]),
+                U16(0), U16(2), Robot(a[4]), Adlar.IsSonucAdi((IsSonucu)a[5])),
+            OlayKodu.RobotFault => a[1] == (byte)ArizaTespiti.Yok
+                ? string.Format(K, "robot {0} geri döndü (onarıldı)", Robot(a[0]))
+                : string.Format(K, "robot {0} arızalı: {1}, {2}, heartbeat yaşı {3} ms, iş {4}", Robot(a[0]),
+                    TaniAdlari.Tespit((ArizaTespiti)a[1]), TaniAdlari.Ariza((ArizaKodu)a[2]), U16(4), U16(6)),
+            OlayKodu.Failover => string.Format(K, "iş {0} (dönem {1}) devredildi: robot {2} → {3}, {4} ms, {5}, {6}. devir",
+                U16(0), U16(2), Robot(a[4]), Robot(a[5]), U16(6), Adlar.IsTurAdi((IsTuru)a[8]), a[9]),
+            OlayKodu.RobotAriza => a[0] == (byte)ArizaKodu.Yok
+                ? string.Format(K, "onarıldı ({0}): {1}, iş {2} (dönem {3})", TaniAdlari.OnaranAdi((Onaran)a[8]),
+                    Adlar.Durum((RobotDurumu)a[1]), U16(2), U16(4))
+                : string.Format(K, "arıza {0}: iş {1} (dönem {2}), ürün {3}", TaniAdlari.Ariza((ArizaKodu)a[0]),
+                    U16(2), U16(4), U16(6)),
+            OlayKodu.Servis => string.Format(K, "robot {0} ({1}): {2}, talepten {3:0.0} s, servis robotu {4}",
+                Robot(a[1]), TaniAdlari.Ariza((ArizaKodu)a[2]), TaniAdlari.Servis((ServisIslemi)a[0]), U16(4) / 10.0,
+                Adlar.Hucre(U16(6))),
             OlayKodu.Preempt => string.Format(K, "iş {0} askıya alındı, lehine iş {1}, robot {2}", U16(0), U16(2), Robot(a[4])),
             OlayKodu.StaleEpoch => string.Format(K, "eski dönem: iş {0} dönem {1}, robot {2}", U16(0), U16(2), Robot(a[4])),
             OlayKodu.Pos => string.Format(K, "({0}, {1}, {2}) mm, {3}, %{4}, iş {5}", I32(0), I32(4), I32(8),

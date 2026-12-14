@@ -151,6 +151,28 @@ static void test_otobus_teslim_kurali(void)
     TEST_ASSERT_EQUAL_HEX32(0x0000U, bus_alicilar(0xFDU, depolar, 16U));
 }
 
+/* F6: dinleyici servis robotlari (kabul filtresi) */
+static void test_dinleyici_servis_robotlari(void)
+{
+    uint8_t tipler[HNG_AZAMI_ROBOT];
+    uint8_t k;
+
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        tipler[k] = HNG_ROBOT_TASIYICI;
+    }
+    tipler[13] = HNG_ROBOT_SERVIS;
+    tipler[14] = HNG_ROBOT_SERVIS;
+    tipler[15] = HNG_ROBOT_SERVIS;
+    TEST_ASSERT_EQUAL_HEX32(0xE000U, bus_dinleyenler(HNG_TIP_HEARTBEAT, 0x12U, tipler, 16U));
+    TEST_ASSERT_EQUAL_HEX32(0xE000U, bus_dinleyenler(HNG_TIP_FAULT_REPORT, 0x12U, tipler, 16U));
+    TEST_ASSERT_EQUAL_HEX32(0xA000U, bus_dinleyenler(HNG_TIP_SERVIS, 0x1EU, tipler, 16U)); /* gonderen haric */
+    TEST_ASSERT_EQUAL_HEX32(0x0000U, bus_dinleyenler(HNG_TIP_TASK_ASSIGN, 0x01U, tipler, 16U));
+    TEST_ASSERT_EQUAL_HEX32(0x0000U, bus_dinleyenler(HNG_TIP_PROGRESS, 0x12U, tipler, 16U));
+    TEST_ASSERT_EQUAL_HEX32(0x2000U, bus_dinleyenler(HNG_TIP_HEARTBEAT, 0x12U, tipler, 14U)); /* filo 14 */
+    TEST_ASSERT_EQUAL_HEX32(0x0000U, bus_dinleyenler(HNG_TIP_HEARTBEAT, 0x12U, NULL, 16U));
+}
+
 static void test_dokumandaki_estop_cercevesi(void)
 {
     /* Dokuman: "Ornek otobus E-STOP'u (SEQ 42, payload 00 = global)" */
@@ -175,9 +197,9 @@ static void test_heartbeat_ve_kodlama_sinirlari(void)
 
     r.state = HNG_RDURUM_WORKING;
     r.fault_code = 3U;
-    bus_hb_hazirla(&m, &r, 0xBEEFU);
+    bus_hb_hazirla(&m, &r, 0x0123U, 0xBEEFU);
     TEST_ASSERT_EQUAL_INT(CERCEVE_TAMAM, bus_kodla(&m, tampon, sizeof(tampon), &yazilan));
-    TEST_ASSERT_EQUAL_size_t(12U + 4U + 2U, yazilan);
+    TEST_ASSERT_EQUAL_size_t(12U + 6U + 2U, yazilan);
     TEST_ASSERT_EQUAL_INT(CERCEVE_TAMAM, cerceve_coz(tampon, yazilan, &c));
     TEST_ASSERT_EQUAL_UINT8(HNG_TIP_HEARTBEAT, c.tip);
     TEST_ASSERT_EQUAL_UINT8(0x1AU, c.kaynak);
@@ -187,6 +209,8 @@ static void test_heartbeat_ve_kodlama_sinirlari(void)
     TEST_ASSERT_EQUAL_UINT8(87U, c.yuk[1]);
     TEST_ASSERT_EQUAL_UINT8(3U, c.yuk[2]);
     TEST_ASSERT_EQUAL_UINT8(0U, c.yuk[3]);
+    TEST_ASSERT_EQUAL_UINT8(0x01U, c.yuk[4]);     /* F6: dugum, big-endian */
+    TEST_ASSERT_EQUAL_UINT8(0x23U, c.yuk[5]);
 
     /* AUTH bayragi F7'ye kadar dusurulur (etiketsiz cerceve) */
     m.bayraklar = HNG_BAYRAK_AUTH | HNG_BAYRAK_ACK_REQ;
@@ -200,8 +224,8 @@ static void test_heartbeat_ve_kodlama_sinirlari(void)
     m.yuk_boyu = BUS_YUK_AZAMI + 1U;
     TEST_ASSERT_EQUAL_INT(CERCEVE_HATA_PARAMETRE, bus_kodla(&m, tampon, sizeof(tampon), &yazilan));
     TEST_ASSERT_EQUAL_INT(CERCEVE_HATA_PARAMETRE, bus_kodla(NULL, tampon, sizeof(tampon), &yazilan));
-    bus_hb_hazirla(NULL, &r, 0U);
-    bus_hb_hazirla(&m, NULL, 0U);
+    bus_hb_hazirla(NULL, &r, 0U, 0U);
+    bus_hb_hazirla(&m, NULL, 0U, 0U);
     bus_estop_hazirla(NULL, 0U);
 }
 
@@ -212,6 +236,7 @@ int main(void)
     RUN_TEST(test_16_robot_416_bayt_tek_pakette);
     RUN_TEST(test_telemetri_hatali_girdiler);
     RUN_TEST(test_otobus_teslim_kurali);
+    RUN_TEST(test_dinleyici_servis_robotlari);
     RUN_TEST(test_dokumandaki_estop_cercevesi);
     RUN_TEST(test_heartbeat_ve_kodlama_sinirlari);
     return UNITY_END();

@@ -109,6 +109,23 @@ public partial class HaritaTestleri
     }
 
     [Test]
+    public void Servis_parklari_harita_c_ile_ayni()
+    {
+        // harita_servis_parki: her deponun son park hucresi (host'ta 330, 335, 347)
+        ushort[] beklenen = [330, 335, 347];
+        for (int depo = 0; depo < Icd.DepoSayisi; depo++)
+        {
+            ushort d = Harita.ServisParki(depo);
+            Assert.That(d, Is.EqualTo(beklenen[depo]), $"depo {depo}");
+            Assert.That(Harita.Tur(Harita.SutunNo(d), Harita.SatirNo(d)), Is.EqualTo(HucreTuru.Park));
+            Assert.That(Harita.SutunNo(d) / Harita.DepoKenar, Is.EqualTo(depo));
+            Assert.That(Harita.ServisParkiMi(Harita.SutunNo(d), Harita.SatirNo(d)), Is.True);
+        }
+        Assert.That(Harita.ServisParki(Icd.DepoSayisi), Is.EqualTo(Harita.Yok));
+        Assert.That(Harita.ServisParkiMi(0, 0), Is.False);
+    }
+
+    [Test]
     public void Ozel_hucreler_ve_duvarlar()
     {
         int Say(HucreTuru t) =>

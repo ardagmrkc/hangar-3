@@ -78,10 +78,12 @@ _Static_assert(offsetof(log_rec_t, crc16) == 30U, "crc16 son alan");
 #define EVT_JOB_FAIL            0x0014U /* is u16, epoch u16, robot u8, sonuc u8 */
 #define EVT_PREEMPT             0x0015U /* is u16, lehine u16, robot u8        */
 /* Robot */
-#define EVT_ROBOT_FAULT         0x0020U
-#define EVT_FAILOVER            0x0021U
+#define EVT_ROBOT_FAULT         0x0020U /* robot u8, tespit u8, kod u8, rsv, hb_yasi u16, is u16 (F6) */
+#define EVT_FAILOVER            0x0021U /* is u16, epoch u16, eski u8, yeni u8, sure_ms u16, tur u8, devir u8 */
 #define EVT_STALE_EPOCH         0x0022U /* is u16, epoch u16, robot u8         */
 #define EVT_POS                 0x0023U /* x i32, y i32, z i32, durum u8, batarya u8, is u16 */
+#define EVT_ROBOT_ARIZA         0x0024U /* kod u8, durum u8, is u16, epoch u16, urun u16, onaran u8 (robot; F6) */
+#define EVT_SERVIS              0x0025U /* islem u8, robot u8, kod u8, rsv, sure_ds u16 (0.1 s, talepten beri), dugum u16 (servis robotu; F6) */
 /* Zamanlama */
 #define EVT_BUDGET_OVERRUN      0x0030U
 #define EVT_LOCK_TIMEOUT        0x0031U /* kilit u8                            */

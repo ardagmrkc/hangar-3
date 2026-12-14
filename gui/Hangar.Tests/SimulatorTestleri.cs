@@ -126,7 +126,7 @@ public class SimulatorTestleri
 
         Assert.That(s.FwSurumu, Is.EqualTo(Icd.FwSurumu));
         Assert.That(s.Durum, Is.EqualTo(SistemDurumu.Run));
-        Assert.That(s.RobotSayisi, Is.EqualTo(12));             // tohum 12345
+        Assert.That(s.RobotSayisi, Is.EqualTo(15));             // tohum 12345: 12 + 3 servis
         Assert.That(s.OturumKimligi, Is.EqualTo(0x0000_3039_51A1_0001UL));
         Assert.That(s.SonReset, Is.EqualTo(ResetNedeni.Por));
     }
@@ -139,7 +139,7 @@ public class SimulatorTestleri
         {
             m.InputOku(adres, adet).CopyTo(alan, adres - Icd.InRobotTaban);
         }
-        RobotKaydi[] r = Cozucu.Robotlar(alan, 12);
+        RobotKaydi[] r = Cozucu.Robotlar(alan, 15);
 
         // fleet_gen (F4): 3 TASIYICI, 2 YUKLEYICI (TESLIM yuvalarinda, C
         // deposu), 1 KONTROL (kontrol istasyonunda), sonra tekil tipler.
@@ -149,6 +149,12 @@ public class SimulatorTestleri
         Assert.That(r[3].Tip, Is.EqualTo(RobotTipi.Yukleyici));
         Assert.That(r[3].Depo, Is.EqualTo(2));
         Assert.That(r[5].Tip, Is.EqualTo(RobotTipi.Kontrol));
+        // F6: son uc kimlik SERVIS robotu (is almaz, hatti dinler)
+        for (int k = 12; k < 15; k++)
+        {
+            Assert.That(r[k].Tip, Is.EqualTo(RobotTipi.Servis));
+            Assert.That(r[k].Yetenekler & Yetenek.Servis, Is.EqualTo(Yetenek.Servis));
+        }
         for (int k = 0; k < r.Length; k++)
         {
             // Robotlar is yapip depolar arasinda gezer; konum haritanin
@@ -230,13 +236,13 @@ public class SimulatorTestleri
             m.HoldingYaz(Icd.HrRngSeed, [0, 0]);
             ushort[] secilen = m.HoldingOku(Icd.HrRngSeed, 2);
             Assert.That(((uint)secilen[0] << 16) | secilen[1], Is.Not.Zero);
-            Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.InRange(12, 16));
+            Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.InRange(12 + Icd.ServisRobotSayisi, 16));
         }
         finally
         {
             m.HoldingYaz(Icd.HrRngSeed, eski);
         }
-        Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.EqualTo(12));
+        Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.EqualTo(15));
     }
 
     [Test]
@@ -310,7 +316,7 @@ public class SimulatorTestleri
         Toplayici t = new();
         await using ModbusWorker w = new(new EasyModbusBaglanti(), "127.0.0.1", sim.Port, t);
         w.Baslat();
-        await BekleAsync(() => t.Son?.Robotlar.Count == 12 && t.Son.Ayarlar is not null);
+        await BekleAsync(() => t.Son?.Robotlar.Count == 15 && t.Son.Ayarlar is not null);
 
         Anlik a = t.Son!;
         Assert.That(a.Durum, Is.EqualTo(BaglantiDurumu.Bagli));
@@ -322,7 +328,7 @@ public class SimulatorTestleri
         Assert.That(await w.Calistir(new HoldingYazKomutu(0, [250, 3])), Is.Null);
         await BekleAsync(() => t.Son?.Ayarlar?[0] == 250);
         Assert.That(t.Son!.Ayarlar!.Skip(2), Is.EqualTo(eski.Skip(2)), "tohum degismemeli");
-        Assert.That(t.Son.Robotlar, Has.Count.EqualTo(12));
+        Assert.That(t.Son.Robotlar, Has.Count.EqualTo(15));
         Assert.That(await w.Calistir(new HoldingYazKomutu(0, eski[0..2])), Is.Null);
         Assert.That(await w.Calistir(new HoldingYazKomutu(0, [10])), Does.Contain("(03)"));
         Assert.That(t.Son!.IstisnaSayisi, Is.EqualTo(1));

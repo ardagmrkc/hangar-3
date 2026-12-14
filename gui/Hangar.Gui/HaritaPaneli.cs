@@ -76,6 +76,7 @@ internal sealed class HaritaPaneli : Control
     private bool telemetridenMi;
     private IReadOnlyList<RobotKaydi> modbusRobotlari = [];
     private IReadOnlyList<UrunKaydi> urunler = [];
+    private ushort arizaliMaske;
     private float olcek = 1f;
     private PointF koken;
     private (int Sutun, int Satir)? fareHucresi;
@@ -93,13 +94,16 @@ internal sealed class HaritaPaneli : Control
 
     /// <summary>
     /// Telemetri kayitlari (konum, 10 Hz), Modbus robot bloklari (tip, hedef,
-    /// tasinan urun; telemetri yoksa konum) ve urun tablosu.
+    /// tasinan urun; telemetri yoksa konum), urun tablosu ve F6: Dispatcher'in
+    /// arizali saydigi robotlar (bit k; COMM / TAKILI robotun kendi durumu
+    /// FAULT degildir, kirmizi halkayla gosterilir).
     /// </summary>
     public void Guncelle(IReadOnlyList<TelemetriKaydi> telemetri, IReadOnlyList<RobotKaydi> modbus,
-                         IReadOnlyList<UrunKaydi> yeniUrunler)
+                         IReadOnlyList<UrunKaydi> yeniUrunler, ushort yeniArizaliMaske = 0)
     {
         modbusRobotlari = modbus;
         urunler = yeniUrunler;
+        arizaliMaske = yeniArizaliMaske;
         telemetridenMi = telemetri.Count > 0;
         robotlar = telemetridenMi
             ? [.. telemetri.Select(t => new RobotCizim(t.Id, t.Durum, t.XMm, t.YMm, t.ZMm, t.VxMmS, t.VyMmS, t.ArizaKodu))]
@@ -244,10 +248,12 @@ internal sealed class HaritaPaneli : Control
                     using HatchBrush tarama = new(HatchStyle.WideDownwardDiagonal, Color.FromArgb(0x8A, 0x90, 0x99), stil.Renk);
                     g.FillRectangle(tarama, r);
                 }
-                if ((stil.Harf.Length > 0) && (r.Width > 14))
+                // F6: servis robotunun park yeri "S"
+                string harfi = (t == HucreTuru.Park) && Harita.ServisParkiMi(sutun, satir) ? "S" : stil.Harf;
+                if ((harfi.Length > 0) && (r.Width > 14))
                 {
                     using SolidBrush harf = new(Color.FromArgb(150, 0x30, 0x30, 0x30));
-                    g.DrawString(stil.Harf, hucreYazisi, harf, r, orta);
+                    g.DrawString(harfi, hucreYazisi, harf, r, orta);
                 }
             }
         }
@@ -365,7 +371,9 @@ internal sealed class HaritaPaneli : Control
         PointF m = Ekran(r.X, r.Y);
         float yaricap = Math.Max(LogicalToDeviceUnits(6), Piksel(RobotYaricapMm));
         Color renk = DurumRenkleri.GetValueOrDefault(r.Durum, (Color.Black, "?")).Item1;
-        if (r.Ariza != 0)
+        int sira = r.Id - Icd.DugumRobotIlk;
+        bool dispatcherArizali = (sira >= 0) && (sira < Icd.AzamiRobot) && (((arizaliMaske >> sira) & 1) != 0);
+        if ((r.Ariza != 0) || dispatcherArizali)
         {
             renk = DurumRenkleri[RobotDurumu.Fault].Renk;
         }
@@ -391,6 +399,11 @@ internal sealed class HaritaPaneli : Control
             ];
             g.FillPolygon(dolgu, elmas);
         }
+        else if (tip == RobotTipi.Servis)
+        {
+            // F6 servis robotu: kare
+            g.FillRectangle(dolgu, RectangleF.Inflate(daire, -yaricap * 0.1f, -yaricap * 0.1f));
+        }
         else
         {
             g.FillEllipse(dolgu, daire);
@@ -399,6 +412,11 @@ internal sealed class HaritaPaneli : Control
         {
             using Pen halka = new(Color.Black, 1.5f);
             g.DrawEllipse(halka, RectangleF.Inflate(daire, 2, 2));
+        }
+        if (dispatcherArizali)
+        {
+            using Pen ariza = new(renk, 2.5f);
+            g.DrawEllipse(ariza, RectangleF.Inflate(daire, 5, 5));
         }
 
         using StringFormat orta = new() { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -429,6 +447,10 @@ internal sealed class HaritaPaneli : Control
         }
         HucreTuru t = Harita.Tur(h.Sutun, h.Satir);
         string ad = HucreStilleri.TryGetValue(t, out (Color Renk, string Harf, string Ad) stil) ? stil.Ad : "Koridor";
+        if ((t == HucreTuru.Park) && Harita.ServisParkiMi(h.Sutun, h.Satir))
+        {
+            ad = "Servis robotunun park yeri";
+        }
         ushort dugum = Harita.Dugum(h.Sutun, h.Satir);
         string metin = string.Format(CultureInfo.CurrentCulture, "Hücre ({0}, {1}) düğüm {2}: {3}", h.Sutun, h.Satir, dugum, ad);
         if (Harita.Icerde(h.Sutun, h.Satir))
@@ -477,7 +499,7 @@ internal sealed class HaritaPaneli : Control
             g.DrawString(ad, kucukYazi, Brushes.Black, x, nokta.Y);
             x += g.MeasureString(ad, kucukYazi).Width + LogicalToDeviceUnits(6);
         }
-        string ek = "  ✕ bozuk  ▢ paketli  ◆ drone  - - hedef";
+        string ek = "  ✕ bozuk  ▢ paketli  ◆ drone  ■ servis robotu  S servis parkı  - - hedef  ◯ arızalı (Dispatcher)";
         g.DrawString(ek, kucukYazi, SystemBrushes.GrayText, x, nokta.Y);
     }
 }

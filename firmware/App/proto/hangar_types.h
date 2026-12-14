@@ -67,6 +67,7 @@
 #define HNG_TIP_CAPS_OVERRIDE   0x41U
 #define HNG_TIP_HAZARD_REPORT   0x50U
 #define HNG_TIP_FAULT_REPORT    0x51U
+#define HNG_TIP_SERVIS          0x52U   /* F6: servis robotu <-> arizali robot */
 #define HNG_TIP_INVENTORY       0x60U
 #define HNG_TIP_ESTOP           0x7FU
 #define HNG_TIP_ACK             0x80U   /* ACK / NACK */
@@ -100,7 +101,8 @@
 #define HNG_ROBOT_SAYIM         4U      /* drone */
 #define HNG_ROBOT_KONTROL       5U      /* sabit */
 #define HNG_ROBOT_YUKLEYICI     6U      /* rampada */
-#define HNG_ROBOT_TIP_SAYISI    7U
+#define HNG_ROBOT_SERVIS        7U      /* F6: arizali robotu onarir (dokuman disi) */
+#define HNG_ROBOT_TIP_SAYISI    8U
 
 /* Yetenek bitleri (caps, caps_override, eff_caps, req_caps) */
 #define HNG_CAP_MOVE            0x0001U
@@ -112,6 +114,7 @@
 #define HNG_CAP_COUNT           0x0040U
 #define HNG_CAP_INSPECT         0x0080U
 #define HNG_CAP_LOAD            0x0100U
+#define HNG_CAP_SERVIS          0x0200U /* F6: robot onarimi (yalnizca SERVIS) */
 #define HNG_CAP_HEPSI           0xFFFFU /* caps_override varsayilani */
 
 /* Robot durumu (robot_t.state) */
@@ -121,6 +124,29 @@
 #define HNG_RDURUM_CHARGING     3U
 #define HNG_RDURUM_FAULT        4U
 #define HNG_RDURUM_STOPPED      5U
+
+/* Robot ariza kodu (robot_t.fault_code, HEARTBEAT ve FAULT_REPORT; F6) */
+#define HNG_ARIZA_YOK           0U
+#define HNG_ARIZA_MOTOR         1U      /* hareket edemez, heartbeat surer, bildirir */
+#define HNG_ARIZA_BATARYA       2U      /* batarya aniden %0, bildirir          */
+#define HNG_ARIZA_COMM          3U      /* iletisim yok: heartbeat ve mesaj kesilir */
+#define HNG_ARIZA_TAKILI        4U      /* is programi takildi: heartbeat surer,
+                                         * bildirim yok (kira ile yakalanir)   */
+#define HNG_ARIZA_SAYISI        5U
+/* F6: enjeksiyonda koda eklenen bayrak (Modbus ROBOT_ARIZA arg2): ariza
+ * kalicidir, COMM / TAKILI robot kendini toparlayamaz, servis gerekir. */
+#define HNG_ARIZA_KALICI        0x40U
+
+/* F6 SERVIS mesaji (0x52) islemleri */
+#define HNG_SERVIS_USTLEN       1U      /* servis robotu arizali robotu ustlendi */
+#define HNG_SERVIS_BASLA        2U      /* yanina vardi, onarima basladi         */
+#define HNG_SERVIS_BITTI        3U      /* onarildi                              */
+#define HNG_SERVIS_BIRAK        4U      /* vazgecti (robot kendini toparladi ...) */
+
+/* F6 onarimi yapan (EVT_ROBOT_ARIZA, onarimda) */
+#define HNG_ONARIM_ELLE         0U      /* Modbus ROBOT_ARIZA kod 0 (GUI, betik) */
+#define HNG_ONARIM_KENDI        1U      /* COMM / TAKILI: robot kendini toparladi */
+#define HNG_ONARIM_SERVIS       2U      /* servis robotu onardi                  */
 
 /* Depolar (robot_t.depot) ve depo modlari (DEPOT_MODE_A/B/C) */
 #define HNG_DEPO_A              0U

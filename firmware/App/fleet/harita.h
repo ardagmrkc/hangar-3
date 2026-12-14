@@ -108,6 +108,10 @@ uint8_t harita_raf_indeksi(dugum_t d);          /* raf degilse 0xFF */
 dugum_t harita_sarj(uint8_t depo, uint8_t i);   /* i < HRT_SARJ_DEPO_BASINA */
 uint8_t harita_park_sayisi(void);
 dugum_t harita_park(uint8_t i);
+/* F6: depo basina bir servis robotu park yeri (deponun en ust siradaki son
+ * park yeri); baska robot oraya park etmez. */
+dugum_t harita_servis_parki(uint8_t depo);      /* depo < HNG_DEPO_SAYISI */
+uint8_t harita_servis_parki_mi(dugum_t d);
 dugum_t harita_kontrol(void);
 dugum_t harita_iade(void);
 dugum_t harita_giris(void);

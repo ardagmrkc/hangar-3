@@ -10,6 +10,8 @@ F4 is ve siparis mesajlari bus.h'deki yuk duzenleriyle uretilir (16 bit
 alanlar big-endian); hucre dugumu = (satir + 1) * 32 + (sutun + 1).
 F5: MODE_SET, CAPS_OVERRIDE, ACK/NACK (big-endian) ve LOG_RECORD; log
 kayitlari log_kayit.h'deki 32 baytlik little-endian log_rec_t'dir.
+F6: FAULT_REPORT, SERVIS, HEARTBEAT'te dugum (big-endian) ve ariza devri /
+servis log olaylari.
 
 Kullanim: python wireshark/test_dissector.py [--tshark YOL]
 Cikis kodu: 0 = hepsi gecti, 1 = en az biri basarisiz, 2 = tshark yok.
@@ -92,7 +94,7 @@ def ornek_paketler():
                                     10 * k, -10 * k, 0, 60 + k, 0, 0, 0))
     tlm16 = cerceve(0x02, 0x01, 0x00, 513, b"".join(robotlar))
     tlm12 = cerceve(0x02, 0x01, 0x00, 514, b"".join(robotlar[:12]))
-    hb = cerceve(0x01, 0x13, 0x01, 0xBEEF, bytes([2, 87, 3, 0]))
+    hb = cerceve(0x01, 0x13, 0x01, 0xBEEF, bytes([2, 87, 3, 0]) + struct.pack(">H", dugum(3, 4)))
     bozuk = DOKUMAN_ESTOP[:-1] + bytes([DOKUMAN_ESTOP[-1] ^ 0xFF])
     auth = cerceve(0x40, 0x00, 0xFA, 9, b"\x00\x01", bayrak=0x01, etiket=bytes(range(16)))
     kisa = cerceve(0x01, 0x14, 0x01, 1, bytes(4))[:-3]
@@ -123,6 +125,18 @@ def ornek_paketler():
              log_kaydi(451, 0x02, 1, 0x0009, struct.pack("<BxH", 0x13, 0x0018), bozuk=True)]
     log_dokum = cerceve(0x90, 0x01, 0x00, 8, bytes([0x03, 2]) + b"".join(dokum))
     log_eksik = cerceve(0x90, 0x01, 0x00, 9, bytes([0, 2]) + canli[0])
+    # F6: robot 0x1A MOTOR arizasi, is 233/1, urun 17, rampa 0; devir loglari
+    ariza = cerceve(0x51, 0x1A, 0x01, 60, struct.pack(">BBHHHH", 1, 64, 233, 1, 17, rampa0))
+    devir = [
+        log_kaydi(200, 0x06, 1, 0x0020, struct.pack("<BBBxHH", 0x1A, 1, 3, 350, 233), ts=5000),
+        log_kaydi(201, 0x06, 1, 0x0021, struct.pack("<HHBBHBB", 233, 2, 0x1A, 0x11, 150, 6, 1), ts=6000),
+        log_kaydi(202, 0x1A, 2, 0x0024, struct.pack("<BBHHHB", 0, 0, 233, 1, 17, 1), ts=7000),
+        log_kaydi(203, 0x06, 1, 0x0014, struct.pack("<HHBB", 233, 3, 0x11, 9), ts=8000),
+        log_kaydi(204, 0x1F, 2, 0x0025, struct.pack("<BBBxHH", 3, 0x12, 1, 461, dugum(19, 5)), ts=9000),
+    ]
+    # F6: servis robotu 0x1F, robot 0x12'nin MOTOR arizasini onardi (BITTI)
+    servis = cerceve(0x52, 0x1F, 0x12, 61, struct.pack(">BBBxH", 3, 0x12, 1, dugum(19, 5)))
+    log_devir = cerceve(0x90, 0x01, 0x00, 10, bytes([0, len(devir)]) + b"".join(devir))
     return [
         paket(tlm16, 5001),                         # 1 telemetri, 16 robot
         paket(hb, 5002, yayin=True),                # 2 heartbeat robot 0x13
@@ -147,6 +161,9 @@ def ornek_paketler():
         paket(log_canli, 5003),                     # 21 LOG_RECORD canli, 4 kayit
         paket(log_dokum, 5003),                     # 22 LOG_RECORD REPLAY|SON, 1 kayit CRC bozuk
         paket(log_eksik, 5003),                     # 23 LOG_RECORD N 2, 1 kayit
+        paket(ariza, 5002, yayin=True),             # 24 FAULT_REPORT robot 0x1A MOTOR (F6)
+        paket(log_devir, 5003),                     # 25 LOG_RECORD: ROBOT_FAULT, FAILOVER, ... (F6)
+        paket(servis, 5002, yayin=True),            # 26 SERVIS BITTI 0x1F -> 0x12 MOTOR (F6)
     ]
 
 
@@ -218,7 +235,7 @@ def main():
                              "hangar.seq", "hangar.len")
         beklenen = [
             ["1", "0x02", "0x01", "0x00", "513", "416"],
-            ["2", "0x01", "0x13", "0x01", "48879", "4"],
+            ["2", "0x01", "0x13", "0x01", "48879", "6"],
             ["3", "0x7f", "0x01", "0xff", "42", "1"],
             ["4", "0x7f", "0x01", "0xff", "42", "1"],
             ["5", "0x40", "0x00", "0xfa", "9", "2"],
@@ -236,7 +253,7 @@ def main():
         denetle("hangar.crc.bad -> yalnizca bozuk CRC", t.kareler("hangar.crc.bad") == [4])
         denetle("hangar.len.bad -> kisa cerceve", t.kareler("hangar.len.bad") == [6])
         denetle("HANGAR olmayan UDP 5003 paketi cozulmez",
-                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 24)])
+                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 27)])
         denetle("dokumandaki E-STOP CRC'si 0xEE34 ve gecerli",
                 t.alanlar("frame.number == 3", "hangar.crc")[0][0].lower() == "0xee34"
                 and 3 not in t.kareler("hangar.crc.bad"))
@@ -254,8 +271,10 @@ def main():
         denetle("robot alanlariyla filtre: hangar.robot.id == 0x1a && hangar.robot.y < 0",
                 t.kareler("hangar.robot.id == 0x1a && hangar.robot.y < 0") == [1, 8])
 
-        hb = t.alanlar("frame.number == 2", "hangar.hb.durum", "hangar.hb.batarya", "hangar.hb.ariza")[0]
-        denetle("HEARTBEAT yuku: WORKING, %87, ariza 3", hb == ["2", "87", "3"], f"({hb})")
+        hb = t.alanlar("frame.number == 2", "hangar.hb.durum", "hangar.hb.batarya", "hangar.hb.ariza",
+                       "hangar.hb.dugum")[0]
+        denetle("HEARTBEAT yuku: WORKING, %87, ariza 3, dugum (3, 4) (F6)",
+                hb == ["2", "87", "3", str(dugum(3, 4))], f"({hb})")
         tag = t.alanlar("frame.number == 5", "hangar.tag")[0][0].replace(":", "")
         denetle("AUTH etiketi (16 bayt) ayrildi", tag == bytes(range(16)).hex(), f"({tag})")
 
@@ -274,8 +293,8 @@ def main():
         denetle("TASK_ASSIGN alanlari: is 233 epoch 1 TRANSFER NORMAL urun 17 K -> rampa 0 siparis 4",
                 [x.lower() for x in g] == ["233", "1", "3", "2", "17", str(dugum(15, 5)), str(dugum(24, 0)),
                                            "4", "0x0009", "30"], f"({g})")
-        denetle("hangar.is.id == 233 -> atama, ack, bitis, ilerleme",
-                t.kareler("hangar.is.id == 233") == [9, 10, 11, 12])
+        denetle("hangar.is.id == 233 -> atama, ack, bitis, ilerleme, ariza raporu",
+                t.kareler("hangar.is.id == 233") == [9, 10, 11, 12, 24])
         a = t.alanlar("frame.number == 10", "hangar.is.kabul", "hangar.is.sonuc")[0]
         denetle("TASK_ACK: red, neden MESGUL (5)", a == ["0", "5"], f"({a})")
         denetle("hangar.is.sonuc != 0 -> red ve askiya", t.kareler("hangar.is.sonuc != 0") == [10, 17])
@@ -318,7 +337,8 @@ def main():
                                             "0x0001,0x0004,0x0023,0x0012", "1000,2000,3000,4000"], f"({lg})")
         denetle("hangar.log.event == 0x0012 -> JOB_ASSIGN kaydi olan cerceve",
                 t.kareler("hangar.log.event == 0x0012") == [21])
-        denetle("hangar.log.src == 0x1a -> robotun POS kaydi", t.kareler("hangar.log.src == 0x1a") == [21])
+        denetle("hangar.log.src == 0x1a -> robotun POS ve ROBOT_ARIZA kaydi",
+                t.kareler("hangar.log.src == 0x1a") == [21, 25])
         denetle("hangar.log.replay == 1 -> kara kutu dokumu", t.kareler("hangar.log.replay == 1") == [22])
         denetle("hangar.log.son == 1 -> dokumun son cercevesi", t.kareler("hangar.log.son == 1") == [22])
         denetle("hangar.log.crc.bad -> yalnizca bozuk kayitli cerceve", t.kareler("hangar.log.crc.bad") == [22])
@@ -339,6 +359,32 @@ def main():
                       "#450 SISTEM ERROR FAULT_RECORD ASSERT PC 0800E14E LR 08001201 CFSR 00000000 satir 138",
                       "#451 SAFETY WARN  CAPS_NACK robot 13 maske 0x0018 CARRY|HEAVY"):
             denetle(f"kayit etiketi: {parca}", parca in ag, "")
+
+        # ---- F6
+        ar = t.alanlar("frame.number == 24", "hangar.ariza.kod", "hangar.ariza.batarya", "hangar.is.id",
+                       "hangar.is.epoch", "hangar.is.urun", "hangar.ariza.dugum")[0]
+        denetle("FAULT_REPORT: MOTOR %64 is 233/1 urun 17 rampa 0",
+                ar == ["1", "64", "233", "1", "17", str(dugum(24, 0))], f"({ar})")
+        denetle("hangar.ariza.kod == 1 -> MOTOR raporu", t.kareler("hangar.ariza.kod == 1") == [24])
+        denetle("Info sutunu 24: MOTOR is 233 urun 17 (24, 0)",
+                "MOTOR is 233 urun 17 (24, 0)" in bilgi[24], f"({bilgi[24]})")
+        denetle("hangar.log.event == 0x0021 -> FAILOVER kaydi olan cerceve",
+                t.kareler("hangar.log.event == 0x0021") == [25])
+        ag6 = t.calistir("-Y", "frame.number == 25", "-V")
+        for parca in ("#200 DISPATCHER WARN  ROBOT_FAULT robot 1A HEARTBEAT COMM hb 350 ms is 233",
+                      "#201 DISPATCHER WARN  FAILOVER is 233/2 robot 1A -> 11 150 ms RESCUE devir 1",
+                      "#202 ROBOT_1A INFO  ROBOT_ARIZA ONARILDI (KENDI) IDLE is 233/1 urun 17",
+                      "#203 DISPATCHER WARN  JOB_FAIL is 233/3 robot 11 DEVIR",
+                      "#204 ROBOT_1F INFO  SERVIS BITTI robot 12 MOTOR 46.1 s (19, 5)"):
+            denetle(f"kayit etiketi: {parca}", parca in ag6, "")
+        sv = t.alanlar("frame.number == 26", "hangar.servis.islem", "hangar.servis.robot",
+                       "hangar.servis.kod", "hangar.servis.dugum")[0]
+        denetle("SERVIS: BITTI robot 0x12 MOTOR (19, 5)",
+                [sv[0], sv[1].lower(), sv[2], sv[3]] == ["3", "0x12", "1", str(dugum(19, 5))], f"({sv})")
+        denetle("hangar.servis.islem == 3 -> onarim bitti", t.kareler("hangar.servis.islem == 3") == [26])
+        denetle("Info sutunu 26: BITTI robot 12 MOTOR (19, 5)",
+                "SERVIS" in bilgi[26] and "BITTI robot 12 MOTOR (19, 5)" in bilgi[26], f"({bilgi[26]})")
+        denetle("Info sutunu 2: HEARTBEAT COMM (3, 4)", "COMM (3, 4)" in bilgi[2], f"({bilgi[2]})")
 
         denetle("tshark/Lua hata vermedi", not t.hatalar, f"({t.hatalar[:2]})")
 

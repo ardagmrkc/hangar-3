@@ -5,6 +5,8 @@ namespace Hangar.Core;
 
 // F5 tani kodlari: fault kaydi (fault_kayit.h), sistem komutu (regmap.h),
 // fault enjeksiyonu (enjeksiyon.h), E-STOP kaynagi (modlar.h).
+// F6: robot arizasi (hangar_types.h HNG_ARIZA_*), tespit (dispatcher.h
+// DSP_TESPIT_*), ariza devri blogu (regmap.h REG_DV_*).
 // IcdUyumTestleri bunlari C basliklariyla karsilastirir.
 
 /// <summary>Fault tipi (FAULT_*).</summary>
@@ -29,6 +31,43 @@ public enum SistemKomutTuru : ushort
     Mod = 3,            // MODE_SET: arg1 depo, arg2 mod
     Caps = 4,           // CAPS_OVERRIDE: arg1 robot k, arg2 maske
     Enjeksiyon = 5,     // FAULT_INJECT: arg1 tur (yalnizca debug)
+    RobotAriza = 6,     // F6: arg1 robot k, arg2 ArizaKodu | ArizaKalici (0 onar; debug / simulator)
+}
+
+/// <summary>Robot arizasi (HNG_ARIZA_*).</summary>
+public enum ArizaKodu : byte
+{
+    Yok = 0,
+    Motor = 1,      // robot durur, FAULT_REPORT gonderir
+    Batarya = 2,    // batarya %0, FAULT_REPORT
+    Comm = 3,       // robot susar: heartbeat yok
+    Takili = 4,     // program donar, heartbeat surer: kira dolar
+}
+
+/// <summary>F6 servis mesaji / log olayi islemi (HNG_SERVIS_*).</summary>
+public enum ServisIslemi : byte
+{
+    Ustlen = 1,
+    Basla = 2,
+    Bitti = 3,
+    Birak = 4,
+}
+
+/// <summary>F6: arizali robotu kim onardi (HNG_ONARIM_*, ROBOT_ARIZA args[8]).</summary>
+public enum Onaran : byte
+{
+    Elle = 0,
+    Kendi = 1,
+    Servis = 2,
+}
+
+/// <summary>Dispatcher'in arizayi nasil gordugu (DSP_TESPIT_*).</summary>
+public enum ArizaTespiti : byte
+{
+    Yok = 0,
+    Hb = 1,
+    Rapor = 2,
+    Kira = 3,
 }
 
 /// <summary>Sistem komutunun sonucu (SYS_SONUC_*).</summary>
@@ -100,6 +139,30 @@ public sealed record GuvenlikOzeti(
     ushort LogCerceve,
     bool EnjeksiyonAcik,
     IReadOnlyList<Yetenek> CapsOverride);
+
+/// <summary>F6 ariza devri blogu (input 1600-1631).</summary>
+public sealed record DevirOzeti(
+    ushort RobotAriza,
+    ushort KiraDoldu,
+    ushort Devir,
+    ushort Kurtarma,
+    ushort DevirTamam,
+    ushort DevirBasarisiz,
+    ushort RobotDonen,
+    ushort SonDevirMs,
+    ushort EnUzunDevirMs,
+    ushort ArizaliMaske,
+    ushort Stale,
+    bool ArizaIzinli,
+    IReadOnlyList<(ArizaTespiti Tespit, ArizaKodu Kod)> Robotlar,
+    ushort KendiToparlama = 0,
+    ushort ServisUstlenme = 0,
+    ushort ServisOnarim = 0,
+    ushort EnUzunServisDs = 0)
+{
+    /// <summary>Dispatcher robot k'yi arizali sayiyor mu?</summary>
+    public bool Arizali(int k) => (k >= 0) && (k < 16) && (((ArizaliMaske >> k) & 1) != 0);
+}
 
 public static class TaniCozucu
 {
@@ -173,6 +236,38 @@ public static class TaniCozucu
             LogCerceve: r[Icd.GvLogCerceve],
             EnjeksiyonAcik: r[Icd.GvEnjeksiyon] != 0,
             CapsOverride: caps);
+    }
+
+    public static DevirOzeti? Devir(IReadOnlyList<ushort>? r)
+    {
+        if ((r is null) || (r.Count < Icd.InDevirBoyu))
+        {
+            return null;
+        }
+        (ArizaTespiti, ArizaKodu)[] robotlar = new (ArizaTespiti, ArizaKodu)[Icd.AzamiRobot];
+        for (int k = 0; k < robotlar.Length; k++)
+        {
+            ushort d = r[Icd.DvRobot + k];
+            robotlar[k] = ((ArizaTespiti)(d >> 8), (ArizaKodu)(d & 0xFF));
+        }
+        return new DevirOzeti(
+            RobotAriza: r[Icd.DvRobotAriza],
+            KiraDoldu: r[Icd.DvKiraDoldu],
+            Devir: r[Icd.DvDevir],
+            Kurtarma: r[Icd.DvKurtarma],
+            DevirTamam: r[Icd.DvDevirTamam],
+            DevirBasarisiz: r[Icd.DvDevirBasarisiz],
+            RobotDonen: r[Icd.DvRobotDonen],
+            SonDevirMs: r[Icd.DvSonDevirMs],
+            EnUzunDevirMs: r[Icd.DvEnUzunDevirMs],
+            ArizaliMaske: r[Icd.DvArizaliMaske],
+            Stale: r[Icd.DvStale],
+            ArizaIzinli: r[Icd.DvArizaIzinli] != 0,
+            Robotlar: robotlar,
+            KendiToparlama: r[Icd.DvKendiToparlama],
+            ServisUstlenme: r[Icd.DvServisUstlenme],
+            ServisOnarim: r[Icd.DvServisOnarim],
+            EnUzunServisDs: r[Icd.DvEnUzunServisDs]);
     }
 
     // ---- Cortex-M7 fault durum register'lari (ARMv7-M ARM B3.2.15-B3.2.18)
@@ -261,7 +356,22 @@ public static class TaniAdlari
     ];
 
     private static readonly string[] Komutlar =
-        ["-", "BLACKBOX_DUMP", "ESTOP_RELEASE", "MODE_SET", "CAPS_OVERRIDE", "FAULT_INJECT"];
+        ["-", "BLACKBOX_DUMP", "ESTOP_RELEASE", "MODE_SET", "CAPS_OVERRIDE", "FAULT_INJECT", "ROBOT_ARIZA"];
+
+    /// <summary>F6 ariza kodu: (ad, ne olur).</summary>
+    public static readonly (string Ad, string Aciklama)[] Arizalar =
+    [
+        ("-", "arıza yok / onarıldı"),
+        ("MOTOR", "robot durur ve arızayı bildirir (FAULT_REPORT); servis robotu onarır (20 s)"),
+        ("BATARYA", "batarya %0, robot durur ve bildirir; servis robotu değiştirir (10 s)"),
+        ("İLETİŞİM", "robot susar: heartbeat kesilir (300 ms'de tespit); 5 s sonra kendini toparlar"),
+        ("TAKILI", "program donar, heartbeat sürer: kira dolar (1000 ms); 3 s sonra watchdog toparlar"),
+    ];
+
+    private static readonly string[] ServisIslemleri = ["-", "üstlendi", "onarıma başladı", "onardı", "bıraktı"];
+    private static readonly string[] Onaranlar = ["elle", "kendini toparladı", "servis robotu"];
+
+    private static readonly string[] Tespitler = ["-", "heartbeat kesildi", "robot bildirdi", "kira doldu"];
 
     private static readonly string[] Sonuclar = ["-", "TAMAM", "RED (NACK)", "DEĞİŞMEDİ", "DOLU"];
     private static readonly string[] EstopKaynaklari = ["-", "buton (PC13)", "Modbus (coil 0)"];
@@ -299,6 +409,12 @@ public static class TaniAdlari
     public static string Komut(SistemKomutTuru k) => Bul(Komutlar, (int)k);
     public static string Sonuc(SistemSonucu s) => Bul(Sonuclar, (int)s);
     public static string Estop(EstopKaynagi k) => Bul(EstopKaynaklari, (int)k);
+    public static string Tespit(ArizaTespiti t) => Bul(Tespitler, (int)t);
+    public static string Servis(ServisIslemi i) => Bul(ServisIslemleri, (int)i);
+    public static string OnaranAdi(Onaran o) => Bul(Onaranlar, (int)o);
+
+    public static string Ariza(ArizaKodu k) =>
+        ((int)k >= 0) && ((int)k < Arizalar.Length) ? Arizalar[(int)k].Ad : $"? ({(int)k})";
 
     public static string Enjeksiyon(EnjeksiyonTuru t) =>
         ((int)t >= 0) && ((int)t < Enjeksiyonlar.Length) ? Enjeksiyonlar[(int)t].Ad : $"? ({(int)t})";

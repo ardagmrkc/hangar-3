@@ -50,6 +50,7 @@
 #define URUN_RAMPADA            4U
 #define URUN_GIRISTE            5U
 #define URUN_YERDE              6U      /* F5 YANGIN: tasiyici bulundugu hucreye birakti */
+#define URUN_ARIZADA            7U      /* F6: arizali robotun ustunde (tutan o robot) */
 
 /* Urun bayraklari */
 #define ENV_B_BOZUK             0x01U   /* gercek (arayuze gitmez)    */
@@ -103,6 +104,7 @@ typedef struct
     uint8_t  rampada;
     uint8_t  giriste;
     uint8_t  yerde;                     /* F5: YANGIN'da birakilan */
+    uint8_t  arizada;                   /* F6: arizali robotun ustunde */
     uint8_t  k_dolu;                    /* tabla: duran + ayrilan  */
     uint8_t  tutarli;
     uint8_t  mevcut[ENV_SKU_SAYISI];    /* siparise verilebilir (raf, kapi) */
@@ -158,10 +160,22 @@ void env_k_birak(uint16_t urun);
 
 /* ---- Robotlar -------------------------------------------------------- */
 
-/* Robot urunu alir. Urun RAFTA/KONTROLDE/GIRISTE/YERDE olmali ve dugum'de
- * durmali (rampadaki urunu YUKLEYICI env_sevk ile alir). 1: alindi (durum
- * TASINIYOR, tutan robot). */
+/* Robot urunu alir. Urun RAFTA/KONTROLDE/GIRISTE/YERDE/ARIZADA olmali ve
+ * dugum'de durmali (rampadaki urunu YUKLEYICI env_sevk ile alir). 1: alindi
+ * (durum TASINIYOR, tutan robot). ARIZADA urunu kurtarici robot arizali
+ * robotun yanindaki hucreden alir. */
 uint32_t env_al(uint16_t urun, uint8_t robot, dugum_t dugum);
+
+/* F6 ariza devri (Dispatcher): robotun tasidigi urun robotun bulundugu
+ * hucrede ARIZADA olur (z 0, tutan o robot kalir). Siparis, hedef raf,
+ * kontrol tablasi ve rampa yuvasi ayirmalari korunur: kurtarma isi ayni
+ * urunle devam eder. 1: tamam (urun o robotta tasiniyordu). */
+uint32_t env_arizaya_al(uint16_t urun, uint8_t robot, dugum_t dugum);
+
+/* F6 donen (zombi) robot: ustunde ARIZADA duran urunu bulundugu hucreye
+ * indirir (YERDE) ki robot ayrilabilsin; kurtarma isi urunu oradan alir.
+ * 1: tamam. */
+uint32_t env_arizadan_indir(uint16_t urun, uint8_t robot, dugum_t dugum);
 
 /* F5 YANGIN: tasinan urunu robotun bulundugu (gecilebilir) hucreye birakir:
  * durum YERDE. Siparis, hedef raf ve kontrol tablasi ayirmalari korunur:

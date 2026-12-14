@@ -13,6 +13,7 @@
 #include "harita.h"
 #include "bus_host.h"
 #include "dunya_host.h"
+#include "log_host.h"
 
 #include <string.h>
 
@@ -185,8 +186,35 @@ static void suruyor_yap(uint16_t id, robot_t *r)
     r->state = HNG_RDURUM_MOVING;
 }
 
+/* Test robotlari canlidir: surdurdukleri isin kirasini her turda yeniler
+ * (kartta robot 500 ms'de bir PROGRESS yazar; F6). Tablo dogrudan
+ * isaretlenir ki eski isler fencing sayacini artirmasin. */
+static void kiralari_yenile(void)
+{
+    is_tablosu_t *const t = is_tablosu_kilitle();
+    uint32_t i;
+    uint32_t k;
+
+    TEST_ASSERT_NOT_NULL(t);
+    for (i = 0U; i < IS_AZAMI; i++)
+    {
+        is_t *j = &t->isler[i];
+
+        for (k = 0U; k < adet; k++)
+        {
+            if ((j->durum == IS_IN_PROGRESS) && (j->sahip == robotlar[k].id) &&
+                (j->epoch == robotlar[k].job_epoch))
+            {
+                j->kira_yeni = 1U;
+            }
+        }
+    }
+    is_tablosu_birak();
+}
+
 static void tur(void)
 {
+    kiralari_yenile();
     dispatcher_adim(robotlar, adet, simdi);
     simdi += TUR_MS;
     bus_host_temizle();
@@ -800,6 +828,295 @@ static void test_mod_kesintisi_yeniden_kuyruk(void)
     TEST_ASSERT_EQUAL_UINT8(r->id, is_oku(j).sahip);
 }
 
+/* ---- F6: ariza devri ---------------------------------------------------- */
+
+/* Dispatcher'in atadigi isi robot kabul eder (kaydi da guncellenir). */
+static void kabul_et(uint16_t id, robot_t *r)
+{
+    is_t const k = is_oku(id);
+
+    TEST_ASSERT_EQUAL_UINT8(r->id, k.sahip);
+    TEST_ASSERT_TRUE(is_kabul(id, k.epoch, r->id));
+    r->job_id = id;
+    r->job_epoch = k.epoch;
+    r->state = HNG_RDURUM_MOVING;
+}
+
+static robot_t *sahibi(uint16_t id)
+{
+    uint8_t const sahip = is_oku(id).sahip;
+    robot_t *r = NULL;
+    uint8_t k;
+
+    for (k = 0U; k < adet; k++)
+    {
+        if (robotlar[k].id == sahip)
+        {
+            r = &robotlar[k];
+        }
+    }
+    TEST_ASSERT_NOT_NULL(r);
+    return r;
+}
+
+static uint32_t is_var(uint16_t id)
+{
+    is_tablosu_t *const t = is_tablosu_kilitle();
+    uint32_t var = 0U;
+    uint32_t i;
+
+    TEST_ASSERT_NOT_NULL(t);
+    for (i = 0U; i < IS_AZAMI; i++)
+    {
+        if (t->isler[i].id == id)
+        {
+            var = 1U;
+        }
+    }
+    is_tablosu_birak();
+    return var;
+}
+
+/* Dokuman (UT failover): her ariza epoch'u artirir, is ayni turda baska
+ * robota gecer (FAILOVER), eski robotun yazmasi reddedilir (STALE_EPOCH);
+ * ucuncu arizada is FAILED + alarm. */
+static void test_devir_uc_arizada_failed(void)
+{
+    uint16_t x;
+    uint32_t i;
+    uint32_t stale;
+    is_t k;
+    const log_rec_t *l3;
+
+    log_host_sifirla();
+    robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_YAKIN);
+    robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_KOMSU);
+    robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_UZAK);
+    x = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    tur();
+    for (i = 0U; i < DSP_DEVIR_AZAMI; i++)
+    {
+        robot_t *const h = sahibi(x);
+        uint16_t e;
+        const log_rec_t *l;
+
+        TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, is_oku(x).durum);
+        kabul_et(x, h);
+        e = h->job_epoch;
+        tur();
+        TEST_ASSERT_EQUAL_UINT8(IS_IN_PROGRESS, is_oku(x).durum);
+        h->state = HNG_RDURUM_FAULT;        /* oz bildirim (MOTOR) */
+        h->fault_code = HNG_ARIZA_MOTOR;
+        tur();
+        TEST_ASSERT_EQUAL_UINT32(i + 1U, ozet().robot_ariza);
+        l = log_host_son(EVT_ROBOT_FAULT);
+        TEST_ASSERT_NOT_NULL(l);
+        TEST_ASSERT_EQUAL_UINT8(h->id, l->args[0]);
+        TEST_ASSERT_EQUAL_UINT8(DSP_TESPIT_RAPOR, l->args[1]);
+        TEST_ASSERT_EQUAL_UINT8(HNG_ARIZA_MOTOR, l->args[2]);
+
+        stale = g_is.fencing_red;
+        TEST_ASSERT_EQUAL_UINT32(IS_YAZ_RED, is_ilerleme(x, e, h->id, 1U));
+        TEST_ASSERT_EQUAL_UINT32(IS_YAZ_RED, is_bitir(x, e, h->id, IS_SONUC_TAMAM));
+        TEST_ASSERT_EQUAL_UINT32(stale + 2U, g_is.fencing_red);
+        TEST_ASSERT_NOT_NULL(log_host_son(EVT_STALE_EPOCH));
+
+        if (i < (DSP_DEVIR_AZAMI - 1U))
+        {
+            k = is_oku(x);
+            TEST_ASSERT_TRUE(k.epoch > e);
+            TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, k.durum);
+            TEST_ASSERT_NOT_EQUAL(h->id, k.sahip);
+            TEST_ASSERT_EQUAL_UINT8(i + 1U, k.devir);
+            TEST_ASSERT_EQUAL_UINT32(i + 1U, ozet().devir);
+            TEST_ASSERT_EQUAL_UINT32(0U, ozet().son_devir_ms);     /* ayni turda */
+            l = log_host_son(EVT_FAILOVER);
+            TEST_ASSERT_NOT_NULL(l);
+            TEST_ASSERT_EQUAL_UINT8(h->id, l->args[4]);
+            TEST_ASSERT_EQUAL_UINT8(k.sahip, l->args[5]);
+        }
+    }
+    /* Ucuncu arizada FAILED; siparissiz is ayni turda silinir. */
+    l3 = log_host_son(EVT_JOB_FAIL);
+    TEST_ASSERT_NOT_NULL(l3);
+    TEST_ASSERT_EQUAL_UINT8(IS_SONUC_DEVIR, l3->args[5]);
+    TEST_ASSERT_FALSE(is_var(x));
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().devir_basarisiz);
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().alarm);
+    TEST_ASSERT_EQUAL_UINT32(2U, ozet().devir);
+    TEST_ASSERT_EQUAL_UINT16(0x0007U, ozet().arizali_maske);
+}
+
+/* Kira: robot PROGRESS yazmazsa is DSP_KIRA_MS sonra devredilir; robot
+ * eski isini birakana kadar aday olmaz, birakinca geri doner. */
+static void test_kira_dolunca_devir(void)
+{
+    robot_t *h;
+    uint16_t x;
+    uint32_t t0;
+    is_t k;
+    const log_rec_t *l;
+
+    log_host_sifirla();
+    h = robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_YAKIN);
+    x = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    tur();
+    kabul_et(x, h);
+    t0 = simdi;
+    while (ozet().kira_doldu == 0U)
+    {
+        TEST_ASSERT_TRUE(simdi <= (t0 + DSP_KIRA_MS + TUR_MS));
+        dispatcher_adim(robotlar, adet, simdi);     /* kira yenilenmez */
+        simdi += TUR_MS;
+    }
+    TEST_ASSERT_TRUE((simdi - TUR_MS - t0) >= DSP_KIRA_MS);
+    l = log_host_son(EVT_ROBOT_FAULT);
+    TEST_ASSERT_NOT_NULL(l);
+    TEST_ASSERT_EQUAL_UINT8(DSP_TESPIT_KIRA, l->args[1]);
+    k = is_oku(x);
+    TEST_ASSERT_EQUAL_UINT8(IS_SUSPENDED, k.durum);     /* baska robot yok */
+    TEST_ASSERT_EQUAL_UINT8(IS_YOK_ROBOT, k.sahip);
+    TEST_ASSERT_EQUAL_UINT8(h->id, k.devreden);
+
+    tur();
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_SUSPENDED, is_oku(x).durum);   /* kaydinda eski is */
+    h->job_id = 0U;                                         /* isi birakti */
+    h->state = HNG_RDURUM_IDLE;
+    tur();
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().robot_donen);
+    k = is_oku(x);
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, k.durum);
+    TEST_ASSERT_EQUAL_UINT8(h->id, k.sahip);
+    l = log_host_son(EVT_FAILOVER);
+    TEST_ASSERT_NOT_NULL(l);
+    TEST_ASSERT_EQUAL_UINT16(3U * TUR_MS, (uint16_t)(l->args[6] | (l->args[7] << 8)));
+}
+
+/* Heartbeat: 3 heartbeat (300 ms) kacana kadar saglam, sonra COMM. */
+static void test_heartbeat_kesilince_devir(void)
+{
+    uint16_t yas[HNG_AZAMI_ROBOT];
+    robot_t *h;
+    uint16_t x;
+    is_t k;
+    const log_rec_t *l;
+
+    log_host_sifirla();
+    (void)memset(yas, 0, sizeof(yas));
+    h = robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_YAKIN);
+    x = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    tur();
+    kabul_et(x, h);
+    robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_KOMSU);
+    yas[0] = DSP_HB_OLU_MS;
+    dispatcher_hb_yaslari(yas);
+    tur();
+    TEST_ASSERT_EQUAL_UINT32(0U, ozet().robot_ariza);
+    yas[0] = DSP_HB_OLU_MS + 1U;
+    dispatcher_hb_yaslari(yas);
+    tur();
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().robot_ariza);
+    l = log_host_son(EVT_ROBOT_FAULT);
+    TEST_ASSERT_NOT_NULL(l);
+    TEST_ASSERT_EQUAL_UINT8(DSP_TESPIT_HB, l->args[1]);
+    TEST_ASSERT_EQUAL_UINT8(HNG_ARIZA_COMM, l->args[2]);
+    k = is_oku(x);
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, k.durum);
+    TEST_ASSERT_EQUAL_UINT8(robotlar[1].id, k.sahip);
+    TEST_ASSERT_EQUAL_UINT8(IS_TUR_YERLESTIR, k.tur);   /* urun alinmamisti */
+
+    yas[0] = 0U;                    /* robot geri geldi ama kaydinda eski is */
+    dispatcher_hb_yaslari(yas);
+    tur();
+    TEST_ASSERT_EQUAL_UINT16(0x0001U, ozet().arizali_maske);
+    h->job_id = 0U;
+    tur();
+    TEST_ASSERT_EQUAL_UINT16(0U, ozet().arizali_maske);
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().robot_donen);
+}
+
+/* Urun robottayken ariza: urun robotun hucresinde ARIZADA, is RESCUE
+ * (kaynak o hucre, yetenek urunden), baska robota. */
+static void test_urun_robottayken_rescue(void)
+{
+    robot_t *h;
+    robot_t *r2;
+    uint16_t x;
+    uint16_t p;
+    urun_t u;
+    is_t k;
+    is_tablosu_t *t;
+
+    log_host_sifirla();
+    h = robot_ekle(HNG_ROBOT_HAZMAT, C_HAZMAT, YER_YAKIN);
+    x = is_ekle(IS_TUR_PICK, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    tur();
+    kabul_et(x, h);
+    p = urunu_robota_al(h->id);
+    t = is_tablosu_kilitle();
+    TEST_ASSERT_NOT_NULL(t);
+    bul(t, x)->urun_id = p;
+    is_tablosu_birak();
+    r2 = robot_ekle(HNG_ROBOT_HAZMAT, C_HAZMAT, YER_KOMSU);
+    tur();
+    h->state = HNG_RDURUM_FAULT;
+    h->fault_code = HNG_ARIZA_BATARYA;
+    tur();
+
+    TEST_ASSERT_TRUE(env_urun(p, &u));
+    TEST_ASSERT_EQUAL_UINT8(URUN_ARIZADA, u.durum);
+    TEST_ASSERT_EQUAL_UINT8(h->id, u.tutan);
+    TEST_ASSERT_EQUAL_UINT16(harita_konumdan(h->pos), u.dugum);
+    TEST_ASSERT_TRUE(env_tutarli());
+    k = is_oku(x);
+    TEST_ASSERT_EQUAL_UINT8(IS_TUR_RESCUE, k.tur);
+    TEST_ASSERT_EQUAL_UINT16(u.dugum, k.kaynak);
+    TEST_ASSERT_EQUAL_UINT16(harita_kontrol(), k.hedef);
+    TEST_ASSERT_TRUE((k.req_caps & (HNG_CAP_MOVE | HNG_CAP_CARRY)) == (HNG_CAP_MOVE | HNG_CAP_CARRY));
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, k.durum);
+    TEST_ASSERT_EQUAL_UINT8(r2->id, k.sahip);
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().kurtarma);
+
+    /* Kurtarici arizali robotun hucresinden alir. */
+    TEST_ASSERT_TRUE(env_al(p, r2->id, u.dugum));
+    TEST_ASSERT_TRUE(env_urun(p, &u));
+    TEST_ASSERT_EQUAL_UINT8(URUN_TASINIYOR, u.durum);
+    TEST_ASSERT_EQUAL_UINT8(r2->id, u.tutan);
+}
+
+/* Robot urunu hedefe birakmis, TASK_DONE yazamadan arizalanmis: is tam
+ * bir kez bitti sayilir, yeniden atanmaz. */
+static void test_urun_hedefteyse_is_tamam(void)
+{
+    robot_t *h;
+    uint16_t x;
+    uint16_t p;
+    is_tablosu_t *t;
+
+    log_host_sifirla();
+    h = robot_ekle(HNG_ROBOT_HAZMAT, C_HAZMAT, YER_YAKIN);
+    robot_ekle(HNG_ROBOT_HAZMAT, C_HAZMAT, YER_KOMSU);
+    x = is_ekle(IS_TUR_PICK, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    tur();
+    h = sahibi(x);
+    kabul_et(x, h);
+    p = urunu_robota_al(h->id);
+    TEST_ASSERT_TRUE(env_k_ayir(p));
+    TEST_ASSERT_TRUE(env_birak_kontrol(p, h->id));
+    t = is_tablosu_kilitle();
+    TEST_ASSERT_NOT_NULL(t);
+    bul(t, x)->urun_id = p;
+    is_tablosu_birak();
+    h->state = HNG_RDURUM_FAULT;
+    h->fault_code = HNG_ARIZA_MOTOR;
+    dispatcher_adim(robotlar, adet, simdi);     /* bagimsiz_isler ayni turda siler */
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().devir_tamam);
+    TEST_ASSERT_EQUAL_UINT32(0U, ozet().devir);
+    TEST_ASSERT_FALSE(is_var(x));
+    TEST_ASSERT_NOT_NULL(log_host_son(EVT_JOB_DONE));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -814,5 +1131,10 @@ int main(void)
     RUN_TEST(test_mod_atama_kurallari);
     RUN_TEST(test_caps_override_atama);
     RUN_TEST(test_mod_kesintisi_yeniden_kuyruk);
+    RUN_TEST(test_devir_uc_arizada_failed);
+    RUN_TEST(test_kira_dolunca_devir);
+    RUN_TEST(test_heartbeat_kesilince_devir);
+    RUN_TEST(test_urun_robottayken_rescue);
+    RUN_TEST(test_urun_hedefteyse_is_tamam);
     return UNITY_END();
 }

@@ -47,6 +47,27 @@ uint32_t bus_alicilar(uint8_t hedef, const uint8_t depolar[HNG_AZAMI_ROBOT],
     return maske;
 }
 
+uint32_t bus_dinleyenler(uint8_t tip, uint8_t kaynak, const uint8_t tipler[HNG_AZAMI_ROBOT],
+                         uint8_t robot_sayisi)
+{
+    uint32_t maske = 0U;
+    uint8_t const adet = (robot_sayisi <= HNG_AZAMI_ROBOT) ? robot_sayisi : (uint8_t)HNG_AZAMI_ROBOT;
+    uint8_t k;
+
+    if ((tipler != NULL) &&
+        ((tip == HNG_TIP_HEARTBEAT) || (tip == HNG_TIP_FAULT_REPORT) || (tip == HNG_TIP_SERVIS)))
+    {
+        for (k = 0U; k < adet; k++)
+        {
+            if ((tipler[k] == HNG_ROBOT_SERVIS) && ((uint8_t)(HNG_DUGUM_ROBOT_ILK + k) != kaynak))
+            {
+                maske |= (uint32_t)1U << k;
+            }
+        }
+    }
+    return maske;
+}
+
 cerceve_sonuc_t bus_kodla(const bus_mesaj_t *m, uint8_t *cikis, size_t cikis_boyu,
                           size_t *yazilan)
 {
@@ -69,7 +90,7 @@ cerceve_sonuc_t bus_kodla(const bus_mesaj_t *m, uint8_t *cikis, size_t cikis_boy
     return sonuc;
 }
 
-void bus_hb_hazirla(bus_mesaj_t *m, const robot_t *r, uint16_t sira)
+void bus_hb_hazirla(bus_mesaj_t *m, const robot_t *r, uint16_t dugum, uint16_t sira)
 {
     if ((m != NULL) && (r != NULL))
     {
@@ -83,6 +104,8 @@ void bus_hb_hazirla(bus_mesaj_t *m, const robot_t *r, uint16_t sira)
         m->yuk[1] = r->battery_pct;
         m->yuk[2] = r->fault_code;
         m->yuk[3] = 0U;
+        m->yuk[4] = (uint8_t)(dugum >> 8U);
+        m->yuk[5] = (uint8_t)(dugum & 0xFFU);
     }
 }
 

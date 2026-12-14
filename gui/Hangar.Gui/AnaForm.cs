@@ -151,6 +151,7 @@ internal sealed partial class AnaForm : Form
         sekmeler.TabPages.Add(SiparisSekmesi());
         sekmeler.TabPages.Add(GuvenlikSekmesi());
         sekmeler.TabPages.Add(FaultSekmesi());
+        sekmeler.TabPages.Add(DevirSekmesi());
         sekmeler.TabPages.Add(LogSekmesi());
         sekmeler.TabPages.Add(AyarSekmesi());
 
@@ -567,6 +568,7 @@ internal sealed partial class AnaForm : Form
         GuvenligiGoster(a);
         SiparisleriGoster(a);
         F5Goster(a);
+        F6Goster(a);
     }
 
     private void SistemiGoster(Anlik? a, string baglantiMetni)
@@ -647,7 +649,7 @@ internal sealed partial class AnaForm : Form
             return;
         }
         UdpAnlik u = udp.Anlik();
-        harita.Guncelle(u.Robotlar, robotlar, son?.Urunler ?? []);
+        harita.Guncelle(u.Robotlar, robotlar, son?.Urunler ?? [], TaniCozucu.Devir(son?.DevirBlogu)?.ArizaliMaske ?? 0);
 
         string yas = double.IsPositiveInfinity(u.SonTelemetriYasiMs)
             ? "hiç gelmedi"
@@ -760,7 +762,9 @@ internal sealed partial class AnaForm : Form
             return;
         }
         RobotKaydi r = robotlar[e.RowIndex];
-        if ((r.Durum == RobotDurumu.Fault) || (r.ArizaKodu != 0))
+        int k = r.Id - Icd.DugumRobotIlk;
+        bool dispatcherArizali = (k >= 0) && (k < Icd.AzamiRobot) && (((dispatcherArizaliMaske >> k) & 1) != 0);
+        if ((r.Durum == RobotDurumu.Fault) || (r.ArizaKodu != 0) || dispatcherArizali)
         {
             e.CellStyle.BackColor = ArizaSatirRengi;
         }

@@ -13,14 +13,22 @@
  *
  * Her 100 ms'de robot otobuse HEARTBEAT (DST 01) yazar.
  *
- * Butun 16 gorev her zaman olusturulur (filo 12-16 robot); filoda olmayan
- * slotlar adim atmaz, yalnizca filo neslinin degisimine bakar (RNG_SEED
- * yazilinca filo yeniden uretilir).
+ * Butun 16 gorev her zaman olusturulur (filo 15-16 robot, F6'dan beri son
+ * ucu servis robotu); filoda olmayan slotlar adim atmaz, yalnizca filo
+ * neslinin degisimine bakar (RNG_SEED yazilinca filo yeniden uretilir).
  *
  * F4: TASK_ASSIGN (Dispatcher'dan, DST robot) davranis_mesaj ile islenir;
  * robot isi kabul eder ya da reddeder (TASK_ACK), is tablosundaki kendi
  * isini fencing (epoch) denetimiyle yazar. Filo yeniden uretilirken
  * gorevler durakta bekler (filo.h).
+ *
+ * F6: robot arizasi (COMM, MOTOR, BATARYA, TAKILI ya da onarim) ModbusSrv'den
+ * robot_ariza_iste ile istenir; robot gorevi bir sonraki turunda kendi
+ * baglaminda davranis_ariza'yi cagirir. COMM'da robot susar: heartbeat
+ * gondermez, filo kaydini yazmaz (Dispatcher son bilinen kaydi gorur),
+ * inbox'a gelen mesajlari atar. COMM ve TAKILI robot kendini toparlar,
+ * MOTOR / BATARYA'yi (ve kalici COMM / TAKILI'yi) hatti dinleyen servis
+ * robotlari onarir (davranis.h).
  */
 #ifndef ROBOT_GOREVI_H
 #define ROBOT_GOREVI_H
@@ -43,6 +51,12 @@ typedef struct
     uint32_t hb_dusen;      /* BusQueue dolu: heartbeat atildi             */
     uint32_t gecikme;       /* adim siniri kacirildi, yeniden hizalandi   */
     uint32_t en_az_yigin;   /* kelime                                      */
+    uint32_t sessiz_atilan; /* F6: COMM arizasinda atilan mesaj            */
+    uint32_t dinlenen;      /* F6: HEARTBEAT / FAULT_REPORT / SERVIS       */
+    uint32_t toparlama;     /* F6: kendini toparladi (davranistan kopya)   */
+    uint32_t servis_ustlenme; /* F6 servis robotu                          */
+    uint32_t servis_onarim; /* F6 servis robotu                            */
+    uint32_t en_uzun_servis_ms; /* F6 servis robotu: talepten onarima, en uzun */
 } robot_sayac_t;
 
 extern robot_sayac_t g_robot_sayac[HNG_AZAMI_ROBOT];
@@ -53,5 +67,10 @@ void robot_gorevleri_init(void);
 
 /* BusRouter'dan. Bloklamaz. Dondurur: 1 kondu, 0 inbox dolu ya da k gecersiz. */
 uint32_t robot_inbox_gonder(uint8_t k, const bus_mesaj_t *m);
+
+/* F6 (ModbusSrv, yalnizca enjeksiyon acik derlemede): robot k'ye ariza
+ * kodu (HNG_ARIZA_*, istege bagli | HNG_ARIZA_KALICI; 0: onar). Bloklamaz;
+ * robot bir sonraki turunda uygular. 1: istek yazildi. */
+uint32_t robot_ariza_iste(uint8_t k, uint8_t kod);
 
 #endif /* ROBOT_GOREVI_H */

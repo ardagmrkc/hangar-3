@@ -351,6 +351,32 @@ static void test_baslat_tekrarlanabilir(void)
     }
 }
 
+/* F6: deponun servis park yeri son park hucresi (GUI Harita.ServisParki ile
+ * ayni: 330, 335, 347); baska hucre servis parki degil. */
+static void test_servis_parklari(void)
+{
+    static const dugum_t beklenen[HNG_DEPO_SAYISI] = { 330U, 335U, 347U };
+    uint8_t depo;
+    uint32_t say = 0U;
+    uint32_t d;
+
+    for (depo = 0U; depo < HNG_DEPO_SAYISI; depo++)
+    {
+        dugum_t const p = harita_servis_parki(depo);
+
+        TEST_ASSERT_EQUAL_UINT16(beklenen[depo], p);
+        TEST_ASSERT_EQUAL_UINT8(HRT_PARK, harita_tur(p));
+        TEST_ASSERT_EQUAL_UINT8(depo, harita_depo(p));
+    }
+    TEST_ASSERT_EQUAL_UINT16(HRT_YOK, harita_servis_parki(HNG_DEPO_SAYISI));
+    for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
+    {
+        say += harita_servis_parki_mi((dugum_t)d);
+    }
+    TEST_ASSERT_EQUAL_UINT32(HNG_DEPO_SAYISI, say);
+    TEST_ASSERT_EQUAL_UINT8(0U, harita_servis_parki_mi((dugum_t)HRT_YOK));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -363,5 +389,6 @@ int main(void)
     RUN_TEST(test_her_is_hucresine_yanasilir);
     RUN_TEST(test_raf_seviyeleri);
     RUN_TEST(test_baslat_tekrarlanabilir);
+    RUN_TEST(test_servis_parklari);
     return UNITY_END();
 }

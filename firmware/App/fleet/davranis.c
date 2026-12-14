@@ -11,6 +11,7 @@
 #include "envanter.h"
 #include "is_tablosu.h"
 #include "bus_router.h"
+#include "log_kayit.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -32,7 +33,8 @@ static const dv_tip_t tipler[HNG_ROBOT_TIP_SAYISI] =
     { 1000U,  750U, 3000 },     /* HAZMAT                         */
     { 2500U, 1500U, 6000 },     /* SAYIM (drone)                  */
     {    0U,    0U,    0 },     /* KONTROL (sabit)                */
-    {    0U,  500U, 1500 }      /* YUKLEYICI (teslim yerinde)     */
+    {    0U,  500U, 1500 },     /* YUKLEYICI (teslim yerinde)     */
+    { 1500U,    0U,    0 }      /* SERVIS (F6)                    */
 };
 
 static uint32_t xorshift32(uint32_t *durum)
@@ -111,7 +113,7 @@ static void done_gonder(davranis_t *d, const robot_t *r, uint8_t sonuc)
     (void)bus_gonder(&m);
 }
 
-static void progress_gonder(davranis_t *d, const robot_t *r, const dv_op_t *op)
+static void progress_gonder(davranis_t *d, const robot_t *r, uint8_t op_tur)
 {
     bus_mesaj_t m;
 
@@ -119,7 +121,7 @@ static void progress_gonder(davranis_t *d, const robot_t *r, const dv_op_t *op)
     bus_ekle16(&m, d->is.is_id);
     bus_ekle16(&m, d->is.epoch);
     bus_ekle8(&m, d->op_ind);
-    bus_ekle8(&m, op->tur);
+    bus_ekle8(&m, op_tur);
     bus_ekle16(&m, d->dugum);
     bus_ekle8(&m, r->battery_pct);
     (void)bus_gonder(&m);
@@ -135,6 +137,54 @@ static void move_gonder(davranis_t *d, const robot_t *r, uint8_t eylem, dugum_t 
     bus_ekle16(&m, dugum);
     bus_ekle16(&m, (uint16_t)r->pos.z_mm);
     (void)bus_gonder(&m);
+}
+
+/* F6 FAULT_REPORT (bkz. BUS_ARIZA_YUK_BOYU). */
+static void ariza_raporu_gonder(davranis_t *d, const robot_t *r, uint8_t kod)
+{
+    bus_mesaj_t m;
+
+    mesaj_baslat(d, r, &m, HNG_TIP_FAULT_REPORT);
+    bus_ekle8(&m, kod);
+    bus_ekle8(&m, r->battery_pct);
+    bus_ekle16(&m, r->job_id);
+    bus_ekle16(&m, r->job_epoch);
+    bus_ekle16(&m, r->pkg_id);
+    bus_ekle16(&m, d->dugum);
+    (void)bus_gonder(&m);
+}
+
+/* F6 SERVIS (bkz. BUS_SERVIS_YUK_BOYU): servis robotundan arizali robot k'ye
+ * (dinleyen servis robotlari da alir). */
+static void servis_gonder(davranis_t *d, const robot_t *r, uint8_t islem, uint8_t k)
+{
+    bus_mesaj_t m;
+    uint8_t const hedef = (uint8_t)(HNG_DUGUM_ROBOT_ILK + k);
+
+    bus_mesaj_baslat(&m, HNG_TIP_SERVIS, r->id, hedef, d->mesaj_sira);
+    d->mesaj_sira++;
+    bus_ekle8(&m, islem);
+    bus_ekle8(&m, hedef);
+    bus_ekle8(&m, d->sv.kod[k]);
+    bus_ekle8(&m, 0U);
+    bus_ekle16(&m, d->dugum);
+    (void)bus_gonder(&m);
+}
+
+/* EVT_SERVIS: islem u8, robot u8, kod u8, rsv, sure_ms u16, dugum u16 */
+static void servis_logu(const davranis_t *d, const robot_t *r, uint8_t islem, uint8_t k,
+                        uint32_t sure_ms)
+{
+    uint8_t a[LOG_ARG_BOYU];
+    uint32_t const ds = sure_ms / 100U;     /* 0.1 s: servis dakikalar surebilir */
+
+    (void)memset(a, 0, sizeof(a));
+    a[0] = islem;
+    a[1] = (uint8_t)(HNG_DUGUM_ROBOT_ILK + k);
+    a[2] = d->sv.kod[k];
+    log_arg16(a, 4U, (uint16_t)((ds > 0xFFFFU) ? 0xFFFFU : ds));
+    log_arg16(a, 6U, d->dugum);
+    log_olay(r->id, HNG_LOG_INFO, EVT_SERVIS, a, 8U);
 }
 
 static void env_gonder(davranis_t *d, const robot_t *r, uint16_t urun, uint8_t olay,
@@ -272,6 +322,37 @@ static void alma_ekle(davranis_t *d, dugum_t kaynak, int32_t kaynak_z)
     }
 }
 
+/* Urunu hedefe birakma islemleri. Hedef isin turunu belirler: kontrol
+ * istasyonu (PICK), iade rafi (IADE), raf (YERLESTIR), HRT_YOK: rampa
+ * (TRANSFER). RESCUE isi asil isin hedefini tasir, ayni islemleri yapar. */
+static void teslim_ekle(davranis_t *d, dugum_t hedef, int32_t hedef_z)
+{
+    if (hedef == (dugum_t)HRT_YOK)
+    {
+        /* Rampa yuvasi (DockSem) robot rampaya yaklasinca ayrilir (git_yurut):
+         * yuva, robotun urunu almaya gidip gelmesi boyunca bos kalmasin. */
+        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, (dugum_t)HRT_YOK, 0, DV_YER_RAMPA);
+        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, (dugum_t)HRT_YOK, 0, DV_YER_RAMPA);
+    }
+    else if (hedef == harita_kontrol())
+    {
+        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, hedef, 0, 0U);
+        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, hedef, 0, DV_YER_KONTROL);
+    }
+    else if (hedef == harita_iade())
+    {
+        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, hedef, 0, 0U);
+        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, hedef, 0, DV_YER_IADE);
+    }
+    else
+    {
+        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, hedef, 0, 0U);
+        op_ekle(d, DV_OP_Z, HNG_RDURUM_WORKING, (dugum_t)HRT_YOK, hedef_z, 0U);
+        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, hedef, 0, DV_YER_RAF);
+        op_ekle(d, DV_OP_Z, HNG_RDURUM_WORKING, (dugum_t)HRT_YOK, 0, 0U);
+    }
+}
+
 static void program_kur_is(davranis_t *d, const robot_t *r)
 {
     bus_gorev_t const *g = &d->is;
@@ -283,27 +364,26 @@ static void program_kur_is(davranis_t *d, const robot_t *r)
     {
     case IS_TUR_PICK:
         alma_ekle(d, kaynak, g->kaynak_z);
-        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, harita_kontrol(), 0, 0U);
-        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, harita_kontrol(), 0, DV_YER_KONTROL);
+        teslim_ekle(d, harita_kontrol(), 0);
         break;
     case IS_TUR_TRANSFER:
-        /* Rampa yuvasi (DockSem) robot rampaya yaklasinca ayrilir (git_yurut):
-         * yuva, robotun urunu almaya gidip gelmesi boyunca bos kalmasin. */
         alma_ekle(d, kaynak, g->kaynak_z);
-        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, (dugum_t)HRT_YOK, 0, DV_YER_RAMPA);
-        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, (dugum_t)HRT_YOK, 0, DV_YER_RAMPA);
+        teslim_ekle(d, (dugum_t)HRT_YOK, 0);
         break;
     case IS_TUR_IADE:
         alma_ekle(d, kaynak, g->kaynak_z);
-        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, harita_iade(), 0, 0U);
-        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, harita_iade(), 0, DV_YER_IADE);
+        teslim_ekle(d, harita_iade(), 0);
         break;
     case IS_TUR_YERLESTIR:
         alma_ekle(d, kaynak, g->kaynak_z);
-        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, hedef, 0, 0U);
-        op_ekle(d, DV_OP_Z, HNG_RDURUM_WORKING, (dugum_t)HRT_YOK, g->hedef_z, 0U);
-        op_ekle(d, DV_OP_BIRAK, HNG_RDURUM_WORKING, hedef, 0, DV_YER_RAF);
-        op_ekle(d, DV_OP_Z, HNG_RDURUM_WORKING, (dugum_t)HRT_YOK, 0, 0U);
+        teslim_ekle(d, hedef, g->hedef_z);
+        break;
+    case IS_TUR_RESCUE:
+        /* F6: urun arizali robotun ustunde (ya da onun indirdigi yerde):
+         * hucreye girilmez, komsusuna yanasilir. */
+        op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, kaynak, 0, DV_YER_YANAS);
+        op_ekle(d, DV_OP_AL, HNG_RDURUM_WORKING, kaynak, 0, 0U);
+        teslim_ekle(d, hedef, g->hedef_z);
         break;
     case IS_TUR_INSPECT:
         op_ekle(d, DV_OP_BEKLE, HNG_RDURUM_WORKING, (dugum_t)HRT_YOK, (int32_t)DV_INSPECT_MS, 0U);
@@ -355,6 +435,23 @@ static uint16_t duz_parca_sonu(const davranis_t *d, uint16_t bas)
     return son;
 }
 
+/* F6: arizali (hareketsiz) robotlarin hucreleri engel (d->isaret); kendi
+ * hucrem ve gidecegim hucre haric: hedefi arizali robot tutuyorsa onunde
+ * beklenir (eski davranis). */
+static const uint8_t *hareketsiz_engel(davranis_t *d, const robot_t *r)
+{
+    rez_hareketsiz_engeller(r->id, d->katman, d->isaret);
+    if (d->dugum < HRT_DUGUM_SAYISI)
+    {
+        d->isaret[d->dugum] = 0U;
+    }
+    if (d->git_hedef < HRT_DUGUM_SAYISI)
+    {
+        d->isaret[d->git_hedef] = 0U;
+    }
+    return d->isaret;
+}
+
 /* Gecilemeyen hedefin (raf, kontrol istasyonu, iade rafi) yanasilacak
  * hucresi: koridor komsularindan yolu en kisa olan; baska robotun tuttugu
  * komsu cezalidir. Robot zaten bir komsudaysa orada kalir. Uygun komsu
@@ -363,6 +460,7 @@ static dugum_t yanasma_sec(davranis_t *d, const robot_t *r, dugum_t hedef)
 {
     dugum_t komsu[4];
     uint8_t const n = harita_komsular(hedef, 0U, komsu);
+    uint8_t const *const engel = hareketsiz_engel(d, r);
     dugum_t en_iyi = harita_erisim(hedef);
     uint32_t en_iyi_puan = 0xFFFFFFFFU;
     uint8_t i;
@@ -383,7 +481,7 @@ static dugum_t yanasma_sec(davranis_t *d, const robot_t *r, dugum_t hedef)
         }
         else
         {
-            uint16_t const boy = yol_bul(d->dugum, k, ucan(r), NULL, &d->calisma, d->yol);
+            uint16_t const boy = yol_bul(d->dugum, k, ucan(r), engel, &d->calisma, d->yol);
 
             if (boy == 0U)
             {
@@ -415,6 +513,10 @@ static dugum_t git_hedefi(davranis_t *d, const robot_t *r, const dv_op_t *op)
         /* yuva ayrilana kadar rampa bolgesine (ilk rampa) */
         h = harita_rampa((d->dock_alindi != 0U) ? d->rampa : 0U);
     }
+    else if (op->yer == DV_YER_YANAS)
+    {
+        h = yanasma_sec(d, r, op->dugum);   /* F6: hucrede arizali robot var */
+    }
     else if (harita_gecilir(op->dugum, ucan(r)) != 0U)
     {
         h = op->dugum;
@@ -427,12 +529,17 @@ static dugum_t git_hedefi(davranis_t *d, const robot_t *r, const dv_op_t *op)
 }
 
 /* Bulunulan hucreden git_hedef'e plan. engelli: baska robotlarin hucreleri
- * engel. 1: yol bulundu. */
+ * engel; degilse yalnizca arizali (hareketsiz) robotlarinki (F6: onun
+ * cekilmesi beklenmez, cevresinden dolasilir). 1: yol bulundu. */
 static uint32_t planla(davranis_t *d, const robot_t *r, uint8_t engelli)
 {
-    uint8_t const *engel = NULL;
+    uint8_t const *engel;
 
-    if (engelli != 0U)
+    if (engelli == 0U)
+    {
+        engel = hareketsiz_engel(d, r);
+    }
+    else
     {
         rez_engeller(r->id, d->katman, d->isaret);
         if (d->dugum < HRT_DUGUM_SAYISI)
@@ -1026,6 +1133,50 @@ static uint32_t sarj_yurut(davranis_t *d, robot_t *r, uint32_t dt_ms)
 }
 
 /* Aktif islemi bir adim yurutur. 1: islem bitti. */
+/* F6 servis: arizali robotun yaninda onarim. Baslarken SERVIS BASLA,
+ * sure dolunca SERVIS BITTI (arizali robot onarilir). */
+static uint32_t onar_yurut(davranis_t *d, const robot_t *r, const dv_op_t *op, uint32_t dt_ms)
+{
+    dv_servis_t *const s = &d->sv;
+    uint8_t const k = s->hedef;
+    uint32_t bitti = 0U;
+
+    if (k >= HNG_AZAMI_ROBOT)
+    {
+        bitti = 1U;
+    }
+    else
+    {
+        if (d->op_basladi == 0U)
+        {
+            d->op_basladi = 1U;
+            d->sure_ms = 0U;
+            servis_gonder(d, r, HNG_SERVIS_BASLA, k);
+            servis_logu(d, r, HNG_SERVIS_BASLA, k, s->simdi_ms - s->talep_ms[k]);
+        }
+        d->sure_ms += dt_ms;
+        if (d->sure_ms >= (uint32_t)op->deger)
+        {
+            uint32_t const sure = s->simdi_ms - s->talep_ms[k];
+
+            servis_gonder(d, r, HNG_SERVIS_BITTI, k);
+            servis_logu(d, r, HNG_SERVIS_BITTI, k, sure);
+            d->sayac.servis_onarim++;
+            if (sure > d->sayac.en_uzun_servis_ms)
+            {
+                d->sayac.en_uzun_servis_ms = sure;
+            }
+            s->durum[k] = DV_SV_SAGLAM;
+            s->kod[k] = HNG_ARIZA_YOK;
+            s->ustlenen[k] = 0U;
+            s->hedef = DV_SV_YOK;
+            s->iptal = 0U;
+            bitti = 1U;
+        }
+    }
+    return bitti;
+}
+
 static uint32_t op_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t etkin,
                          uint32_t dt_ms, uint8_t *sonuc)
 {
@@ -1062,6 +1213,10 @@ static uint32_t op_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t 
     case DV_OP_SARJ:
         bitti = sarj_yurut(d, r, dt_ms);
         break;
+    case DV_OP_ONAR:
+        hiz_sifirla(r);
+        bitti = onar_yurut(d, r, op, dt_ms);
+        break;
     default:    /* DV_OP_BEKLE */
         hiz_sifirla(r);
         d->sure_ms += dt_ms;
@@ -1076,6 +1231,89 @@ static uint32_t op_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t 
 
 /* ---- Modlar ------------------------------------------------------------ */
 
+static void fazla_rezervasyonu_birak(const davranis_t *d, const robot_t *r);
+
+/* F6: is tablosu robotun yazmasini reddetti (is baska robota devredildi).
+ * Zombi robot eski isine donmez: urun ustunde ARIZADA duruyorsa bulundugu
+ * hucreye indirilir (kurtarici oradan alir), DockSem geri verilir (rampa
+ * yuvasi urunundur, kurtarici kullanir), robot bos kalir. */
+static void is_elden_cikti(davranis_t *d, robot_t *r)
+{
+    if (d->urun_alindi != 0U)
+    {
+        (void)env_arizadan_indir(d->is.urun, r->id, d->dugum);
+        d->urun_alindi = 0U;
+    }
+    if (d->dock_alindi != 0U)
+    {
+        kaynak_ver(KAYNAK_RAMPA);
+        d->dock_alindi = 0U;
+    }
+    fazla_rezervasyonu_birak(d, r);
+    rez_bekleme_sil(r->id);
+    kin_durdur(&d->parca);
+    hiz_sifirla(r);
+    r->hedef_dugum = 0xFFFFU;
+    r->job_id = 0U;
+    r->job_epoch = 0U;
+    r->pkg_id = 0U;
+    d->is_var = 0U;
+    d->is_bekliyor = 0U;
+    d->bitis_bekliyor = 0U;
+    d->askiya_istendi = 0U;
+    if ((d->mod == DV_MOD_IS) || (d->mod == DV_MOD_PARK))
+    {
+        program_temizle(d, DV_MOD_BOS);
+    }
+    if (r->state != HNG_RDURUM_FAULT)
+    {
+        r->state = HNG_RDURUM_IDLE;
+    }
+    d->bos_ms = 0U;
+    d->sayac.zombi++;
+}
+
+/* F6: PROGRESS + is_ilerleme (checkpoint ve kira). 0: is artik robotun
+ * degil, birakildi. */
+static uint32_t ilerleme_yaz(davranis_t *d, robot_t *r, uint8_t op_tur, uint16_t adim)
+{
+    uint32_t devam = 1U;
+
+    progress_gonder(d, r, op_tur);
+    if (is_ilerleme(d->is.is_id, d->is.epoch, r->id, adim) == IS_YAZ_RED)
+    {
+        is_elden_cikti(d, r);
+        devam = 0U;
+    }
+    d->kira_ms = 0U;
+    return devam;
+}
+
+/* Kira: isi olan, arizasiz robot her DV_KIRA_YENILEME_MS'de bir (E-STOP'ta
+ * da: robot yasiyor). 0: is birakildi. */
+static uint32_t kira_denetle(davranis_t *d, robot_t *r, uint32_t dt_ms)
+{
+    uint32_t devam = 1U;
+
+    if ((d->is_var != 0U) && (d->bitis_bekliyor == 0U))
+    {
+        d->kira_ms += dt_ms;
+        if (d->kira_ms >= DV_KIRA_YENILEME_MS)
+        {
+            uint8_t const tur = ((d->mod == DV_MOD_IS) && (d->op_ind < d->op_sayisi)) ?
+                                d->program[d->op_ind].tur : 0U;
+
+            d->sayac.kira++;
+            devam = ilerleme_yaz(d, r, tur, (d->mod == DV_MOD_IS) ? d->op_ind : 0U);
+        }
+    }
+    else
+    {
+        d->kira_ms = 0U;
+    }
+    return devam;
+}
+
 static void is_sonlandir(davranis_t *d, robot_t *r)
 {
     uint8_t const sonuc = d->is_sonuc;
@@ -1088,8 +1326,16 @@ static void is_sonlandir(davranis_t *d, robot_t *r)
         d->dock_alindi = 0U;
     }
 
-    if ((is_bitir(d->is.is_id, d->is.epoch, r->id, sonuc) != 0U) ||
-        (d->bitis_bekliyor >= DENEME_AZAMI))
+    uint32_t const yaz = is_bitir(d->is.is_id, d->is.epoch, r->id, sonuc);
+
+    if (yaz == IS_YAZ_RED)
+    {
+        /* F6: is devredilmis (eski epoch); TASK_DONE yine gider, tablo
+         * reddetti (STALE_EPOCH). Urun hala robottaysa birakilir. */
+        done_gonder(d, r, sonuc);
+        is_elden_cikti(d, r);
+    }
+    else if ((yaz == IS_YAZ_TAMAM) || (d->bitis_bekliyor >= DENEME_AZAMI))
     {
         done_gonder(d, r, sonuc);
         if ((sonuc == IS_SONUC_TAMAM) || (sonuc == IS_SONUC_HASARLI))
@@ -1145,6 +1391,18 @@ static void program_iptal(davranis_t *d, robot_t *r, uint8_t sonuc)
         {
             kaynak_ver((kaynak_id_t)(KAYNAK_SARJ_A + d->sarj_depo));
             d->sarj_alindi = 0U;
+        }
+        if ((d->mod == DV_MOD_SERVIS) && (d->sv.hedef < HNG_AZAMI_ROBOT))
+        {
+            /* F6: arizali robota yol yok (baska arizali robot gecidi
+             * kesiyor olabilir): birak, bir sure atla; baskasi dener. */
+            d->sv.ustlenen[d->sv.hedef] = 0U;
+            d->sv.yolsuz_ms[d->sv.hedef] = d->sv.simdi_ms + DV_SV_YOLSUZ_MS;
+            servis_gonder(d, r, HNG_SERVIS_BIRAK, d->sv.hedef);
+            servis_logu(d, r, HNG_SERVIS_BIRAK, d->sv.hedef, 0U);
+            d->sv.hedef = DV_SV_YOK;
+            d->sv.iptal = 0U;
+            d->sayac.servis_birakma++;
         }
         program_temizle(d, DV_MOD_BOS);
         d->bos_ms = 0U;
@@ -1355,6 +1613,12 @@ static uint32_t park_baslat(davranis_t *d, const robot_t *r)
         {
             dugum_t const p = harita_park(i);
 
+            /* F6: servis robotu yalnizca kendi park yerine, digerleri
+             * servis park yerlerine gitmez. */
+            if ((r->type == HNG_ROBOT_SERVIS) ? (p != d->sv.ev) : (harita_servis_parki_mi(p) != 0U))
+            {
+                continue;
+            }
             if (rez_sahibi(REZ_KATMAN_YER, p) == REZ_BOS)
             {
                 int32_t const u = harita_uzaklik_mm(d->dugum, p);
@@ -1448,7 +1712,8 @@ static void bos_adim(davranis_t *d, robot_t *r, uint32_t dt_ms)
                     d->bos_ms = 0U;     /* istasyon yok: 1 s sonra tekrar */
                 }
             }
-            else if ((d->katman != REZ_KATMAN_YER) || (harita_tur(d->dugum) != HRT_PARK))
+            else if ((d->katman != REZ_KATMAN_YER) || (harita_tur(d->dugum) != HRT_PARK) ||
+                     ((r->type == HNG_ROBOT_SERVIS) && (d->dugum != d->sv.ev)))
             {
                 if (park_baslat(d, r) == 0U)
                 {
@@ -1458,6 +1723,321 @@ static void bos_adim(davranis_t *d, robot_t *r, uint32_t dt_ms)
             else
             {
                 /* park yerinde bekliyor */
+            }
+        }
+    }
+}
+
+/* ---- F6: servis robotu (hat dinleme, ustlenme) ------------------------- */
+
+static void sv_talep_kapat(davranis_t *d, uint8_t k)
+{
+    dv_servis_t *const s = &d->sv;
+
+    s->durum[k] = DV_SV_SAGLAM;
+    s->kod[k] = HNG_ARIZA_YOK;
+    s->ustlenen[k] = 0U;
+    if (s->aday == k)
+    {
+        s->aday = DV_SV_YOK;
+    }
+    if (s->hedef == k)
+    {
+        s->iptal = 1U;      /* robot baska yoldan duzeldi: yoldan don */
+    }
+}
+
+static void sv_talep_ac(davranis_t *d, uint8_t k, uint8_t kod, dugum_t dugum)
+{
+    dv_servis_t *const s = &d->sv;
+    uint8_t const kimlik = (uint8_t)(HNG_DUGUM_ROBOT_ILK + k);
+    uint8_t i;
+
+    if (s->durum[k] != DV_SV_TALEP)
+    {
+        s->durum[k] = DV_SV_TALEP;
+        s->talep_ms[k] = s->simdi_ms;
+    }
+    s->kod[k] = kod;
+    if (dugum < HRT_DUGUM_SAYISI)
+    {
+        s->dugum[k] = dugum;
+    }
+    /* Arizalanan bir servis robotuysa ustlendigi talepler acikta kalir. */
+    for (i = 0U; i < HNG_AZAMI_ROBOT; i++)
+    {
+        if (s->ustlenen[i] == kimlik)
+        {
+            s->ustlenen[i] = 0U;
+        }
+    }
+}
+
+/* Dinlenen mesaj: HEARTBEAT, FAULT_REPORT, SERVIS (gonderen baska robot). */
+static void sv_dinle(davranis_t *d, const robot_t *r, const bus_mesaj_t *m)
+{
+    dv_servis_t *const s = &d->sv;
+    uint8_t k;
+
+    if ((m->kaynak < HNG_DUGUM_ROBOT_ILK) || (m->kaynak > HNG_DUGUM_ROBOT_SON) ||
+        (m->kaynak == r->id))
+    {
+        return;
+    }
+    k = (uint8_t)(m->kaynak - HNG_DUGUM_ROBOT_ILK);
+    s->son_ms[k] = s->simdi_ms;
+    if (s->durum[k] == DV_SV_BILINMIYOR)
+    {
+        s->durum[k] = DV_SV_SAGLAM;
+    }
+
+    if (m->tip == HNG_TIP_HEARTBEAT)
+    {
+        uint8_t const durum = bus_oku8(m, 0U);
+        uint8_t const kod = bus_oku8(m, 2U);
+        dugum_t const dugum = (dugum_t)bus_oku16(m, 4U);
+
+        if (dugum < HRT_DUGUM_SAYISI)
+        {
+            s->dugum[k] = dugum;
+        }
+        if ((durum == HNG_RDURUM_FAULT) && (kod != HNG_ARIZA_YOK))
+        {
+            sv_talep_ac(d, k, kod, dugum);
+        }
+        else if ((s->durum[k] == DV_SV_TALEP) && (kod == HNG_ARIZA_YOK))
+        {
+            sv_talep_kapat(d, k);       /* duzelmis (kendini toparladi, onarildi) */
+        }
+        else
+        {
+            /* saglam */
+        }
+    }
+    else if (m->tip == HNG_TIP_FAULT_REPORT)
+    {
+        uint8_t const kod = bus_oku8(m, 0U);
+
+        if (kod != HNG_ARIZA_YOK)
+        {
+            sv_talep_ac(d, k, kod, (dugum_t)bus_oku16(m, 8U));
+        }
+        else if (s->durum[k] == DV_SV_TALEP)
+        {
+            sv_talep_kapat(d, k);
+        }
+        else
+        {
+            /* onarildi bildirimi, talep yoktu */
+        }
+    }
+    else    /* HNG_TIP_SERVIS: baska bir servis robotu */
+    {
+        uint8_t const islem = bus_oku8(m, 0U);
+        uint8_t const hedef = bus_oku8(m, 1U);
+
+        if ((hedef >= HNG_DUGUM_ROBOT_ILK) && (hedef <= HNG_DUGUM_ROBOT_SON))
+        {
+            uint8_t const x = (uint8_t)(hedef - HNG_DUGUM_ROBOT_ILK);
+
+            if (islem == HNG_SERVIS_USTLEN)
+            {
+                /* Tahkim: ayni talebi ustlenenlerden kimligi kucuk olan kalir. */
+                if ((s->ustlenen[x] == 0U) || (m->kaynak < s->ustlenen[x]))
+                {
+                    s->ustlenen[x] = m->kaynak;
+                }
+                if ((s->hedef == x) && (m->kaynak < r->id))
+                {
+                    s->iptal = 1U;
+                }
+                if (s->aday == x)
+                {
+                    s->aday = DV_SV_YOK;
+                }
+            }
+            else if (islem == HNG_SERVIS_BITTI)
+            {
+                if (s->durum[x] == DV_SV_TALEP)
+                {
+                    sv_talep_kapat(d, x);
+                }
+            }
+            else if (islem == HNG_SERVIS_BIRAK)
+            {
+                if (s->ustlenen[x] == m->kaynak)
+                {
+                    s->ustlenen[x] = 0U;
+                }
+            }
+            else
+            {
+                /* BASLA: bilgi */
+            }
+        }
+    }
+}
+
+/* Kendini toparlayamayan COMM robotu: heartbeat'i DV_SV_SESSIZ_MS gelmedi. */
+static void sv_sessizlik(davranis_t *d)
+{
+    dv_servis_t *const s = &d->sv;
+    uint8_t k;
+
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        if ((s->durum[k] == DV_SV_SAGLAM) && ((s->simdi_ms - s->son_ms[k]) >= DV_SV_SESSIZ_MS))
+        {
+            sv_talep_ac(d, k, HNG_ARIZA_COMM, (dugum_t)HRT_YOK);
+        }
+    }
+}
+
+static uint32_t sv_onarim_suresi(uint8_t kod)
+{
+    uint32_t sure = DV_SERVIS_DIGER_MS;
+
+    if (kod == HNG_ARIZA_MOTOR)
+    {
+        sure = DV_SERVIS_MOTOR_MS;
+    }
+    else if (kod == HNG_ARIZA_BATARYA)
+    {
+        sure = DV_SERVIS_BATARYA_MS;
+    }
+    else
+    {
+        /* COMM, TAKILI */
+    }
+    return sure;
+}
+
+/* Ustlenilen robotun komsusuna yanas, onar. */
+static void sv_program_kur(davranis_t *d)
+{
+    dv_servis_t *const s = &d->sv;
+    uint8_t const k = s->hedef;
+
+    program_temizle(d, DV_MOD_SERVIS);
+    op_ekle(d, DV_OP_GIT, HNG_RDURUM_MOVING, s->dugum[k], 0, DV_YER_YANAS);
+    op_ekle(d, DV_OP_ONAR, HNG_RDURUM_WORKING, s->dugum[k], (int32_t)sv_onarim_suresi(s->kod[k]), 0U);
+    s->basla_bekliyor = 0U;
+}
+
+/* Hucre merkezinde mi (park ya da servis yolu kesilebilir). */
+static uint32_t sv_kesilebilir(const davranis_t *d)
+{
+    return ((d->mod == DV_MOD_BOS) ||
+            (((d->mod == DV_MOD_PARK) || (d->mod == DV_MOD_SERVIS)) && (d->parca_aktif == 0U) &&
+             ((d->op_basladi == 0U) || (d->op_ind >= d->op_sayisi) ||
+              (d->program[d->op_ind].tur == DV_OP_GIT) ||
+              (d->program[d->op_ind].tur == DV_OP_ONAR)))) ? 1U : 0U;
+}
+
+static void sv_vazgec(davranis_t *d, robot_t *r)
+{
+    dv_servis_t *const s = &d->sv;
+
+    if (s->hedef < HNG_AZAMI_ROBOT)
+    {
+        if (s->ustlenen[s->hedef] == r->id)
+        {
+            s->ustlenen[s->hedef] = 0U;
+        }
+        servis_gonder(d, r, HNG_SERVIS_BIRAK, s->hedef);
+        servis_logu(d, r, HNG_SERVIS_BIRAK, s->hedef, 0U);
+        d->sayac.servis_birakma++;
+    }
+    s->hedef = DV_SV_YOK;
+    s->iptal = 0U;
+    s->basla_bekliyor = 0U;
+    if (d->mod == DV_MOD_SERVIS)
+    {
+        fazla_rezervasyonu_birak(d, r);
+        rez_bekleme_sil(r->id);
+        hiz_sifirla(r);
+        r->hedef_dugum = 0xFFFFU;
+        program_temizle(d, DV_MOD_BOS);
+        d->bos_ms = DV_PARK_BEKLEME_MS;     /* hemen eve */
+    }
+}
+
+/* Servis robotunun karari (hareket izni varken, her adimda). */
+static void sv_adim(davranis_t *d, robot_t *r, uint32_t dt_ms)
+{
+    dv_servis_t *const s = &d->sv;
+
+    if (s->hedef < HNG_AZAMI_ROBOT)
+    {
+        if ((s->iptal != 0U) && (sv_kesilebilir(d) != 0U))
+        {
+            sv_vazgec(d, r);
+        }
+        else if ((s->basla_bekliyor != 0U) && (sv_kesilebilir(d) != 0U))
+        {
+            fazla_rezervasyonu_birak(d, r);
+            rez_bekleme_sil(r->id);
+            sv_program_kur(d);
+        }
+        else
+        {
+            /* yolda ya da onariyor */
+        }
+    }
+    else if (((d->mod != DV_MOD_BOS) && (d->mod != DV_MOD_PARK)) ||
+             (r->battery_pct < DV_SARJ_ESIGI))
+    {
+        s->aday = DV_SV_YOK;
+    }
+    else
+    {
+        uint8_t aday = DV_SV_YOK;
+        int32_t en_yakin = 0x7FFFFFFF;
+        uint8_t k;
+
+        for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+        {
+            if ((s->durum[k] == DV_SV_TALEP) && (s->ustlenen[k] == 0U) &&
+                (s->dugum[k] < HRT_DUGUM_SAYISI) && (s->yolsuz_ms[k] <= s->simdi_ms))
+            {
+                int32_t const u = harita_uzaklik_mm(d->dugum, s->dugum[k]);
+
+                if (u < en_yakin)
+                {
+                    en_yakin = u;
+                    aday = k;
+                }
+            }
+        }
+        if (aday == DV_SV_YOK)
+        {
+            s->aday = DV_SV_YOK;
+        }
+        else if (aday != s->aday)
+        {
+            /* Yakin olan once davranir: bekleme uzaklikla orantili. */
+            s->aday = aday;
+            s->geri_sayim_ms = (uint32_t)en_yakin / DV_SV_MM_BASINA_MS;
+        }
+        else if (s->geri_sayim_ms > dt_ms)
+        {
+            s->geri_sayim_ms -= dt_ms;
+        }
+        else
+        {
+            s->hedef = aday;
+            s->aday = DV_SV_YOK;
+            s->ustlenen[aday] = r->id;
+            s->iptal = 0U;
+            s->basla_bekliyor = 1U;
+            servis_gonder(d, r, HNG_SERVIS_USTLEN, aday);
+            servis_logu(d, r, HNG_SERVIS_USTLEN, aday, s->simdi_ms - s->talep_ms[aday]);
+            d->sayac.servis_ustlenme++;
+            if (sv_kesilebilir(d) != 0U)
+            {
+                fazla_rezervasyonu_birak(d, r);
+                rez_bekleme_sil(r->id);
+                sv_program_kur(d);
             }
         }
     }
@@ -1493,6 +2073,10 @@ void davranis_baslat(davranis_t *d, robot_t *r, uint32_t tohum)
         {
             (void)rez_al(r->id, d->katman, d->dugum);
         }
+        /* F6: servis robotu filo uretiminde kendi park yerindedir. */
+        d->sv.hedef = DV_SV_YOK;
+        d->sv.aday = DV_SV_YOK;
+        d->sv.ev = (r->type == HNG_ROBOT_SERVIS) ? d->dugum : (dugum_t)HRT_YOK;
         r->job_id = 0U;
         r->job_epoch = 0U;
         r->pkg_id = 0U;
@@ -1501,11 +2085,50 @@ void davranis_baslat(davranis_t *d, robot_t *r, uint32_t tohum)
     }
 }
 
+static void ariza_uygula(davranis_t *d, robot_t *r, uint8_t kod, uint8_t kalici, uint8_t onaran);
+
 void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek, const bus_mesaj_t *m)
 {
     bus_gorev_t g;
 
-    if ((d != NULL) && (r != NULL) && (bus_gorev_coz(m, &g) != 0U))
+    if ((d == NULL) || (r == NULL) || (m == NULL))
+    {
+        return;
+    }
+    if ((r->type == HNG_ROBOT_SERVIS) && (m->hedef != r->id) &&
+        ((m->tip == HNG_TIP_HEARTBEAT) || (m->tip == HNG_TIP_FAULT_REPORT) ||
+         (m->tip == HNG_TIP_SERVIS)))
+    {
+        if (d->ariza != HNG_ARIZA_COMM)
+        {
+            sv_dinle(d, r, m);          /* F6: hat dinleme */
+        }
+        return;
+    }
+    if (m->tip == HNG_TIP_SERVIS)
+    {
+        /* F6: servis robotu yaninda (COMM'da da: dogrudan baglanir). */
+        uint8_t const islem = bus_oku8(m, 0U);
+
+        if ((m->hedef == r->id) && (d->ariza != HNG_ARIZA_YOK))
+        {
+            if (islem == HNG_SERVIS_BASLA)
+            {
+                d->serviste = 1U;
+            }
+            else if (islem == HNG_SERVIS_BITTI)
+            {
+                ariza_uygula(d, r, HNG_ARIZA_YOK, 0U, HNG_ONARIM_SERVIS);
+            }
+            else
+            {
+                /* USTLEN, BIRAK: bilgi */
+            }
+        }
+        return;
+    }
+
+    if ((d->ariza != HNG_ARIZA_COMM) && (bus_gorev_coz(m, &g) != 0U))
     {
         uint8_t neden = 0U;
 
@@ -1519,6 +2142,7 @@ void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek, const bus
         }
 
         if ((r->state == HNG_RDURUM_FAULT) || (r->state == HNG_RDURUM_STOPPED) ||
+            (d->ariza != HNG_ARIZA_YOK) ||
             (d->is_var != 0U) || (d->mod == DV_MOD_SARJ) || (d->mod == DV_MOD_TAHLIYE) ||
             (d->tahliye_bitti != 0U))
         {
@@ -1596,6 +2220,193 @@ void davranis_askiya_iste(davranis_t *d)
     }
 }
 
+/* EVT_ROBOT_ARIZA: kod u8, durum u8, is u16, epoch u16, urun u16 */
+static void ariza_logu(const robot_t *r, uint8_t kod, uint8_t onaran)
+{
+    uint8_t a[LOG_ARG_BOYU];
+
+    (void)memset(a, 0, sizeof(a));
+    a[0] = kod;
+    a[1] = r->state;
+    log_arg16(a, 2U, r->job_id);
+    log_arg16(a, 4U, r->job_epoch);
+    log_arg16(a, 6U, r->pkg_id);
+    a[8] = onaran;
+    log_olay(r->id, (kod != HNG_ARIZA_YOK) ? HNG_LOG_WARN : HNG_LOG_INFO, EVT_ROBOT_ARIZA, a, 9U);
+}
+
+static void ariza_uygula(davranis_t *d, robot_t *r, uint8_t kod, uint8_t kalici, uint8_t onaran)
+{
+    if ((kod >= HNG_ARIZA_SAYISI) || (kod == d->ariza))
+    {
+        return;
+    }
+
+    d->toparla_ms = 0U;
+    d->toparla_deneme = 0U;
+    d->serviste = 0U;
+    d->rapor_ms = 0U;
+    if (kod != HNG_ARIZA_YOK)
+    {
+        d->kalici = kalici;
+        if (d->ariza == HNG_ARIZA_BATARYA)
+        {
+            r->battery_pct = d->batarya_once;   /* tur degisti: once onar */
+        }
+        d->ariza = kod;
+        d->sayac.ariza++;
+        rez_hareketsiz_yaz(r->id, 1U);      /* digerleri cevresinden dolasir */
+        /* Duran robot yalnizca bulundugu hucreyi ve (iki hucre arasindaysa)
+         * onundekini tutar: yolun geri kalani bosalir, servis robotu ve
+         * digerleri yanasabilir. Onarilinca kalan yol yeniden rezerve
+         * edilir (parca bastan, oldugu yerden). */
+        {
+            dugum_t const on = ((d->parca_aktif != 0U) && (d->yol_ind < d->parca_son)) ?
+                               d->yol[d->yol_ind + 1U] : (dugum_t)HRT_YOK;
+
+            rez_robotu_birak_iki(r->id, d->katman, d->dugum, on);
+            d->parca_aktif = 0U;
+        }
+        kin_durdur(&d->parca);
+        hiz_sifirla(r);
+        if (kod == HNG_ARIZA_BATARYA)
+        {
+            d->batarya_once = r->battery_pct;
+            r->battery_pct = 0U;
+        }
+        if (kod != HNG_ARIZA_TAKILI)
+        {
+            r->state = HNG_RDURUM_FAULT;
+            r->fault_code = kod;
+        }
+        ariza_logu(r, kod, 0U);
+        if ((kod == HNG_ARIZA_MOTOR) || (kod == HNG_ARIZA_BATARYA))
+        {
+            ariza_raporu_gonder(d, r, kod);     /* oz bildirim */
+        }
+    }
+    else
+    {
+        uint8_t const onceki = d->ariza;
+
+        d->ariza = HNG_ARIZA_YOK;
+        d->kalici = 0U;
+        d->onaran = onaran;
+        rez_hareketsiz_yaz(r->id, 0U);
+        if (onceki == HNG_ARIZA_BATARYA)
+        {
+            r->battery_pct = 100U;      /* batarya degistirildi */
+        }
+        r->fault_code = HNG_ARIZA_YOK;
+        if (r->state == HNG_RDURUM_FAULT)
+        {
+            r->state = HNG_RDURUM_IDLE;
+        }
+        ariza_logu(r, HNG_ARIZA_YOK, onaran);
+        if ((onceki == HNG_ARIZA_MOTOR) || (onceki == HNG_ARIZA_BATARYA) ||
+            (onceki == HNG_ARIZA_TAKILI))
+        {
+            ariza_raporu_gonder(d, r, HNG_ARIZA_YOK);   /* dinleyenler talebi kapatir */
+        }
+        if (r->type == HNG_ROBOT_SERVIS)
+        {
+            /* F6: onarilan servis robotu eski gorevine donmez, eve gider;
+             * ustlendigi talebi birakir (digerleri MOTOR / BATARYA / COMM
+             * arizasini duyup zaten bosa cikarmis olabilir). */
+            if (d->sv.hedef < HNG_AZAMI_ROBOT)
+            {
+                d->sv.ustlenen[d->sv.hedef] = 0U;
+                servis_gonder(d, r, HNG_SERVIS_BIRAK, d->sv.hedef);
+                d->sayac.servis_birakma++;
+            }
+            d->sv.hedef = DV_SV_YOK;
+            d->sv.iptal = 0U;
+            d->sv.basla_bekliyor = 0U;
+            if (d->mod == DV_MOD_SERVIS)
+            {
+                fazla_rezervasyonu_birak(d, r);
+                rez_bekleme_sil(r->id);
+                program_temizle(d, DV_MOD_BOS);
+                d->bos_ms = DV_PARK_BEKLEME_MS;
+            }
+        }
+        /* Kendi kendini sinama: is hala robotun mu? Eski epoch'la PROGRESS
+         * (COMM'da tamponda kalan mesaj). Devredildiyse tablo reddeder
+         * (STALE_EPOCH), robot isi birakir; devredilmediyse surer. */
+        if ((d->is_var != 0U) && (d->bitis_bekliyor == 0U))
+        {
+            uint8_t const tur = ((d->mod == DV_MOD_IS) && (d->op_ind < d->op_sayisi)) ?
+                                d->program[d->op_ind].tur : 0U;
+
+            (void)ilerleme_yaz(d, r, tur, (d->mod == DV_MOD_IS) ? d->op_ind : 0U);
+        }
+    }
+}
+
+void davranis_ariza(davranis_t *d, robot_t *r, uint8_t kod)
+{
+    if ((d != NULL) && (r != NULL))
+    {
+        ariza_uygula(d, r, (uint8_t)(kod & (uint8_t)~HNG_ARIZA_KALICI),
+                     ((kod & HNG_ARIZA_KALICI) != 0U) ? 1U : 0U, HNG_ONARIM_ELLE);
+    }
+}
+
+/* F6: COMM / TAKILI robot kendini toparlar (kalici degilse). */
+static void toparla_adim(davranis_t *d, robot_t *r, uint32_t dt_ms)
+{
+    if (((d->ariza == HNG_ARIZA_COMM) || (d->ariza == HNG_ARIZA_TAKILI)) &&
+        (d->toparla_deneme < DV_TOPARLA_DENEME))
+    {
+        uint32_t const sure = (d->ariza == HNG_ARIZA_COMM) ? DV_COMM_TOPARLA_MS : DV_TAKILI_TOPARLA_MS;
+
+        d->toparla_ms += dt_ms;
+        if (d->toparla_ms >= sure)
+        {
+            d->toparla_ms = 0U;
+            d->toparla_deneme++;
+            if (d->kalici == 0U)
+            {
+                d->sayac.toparlama++;
+                ariza_uygula(d, r, HNG_ARIZA_YOK, 0U, HNG_ONARIM_KENDI);
+            }
+            else if ((d->toparla_deneme >= DV_TOPARLA_DENEME) && (d->ariza == HNG_ARIZA_TAKILI))
+            {
+                /* Watchdog da kurtaramadi: robot konusabiliyor, servis ister. */
+                r->state = HNG_RDURUM_FAULT;
+                r->fault_code = HNG_ARIZA_TAKILI;
+                ariza_logu(r, HNG_ARIZA_TAKILI, 0U);
+                ariza_raporu_gonder(d, r, HNG_ARIZA_TAKILI);
+                d->rapor_ms = 0U;
+            }
+            else
+            {
+                /* kalici COMM: sessiz kalir, servis robotlari sessizligi duyar */
+            }
+        }
+    }
+}
+
+/* F6: FAULT'taki robot servis gelene kadar raporunu tekrarlar. */
+static void rapor_tekrar(davranis_t *d, const robot_t *r, uint32_t dt_ms)
+{
+    if ((r->state == HNG_RDURUM_FAULT) && (r->fault_code != HNG_ARIZA_YOK) &&
+        (d->ariza != HNG_ARIZA_COMM) && (d->serviste == 0U))
+    {
+        d->rapor_ms += dt_ms;
+        if (d->rapor_ms >= DV_RAPOR_TEKRAR_MS)
+        {
+            d->rapor_ms = 0U;
+            ariza_raporu_gonder(d, r, r->fault_code);
+        }
+    }
+}
+
+uint32_t davranis_sessiz(const davranis_t *d)
+{
+    return ((d != NULL) && (d->ariza == HNG_ARIZA_COMM)) ? 1U : 0U;
+}
+
 void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
                    uint32_t hareket_izni, uint32_t dt_ms)
 {
@@ -1604,11 +2415,28 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
         return;
     }
 
-    if (r->state == HNG_RDURUM_FAULT)
+    if (r->type == HNG_ROBOT_SERVIS)
     {
-        /* Arizali robot hareket etmez (F5: ariza modeli). */
+        d->sv.simdi_ms += dt_ms;
+        if (d->ariza != HNG_ARIZA_COMM)
+        {
+            sv_sessizlik(d);
+        }
+    }
+
+    if ((r->state == HNG_RDURUM_FAULT) || (d->ariza != HNG_ARIZA_YOK))
+    {
+        /* Arizali robot hareket etmez, kirayi yenilemez (F6: TAKILI'da
+         * durum degismez ama program donar). F6: kendini toparlama ve
+         * rapor tekrari. */
         kin_durdur(&d->parca);
         hiz_sifirla(r);
+        toparla_adim(d, r, dt_ms);
+        rapor_tekrar(d, r, dt_ms);
+    }
+    else if (kira_denetle(d, r, dt_ms) == 0U)
+    {
+        /* F6: is devredilmis, robot birakti (bu adim bos) */
     }
     else if (hareket_izni == 0U)
     {
@@ -1630,6 +2458,11 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
         if (mod_denetle(d, r, etkin_yetenek) != 0U)
         {
             return;     /* F5: YANGIN tahliyesi bitti, bekliyor */
+        }
+
+        if (r->type == HNG_ROBOT_SERVIS)
+        {
+            sv_adim(d, r, dt_ms);       /* F6: talep ustlen / yoldan don */
         }
 
         if ((d->mod == DV_MOD_PARK) && (d->is_bekliyor != 0U) && (d->parca_aktif == 0U) &&
@@ -1661,10 +2494,10 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
             r->state = op->durum;
             if (op_yurut(d, r, op, etkin_yetenek, dt_ms, &sonuc) != 0U)
             {
-                if (d->mod == DV_MOD_IS)
+                if ((d->mod == DV_MOD_IS) &&
+                    (ilerleme_yaz(d, r, op->tur, (uint16_t)(d->op_ind + 1U)) == 0U))
                 {
-                    progress_gonder(d, r, op);
-                    (void)is_ilerleme(d->is.is_id, d->is.epoch, r->id, (uint16_t)(d->op_ind + 1U));
+                    return;     /* F6: is devredilmis, birakildi */
                 }
                 d->op_ind++;
                 d->op_basladi = 0U;

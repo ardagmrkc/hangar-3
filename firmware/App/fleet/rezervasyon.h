@@ -15,6 +15,9 @@
  *
  * Ayrica robot basina "kimi bekliyorum" ve "hedefim" kayitlari tutulur;
  * karsilikli bekleme (kilitlenme) cozumunde kullanilir (davranis.c).
+ *
+ * F6: arizali robot "hareketsiz" isaretlenir; hucreleri planlamada kalici
+ * engeldir (onun cekilmesi beklenmez, cevresinden dolasilir).
  */
 #ifndef REZERVASYON_H
 #define REZERVASYON_H
@@ -56,6 +59,10 @@ void rez_birak(uint8_t robot, uint8_t katman, dugum_t d);
  * tutulmaya devam eder. */
 void rez_robotu_birak(uint8_t robot, uint8_t katman, dugum_t haric);
 
+/* Ayni, iki haric hucreyle (F6: arizali robot bulundugu ve onundeki
+ * hucreyi tutar). */
+void rez_robotu_birak_iki(uint8_t robot, uint8_t katman, dugum_t haric1, dugum_t haric2);
+
 /* Sahip (REZ_BOS: bos). Kilitsiz okuma: yalnizca gosterim ve test icin. */
 uint8_t rez_sahibi(uint8_t katman, dugum_t d);
 
@@ -73,5 +80,12 @@ void    rez_konum_yaz(uint8_t robot, dugum_t konum);
 dugum_t rez_konum(uint8_t robot);
 uint8_t rez_bekledigi(uint8_t robot);
 void    rez_bekleme_sil(uint8_t robot);
+
+/* F6: robot arizali (hareket etmez) mi; robot yalnizca kendi kaydini yazar. */
+void    rez_hareketsiz_yaz(uint8_t robot, uint8_t evet);
+uint8_t rez_hareketsiz(uint8_t robot);
+
+/* F6: hareketsiz baska robotlarin hucreleri: engel[d] = 1, digerleri 0. */
+void rez_hareketsiz_engeller(uint8_t robot, uint8_t katman, uint8_t engel[HRT_DUGUM_SAYISI]);
 
 #endif /* REZERVASYON_H */

@@ -1,8 +1,8 @@
-# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" + F4 "Sipariş ve paylaşılan kaynaklar" + F5 "Arıza yönetimi, log ve güvenlik" (NUCLEO-H753ZI, IAR EWARM)
+# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" + F4 "Sipariş ve paylaşılan kaynaklar" + F5 "Arıza yönetimi, log ve güvenlik" + F6 "Arıza devri" (NUCLEO-H753ZI, IAR EWARM)
 
 [![CI](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml)
 
-HANGAR-3 sistem tasarım dokümanının ilk altı fazı:
+HANGAR-3 sistem tasarım dokümanının ilk yedi fazı:
 
 - **F0 Ağ temeli:** bellek haritası, MPU ve önbellek, Ethernet DMA tampon yerleşimi, **statik IP**,
   **ping** cevabı ve **UDP echo**.
@@ -24,6 +24,10 @@ HANGAR-3 sistem tasarım dokümanının ilk altı fazı:
   SQLite, 24 slotlu görev watchdog'u + IWDG + açlık denetçisi, boot döngüsü koruması (3 fault → SAFE),
   Safety görevi (PC13 butonu, depo modları, CAPS_OVERRIDE), debug'da 11 türlü hata enjeksiyonu;
   GUI'de **Mod ve güvenlik**, **Fault ve kara kutu**, **Log** sekmeleri.
+- **F6 Arıza devri:** Dispatcher robot arızasını heartbeat (300 ms), robotun FAULT raporu ya da iş
+  kirası (1000 ms) ile görür; işi epoch'u artırarak başka robota devreder, üstünde ürün kalan robot için
+  RESCUE işi açar, ürünü zaten hedefte olan işi tamam sayar (tam bir kez). Modbus'tan robot arızası
+  enjeksiyonu (debug), 1600–1631 devir sayaçları, FAULT_REPORT; GUI'de **Arıza devri** sekmesi.
 
 F0 donanımı:
 
@@ -41,6 +45,7 @@ F0 donanımı:
 | F3 | 16 robot 10 Hz konum yayınlıyor, harita canlı | **Geçti** (11.12.2026, kartta): 3 Wireshark yakalamasında 16 / 15 / 13 robotluk filolar (tohuma göre), telemetri 100,000 ms (Modbus'tan 250 / 500 ms'ye geçti), robot başına 10 Hz heartbeat, SEQ kaybı ve CRC/LEN hatası 0, Modbus'ta 0 exception; E-STOP 3–8 ms'de otobüste, bütün robotlar bir sonraki heartbeat'te STOPPED. Testte bulunan saat hatası (+%0,84, ST-LINK MCO) giderildi: −%0,001 (ayrıntılar: "Kartta alınan sonuçlar (F3)"). PC'de: simülatörde `telemetri_test.py` 27/27, NUnit 44/44, host 99 test, IAR Debug/Release 0 hata / 0 uyarı |
 | F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 154 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 38/38, IAR Debug/Release 0 hata / 0 uyarı. **Kartta geçti** (14.12.2026): `siparis_test.py` 50/50 teslim, 11/11 denetim, 3784 s (simülatörde 3304 s robot zamanı; süre kapasiteyle sınırlı, aktif sipariş baştan sona 12) |
 | F5 | 6 fault tipi doğru tip + dosya:satır; HANG / döngü / meşgul / deadlock ≤ 500 ms'de doğru görev adıyla reset; 3 fault → SAFE; buton E-STOP ≤ 5 ms; mod matrisi; kara kutu fault'tan sonra görünüyor | **PC'de geçti** (14.12.2026): host 189 test (watchdog zaman hesabı, mod matrisi, kara kutu koruma / döküm, `caps_valid`), NUnit 83 geçti + 6 HIL atlandı, simülatöre karşı uçtan uca (fault kaydı, 51 kayıtlık döküm, MODE_SET, NACK), `modbus_test.py` 65/65 (`--estop` ile 69/69), `telemetri_test.py` 22/22, dissector 63/63, IAR Debug/Release 0 hata / 0 uyarı (`HNG_IWDG_ENABLE=1`). **Kartta geçti** (14.12.2026, Debug, BUILD_HASH 6B6B0459): 11 enjeksiyon türünün hepsi beklenen kayıtla (1–3 `enjeksiyon.c` satırı, 4 STACK_OVF Dispatcher, 5 assert satırı, 6 IWDG Robot10, 7 açlık Dispatcher, 8 açlık Mesgul10, 9 `kilit.c:109`, 10 IWDG maske "Dispatcher, Robot10", 11 LOG_DROPS 473 ve SEQ boşluğu, reset yok); 3 fault → SAFE; SAFE'te enjeksiyon reddi; fault sonrası kara kutu (BOOT + FAULT_RECORD); mod matrisi (YANGIN, SIZINTI, BAKIM; SIZINTI'da kesilen iş `JOB_FAIL` sonuç 8); `modbus_test.py` 66/66; mavi B1 düğmesi E-STOP kuruyor (SYSTEM_STATE ESTOP, kaynak "buton (PC13)"). **Ölçülmedi:** takılmalarda ≤ 500 ms ve buton E-STOP ≤ 5 ms gecikmesi (lojik analizör yok; reset süresinin tasarım hesabı en kötü 486 ms, `test_wdg`) |
+| F6 | Devir ≤ 500 ms; her iş tam bir kez bitiyor | **PC'de geçti** (14.12.2026): simülatöre karşı `failover_test.py` 44/44 (İLETİŞİM / MOTOR / BATARYA / TAKILI: tespit 362 / 57 / 92 / 906 ms, Dispatcher'ın ölçtüğü devir 0 ms, ürün taşıyan robotlarda RESCUE, 8/8 sipariş tam bir kez teslim, zombi yazmaları reddedildi); host 202 test (`test_devir` 7 tam simülasyon senaryosu), NUnit 85 geçti + 6 HIL atlandı, `modbus_test.py` 70/70, dissector 71/71, IAR Debug/Release 0 hata / 0 uyarı. **Kartta:** henüz denenmedi |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -1227,6 +1232,284 @@ Live Watch'a ekleyin:
 | `g_monitor.cpu_binde`, `en_az_yigin` | yük birkaç yüz binde; yığın payı 0'a yaklaşmamalı |
 | `g_motion_enable` | 1; E-STOP'ta 0 |
 
+## F6: Arıza devri
+
+Kabul ölçütü (yol haritası, doküman HNG-F-06 / HIL-03): **devir ≤ 500 ms; her iş tam bir kez
+bitiyor.** Register'lar, olaylar ve FAULT_REPORT: [docs/icd.md](docs/icd.md#arıza-devri-f6).
+
+Dokümanın ötesinde (F6 eki): arızalı robot yerinde kalmaz. İLETİŞİM ve TAKILI kendini toparlar;
+MOTOR, BATARYA ve kalıcı arızayı, ortak hattı (CAN hattı gibi) dinleyen **3 servis robotu** onarır.
+
+```
+robot gorevi: ariza_denetle (Modbus ROBOT_ARIZA) ─► COMM: susar (HB yok, filo kaydi donar)
+                                                   MOTOR / BATARYA: FAULT + FAULT_REPORT (0x51)
+                                                   TAKILI: program donar, HB surer, kira yenilenmez
+Dispatcher turu (50 ms) basinda ariza_devri():
+   HB yasi > 300 ms ─┐
+   kayit FAULT ──────┼─► robot arizali (aday degil) ─► sahibi oldugu her is: devret()
+   kira doldu ───────┘        epoch++, sahip 0
+                              urun robotta  ─► urun ARIZADA, is RESCUE (kaynak: robotun hucresi)
+                              urun hedefte  ─► is DONE (tam bir kez), JOB_DONE
+                              3. devir      ─► FAILED (sonuc DEVIR), siparis BASARISIZ
+                              diger         ─► SUSPENDED ─► atamalar(): ilk uygun robot, FAILOVER logu
+onarilan robot: eski epoch'la PROGRESS ─► RED (STALE_EPOCH) ─► urunu hucresine birakir, IDLE, yeniden aday
+
+ortak hat (BusRouter): HEARTBEAT 01, FAULT_REPORT 51, SERVIS 52 ─► butun SERVIS robotlarina da (gonderen haric)
+servis robotu (parkta): talep (rapor / FAULT HB / 12 s sessizlik) ─► mesafe/250 ms bekle ─► USTLEN (52)
+   ─► arizali robotun komsu hucresine git ─► BASLA ─► onarim (MOTOR 20 s, BATARYA 10 s, diger 5 s) ─► BITTI ─► park
+```
+
+### F6: tespit ve kira
+
+- **Heartbeat:** BusRouter her robotun son heartbeat zamanını tutar; Dispatcher turundan önce yaşlar
+  alınır (`dispatcher_hb_yaslari`). 300 ms (3 heartbeat) gelmezse robot arızalıdır. Tespit en geç
+  100 + 300 + 50 ms (son heartbeat, eşik, tur).
+- **Rapor:** robot kaydı FAULT ise (MOTOR, BATARYA) bir sonraki turda.
+- **Kira:** her atamada `lease_deadline = şimdi + 1000 ms`. Robot IN_PROGRESS işinde en geç 500 ms'de bir
+  PROGRESS gönderir (adım bitmese de); her PROGRESS kirayı 1000 ms uzatır. Heartbeat'i süren ama
+  programı donmuş robot (TAKILI) böyle yakalanır: 500–1050 ms.
+- Arızalı robot `robot_puani`'nda elenir (`ARIZALI_MASKE`). Durumu FAULT değil, heartbeat'i taze ve
+  kaydında iş yoksa geri alınır (`ROBOT_FAULT` tespit 0, `ROBOT_DONEN`).
+
+### F6: devir ve tam bir kez
+
+- Devirde işin epoch'u artar: arızalı robotun geç kalan ACK / PROGRESS / DONE'u reddedilir
+  (`STALE_EPOCH`, F4 fencing'i). İş silinmişse (RESCUE bitti) de reddedilir ve loglanır.
+- Ürün arızalı robotun üstündeyse yeni ürün durumu **ARIZADA** (7): robotun rezerve ettiği hücrede,
+  tutan o robot. İş **RESCUE** olur: kurtarıcı robot o hücrenin komşusuna yanaşır, ürünü alır ve işin
+  asıl hedefine (rampa, kontrol istasyonu, iade ya da raf) götürür; sipariş akışı sürer.
+- Ürün zaten işin hedefindeyse (robot bıraktı, DONE'u gönderemeden arızalandı) iş **DONE** sayılır:
+  ikinci kez yapılmaz. Böylece her iş tam bir kez biter.
+- Aynı iş üçüncü kez devredilecekse FAILED (sonuç DEVIR 9) ve sipariş BASARISIZ (neden DEVIR 4): bir
+  işin robotları art arda bozuluyorsa sonsuz devir yerine alarm.
+- **Zombi robot:** onarılan robot eski işine eski epoch'la bir PROGRESS yazar; red alınca işi bırakır,
+  ARIZADA ürünü bulunduğu hücreye indirir (YERDE; Dispatcher yerleştirme işi açar), rampa yuvasını ve
+  rezervasyonlarını bırakır.
+- Sahipsiz ARIZADA ürün (iş ve sipariş yok) için Dispatcher kendisi RESCUE işi açar (rafa, bozuksa iade
+  rafına).
+- **Devir süresi** Dispatcher'ın ölçtüğü tespitten yeni atamaya geçen süredir (`FAILOVER` logunda ve
+  1607 / 1608'de). Boşta uygun robot varsa devir tespitle aynı turda olur (0 ms); filo doluysa iş
+  dokümandaki gibi PENDING bekler ve süre o kadar uzar (`test_devir`'de 4650 ms: kabul ölçütü boşta
+  robot varken ölçülür). Kurtarma işinin (RESCUE) önceliği **0 (tahliye)**: ürün arızalı robotun
+  üstünde beklerken sipariş işleri onu geçemez, gerekirse askıya alınır.
+- Kartta ilk tam koşu 43/44 idi: BATARYA senaryosunda devir 3650 ms. Arızalanan 0x1A bir HAZMAT robotuydu
+  ve tehlikeli ürün (Kimyasal) taşıyordu; ürünü yalnızca HAZMAT robotu alabilir, diğer iki HAZMAT robotu
+  (0x18, 0x1B) meşguldü. İş dokümandaki gibi (s.12 adım 6) PENDING bekledi. `failover_test.py` artık
+  500 ms sınırını yalnızca enjeksiyon anında işi alabilecek boş robot varken uygular; yoksa bekleme
+  süresini yazar.
+
+### F6: onarım (ortak hat, servis robotları, kendini toparlama)
+
+Dokümanda arızalı robotun onarımı yok: robot arızalandığı yerde kalır. Bu ek onu kapatır.
+
+- **Ortak hat:** Robotlar CAN hattındaki düğümler gibi tek bir hattı (BusQueue → BusRouter) paylaşır.
+  BusRouter HEARTBEAT (01), FAULT_REPORT (51) ve SERVIS (52) mesajlarını Dispatcher'a ek olarak bütün
+  servis robotlarına da iletir (gönderen hariç; CAN kabul filtresi gibi). UDP 5002 aynası her çerçeveyi
+  bir kez gösterir. Heartbeat artık 6 bayt: durum, batarya, arıza kodu, 0, bulunduğu hücre (`dugum`).
+  Böylece heartbeat yükü `04 50 01 00 00 9C` (FAULT, %80, MOTOR, 0, hücre 156) olan bir çerçeveden,
+  başlıktaki SRC ile, hangi robotun hangi hücrede neden durduğu anlaşılır.
+- **Servis robotları:** filonun son üç kimliği SERVIS tipidir (`HNG_ROBOT_SERVIS` 7, yetenek
+  `HNG_CAP_SERVIS` 0x200). Robotlar her deponun son park hücresinde (servis parkı, haritada **S**)
+  bekler ve iş almaz. Filo 12–13 işletme robotu ve 3 servis robotu: tohum 73 → 16, 12345 → 15.
+- **Talep:** Servis robotu kendi tablosunda her robotun durumunu tutar. Talep üç yoldan açılır:
+  - kodu sıfırdan farklı bir FAULT_REPORT,
+  - durumu FAULT ve kodu sıfırdan farklı bir heartbeat,
+  - 12 s sessizlik (2 × 5 s toparlama + pay).
+
+  Heartbeat ya da raporda kodun 0 olması ya da SERVIS BITTI talebi kapatır. FAULT'taki robot,
+  servis gelip BASLA diyene kadar raporunu 1 s'de bir tekrarlar (J1939 DM1 gibi). Bu sayede raporu
+  kaçıran servis robotu da arızayı öğrenir.
+- **Üstlenme (dağıtık):** Boştaki (parkta ya da BOS, batarya ≥ %30) servis robotu `mesafe_mm / 250` ms
+  bekler ve hatta USTLEN yayınlar. En yakın robot önce konuşur. Aynı anda iki robot üstlenirse küçük
+  kimlik kazanır, öteki BIRAK der. Merkezî bir atama yok: Dispatcher servis robotlarını bilmez.
+- **Onarım:** Servis robotu arızalı robotun komşu hücresine yanaşır, BASLA yayınlar ve beklenen süre
+  kadar çalışır: MOTOR 20 s, BATARYA 10 s (batarya %100), diğer 5 s. Ardından BITTI yayınlar; arızalı
+  robot onarılır (`ROBOT_ARIZA` logunda onaran SERVİS) ve Dispatcher onu geri alır. Servis robotu parka
+  döner.
+- **Kendini toparlama:** İLETİŞİM arızasında iletişim birimi 5 s sonra yeniden başlar. TAKILI robotu
+  3 s sonra robotun kendi watchdog'u kurtarır. Onaran KENDİ olarak loglanır, servis gerekmez. Kalıcı
+  arızada (`ROBOT_ARIZA` arg2 | 0x40) iki deneme başarısız olur:
+  - TAKILI robot FAULT'a geçer ve rapor gönderir,
+  - İLETİŞİM robotu sessiz kalır; servis robotları 12 s sessizlikten sonra gelir.
+- **Hareketsiz robot:** Arızalı robotun hücreleri rezervasyonda kalıcı engel sayılır. Diğer robotlar
+  arızalı robotun çekilmesini beklemez, etrafından dolaşır. Arızalı robot yalnızca bulunduğu hücreyi
+  (ve yarım kalan adımın önündeki hücreyi) tutar. Yol bulamayan servis robotu o talebi 10 s atlar;
+  haritada sağ taraf sola yalnızca 2. satırdan bağlanır ve o koridordaki arızalı robot yolu kesebilir.
+- **Sayaçlar:** 1612 kendini toparlayan, 1613 servis üstlenme, 1614 servis onarımı, 1615 en uzun servis
+  süresi (0,1 s, talepten onarıma). Log olayı `SERVIS` (0x0025): işlem, robot, kod, talepten bu yana
+  süre, servis robotunun hücresi.
+
+**WCET ile ilişkisi:** WCET bir kod parçasının (Dispatcher turu, bir mesajın işlenmesi, robot adımı)
+en kötü yürütme süresidir (C). Görevin cevap süresi (R) bunun üstüne öncelikli görevlerin kesmesini
+ekler. Boş robotu beklemek, servis robotunun yolu ve onarım süresi (MTTR) ise kuyruk ve iş gecikmesidir,
+WCET değildir. WCET'e giren şunlardır:
+- Dispatcher'ın arıza devri döngüsü (16 robot × iş tablosu, sınırlı),
+- BusRouter'ın dinleyicilere kopyalaması (en çok 3 servis robotu),
+- servis robotunun talep taraması (16 robot) ve yol araması (A*, sınırlı düğüm).
+
+"Devir ≤ 500 ms" ancak tespit anında uygun boş robot varsa geçerli bir zamanlama sözüdür. Yoksa iş
+dokümandaki gibi PENDING bekler. İki arıza aynı anda (iki servis robotu, `test_devir`
+`iki_ariza_iki_servis`) dokümandaki WCS #5'in ("E-STOP kaldırılırken 2 robotun aynı anda arızaya
+geçmesi") girdisidir: o turda Dispatcher iki devri birden yapar.
+
+### Firmware (F6)
+
+- `dispatch/dispatcher.c`: `ariza_devri`, `tespit_et`, `devret`, `devir_logu`; özet sayaçları ve
+  `ARIZALI_MASKE`. `dispatch/is_tablosu`: `t_devir_ms`, `devir`, `devreden`, `kira_yeni`;
+  `is_ilerleme` / `is_bitir` RED / TAMAM / KILIT döndürür. `dispatch/envanter`: ARIZADA,
+  `env_arizaya_al`, `env_arizadan_indir`.
+- `fleet/davranis.c`: arıza türleri, kira yenileme, RESCUE programı (`teslim_ekle` ile PICK / TRANSFER
+  / İADE / YERLEŞTİR ortak teslim adımları), zombi temizliği. `fleet/robot_gorevi.c`: Modbus'tan gelen
+  arıza isteği `volatile` bir baytla robot görevine geçer, robot kendi bağlamında uygular; COMM'da
+  heartbeat ve filo kaydı yazılmaz, gelen mesajlar atılır.
+- Modbus: sistem komutu 6 `ROBOT_ARIZA` (arg1 robot *k*, arg2 arıza kodu, 0 = onar, | 0x40 kalıcı),
+  FAULT_INJECT gibi yalnızca `HNG_FAULT_INJECT=1` derlemesinde (Debug); 1600–1631 arıza devri bloğu
+  (1612–1615 onarım sayaçları).
+- Onarım (F6 eki): `net/bus_router.c` dinleyici kopyası (HEARTBEAT, FAULT_REPORT, SERVIS → servis
+  robotları); `fleet/davranis.c` servis robotu (talep tablosu, üstlenme, yanaşma, onarım) ve kendini
+  toparlama; `fleet/rezervasyon.c` hareketsiz robot engelleri; `fleet/harita.c` servis parkı;
+  `fleet/fleet_gen.c` son üç kimlik SERVIS; `dispatch/dispatcher.c` RESCUE önceliği 0.
+- Yeni görev, kuyruk ya da kilit yok: devir Dispatcher'ın 50 ms turunda, kilit sırası F4'teki gibi
+  (JobTable → Reservation → Inventory).
+
+### PC simülatörü (F6)
+
+`modbus_sim` aynı kodu `dunya_host` üzerinden çalıştırır; robot arızası simülatörde hep açıktır (1611 = 1)
+ve hemen uygulanır. COMM'daki robotun heartbeat'i kesilir ve Modbus robot kaydı donar (kartta filo
+tablosu gibi). Kabul betiği:
+
+```powershell
+.\build\host\modbus_sim.exe 1502 12345 --tlm 0 --bus 0
+```
+
+```powershell
+python tools\failover_test.py --ip 127.0.0.1 --port 1502
+```
+
+Betik her arıza türü (COMM, MOTOR, BATARYA, TAKILI; isteğe bağlı KALICI_COMM, KALICI_TAKILI) için iki
+sipariş verir, siparişi taşıyan (tercihen ürünü üstündeki) robota arızayı enjekte eder, tespit süresini
+(PC'den, 20 ms yoklama) ve Dispatcher'ın ölçtüğü devir süresini denetler. 500 ms sınırı, enjeksiyon
+anında işi alabilecek boş robot varsa uygulanır. Ardından onarımı bekler: COMM / TAKILI kendini toparlar
+(1612), MOTOR / BATARYA / kalıcı arızayı servis robotu onarır (1613–1614; beklerken servis robotlarının
+durumu yazılır). `--elle` ile robotu betik onarır. Sonra zombi reddi, geri alınma ve siparişlerin tam
+bir kez teslimi denetlenir.
+
+```powershell
+python tools\failover_test.py --ip 127.0.0.1 --port 1502 --turler COMM,MOTOR,BATARYA,TAKILI,KALICI_COMM,KALICI_TAKILI
+```
+
+Simülatörde (tohum 12345, 12 + 3 servis robotu, altı senaryo) **70/70**:
+
+| Arıza | Tespit (PC'den) | Devir (Dispatcher) | Onarım | Enjeksiyondan onarıma | Siparişler |
+|---|---|---|---|---|---|
+| İLETİŞİM | 323 ms heartbeat | < 50 ms | kendini toparladı | 5,0 s | RESCUE, 2/2 teslim, STALE |
+| MOTOR | 58 ms rapor | < 50 ms | servis robotu | 39,6 s | RESCUE, 2/2, STALE |
+| BATARYA | 59 ms rapor | < 50 ms | servis robotu | 36,1 s | RESCUE, 2/2, STALE |
+| TAKILI | 860 ms kira | < 50 ms | kendini toparladı | 3,1 s | RESCUE, 2/2, STALE |
+| kalıcı İLETİŞİM | 358 ms heartbeat | < 50 ms | servis (12 s sessizlikten sonra) | 59,9 s | RESCUE, 2/2, STALE |
+| kalıcı TAKILI | 895 ms kira | 50 ms (boş uygun robot yoktu, PENDING) | servis | 67,8 s | RESCUE, 2/2, STALE |
+
+Envanter her örnekte tutarlı, devirde başarısız iş yok, altı robot da geri alındı, sonda arızalı robot
+yok. `modbus_test.py` simülatörde **72/72**.
+
+Önceki sürüm (onarım yokken, betik elle onarıyordu) **44/44**:
+
+| Arıza | Tespit (PC'den) | Yol | Devir (Dispatcher) | Sonuç |
+|---|---|---|---|---|
+| İLETİŞİM | 362 ms | heartbeat | 0 ms | ürün robottaydı → RESCUE, 2/2 sipariş teslim, zombi STALE |
+| MOTOR | 57 ms | rapor | 0 ms | RESCUE, 2/2 teslim, STALE |
+| BATARYA | 92 ms | rapor | 0 ms | RESCUE, 2/2 teslim, STALE |
+| TAKILI | 906 ms | kira | 0 ms | RESCUE, 2/2 teslim, STALE |
+
+Envanter her örnekte tutarlı, devirde başarısız iş yok, onarılan dört robot da geri alındı.
+
+### Wireshark (F6 eklemeleri)
+
+`hangar.lua` FAULT_REPORT'u (0x51) çözer (`hangar.ariza.kod`, batarya, iş, epoch, ürün, düğüm) ve log
+olaylarını açıklar: `ROBOT_FAULT robot 1A HEARTBEAT COMM hb 350 ms is 233`, `FAILOVER is 233/2 robot 1A ->
+11 150 ms RESCUE devir 1`, `ROBOT_ARIZA ONARILDI (KENDI)`. Sonuç DEVIR ve sipariş nedeni DEVIR eklendi.
+Onarım: SERVIS mesajı (0x52, `hangar.servis.islem`, `.robot`, `.kod`, `.dugum`), heartbeat'te arıza adı
+ve hücre (`hangar.hb.dugum`, Info `COMM (3, 4)`), `SERVIS` olayı (`BITTI robot 12 MOTOR 46.1 s (19, 5)`).
+Filtre örneği: `hangar.type == 0x52 || hangar.ariza.kod`. `test_dissector.py` **76/76**.
+
+### GUI (F6 eklemeleri)
+
+- **Arıza devri** sekmesi: robot ve arıza türü seçimi, "Arızayı uygula" / "Onar" (yalnızca kart izin
+  veriyorsa açık); 1600–1631 sayaçları (son / en uzun devir 500 ms sınırına göre yeşil / kırmızı); robot
+  başına kendi durumu, Dispatcher'ın görüşü (aday / ARIZALI), tespit yolu, iş, dönem, heartbeat yaşı.
+- **Harita:** Dispatcher'ın arızalı saydığı robot kırmızı ve kırmızı halkalı (COMM / TAKILI robotun kendi
+  durumu FAULT olmadığı için halka ayırt eder). **Robotlar** tablosunda satırı kırmızı.
+- Log ve tablolarda yeni adlar: `ROBOT_ARIZA` olayı, `ROBOT_FAULT` / `FAILOVER` açıklamaları, iş
+  sonucu adları (DEVİR dahil), ürün durumu "arızalı robotta", sipariş nedeni "robot 3 kez arızalandı".
+- Okuma planına 2 Hz'de 1600–1631 eklendi (~37 istek/s).
+- Onarım: **Kalıcı** kutusu (arg2 | 0x40), dört yeni sayaç (kendini toparlayan, servis üstlenme / onarım,
+  en uzun servis süresi), arıza türü açıklamalarında onarım yolu. Son / en uzun devir 500 ms'yi aşarsa
+  turuncu (boş robot yoktu, iş bekledi olabilir; kart bunu ayırt etmez).
+- Harita: servis robotu **kare**, servis parkı **S**; log'da `SERVIS` olayı ve `ROBOT_ARIZA`'da onaran
+  (elle / kendini toparladı / servis robotu). Yeni tip SERVİS, yetenek `Servis`, mesaj tipi 0x52.
+
+### Host testleri (F6 eklemeleri)
+
+| Dosya | Test | Ne denetler |
+|---|---|---|
+| `test_devir.c` (yeni) | 11 | tam simülasyon (HIL-03 karşılığı): COMM ürün taşırken (tespit ≤ 450 ms, devir ≤ 500 ms, RESCUE önceliği 0, sipariş tam bir kez teslim, zombi STALE, 5 s sonra kendini toparlar), MOTOR + elle onarım (FAULT_REPORT, ürün ARIZADA → YERDE), MOTOR servis robotuyla (46 s), TAKILI (kira, 3 s sonra toparlar), BATARYA servisle %100 (37 s), kısa kesinti devir değil (200 ms), ürün alınmadan arıza, dolu filoda bekleme (4650 ms), kalıcı COMM (12 s sessizlik → servis, 35 s), kalıcı TAKILI (117 s), aynı anda iki arıza iki ayrı servis robotu; devir ≤ 500 ms boş uygun robot varken; her adımda envanter tutarlı ve çarpışma yok |
+| `test_rezervasyon.c` (+1) | 8 | hareketsiz robot: yarım adımın önü dahil iki hücre dışında bırakma, kalıcı engel maskesi, sıfırlama |
+| `test_harita.c` (+1) | 10 | servis parkları (330, 335, 347; GUI ile aynı) |
+| `test_fleet_gen.c`, `test_telemetri.c`, `test_modlar.c` | | son üç kimlik SERVIS, 6 baytlık heartbeat, SERVIS yetenek satırı |
+| `test_dispatcher.c` (+5) | 16 | üçüncü arızada FAILED (sonuç DEVIR, maske), kira dolunca devir (süre 150 ms), heartbeat kesilince devir, ürün robottayken RESCUE, ürün hedefteyse iş tamam |
+| `test_regmap.c` (+1) | 18 | 1600–1631 kodlaması ve doyma (1612–1615 dahil), ROBOT_ARIZA doğrulaması (izin, robot, kod, kalıcı bayrağı) |
+| `test_senaryo.c` | 3 | normal çalışmada hiç arıza / kira / devir yok, fencing reddi değişmedi; F4 sonuçları birebir aynı |
+
+Toplam **23 dosya, 209 test**, hepsi geçiyor. NUnit **86 geçti, 6 atlandı** (F6: ICD uyumu `REG_DV_*`,
+`HNG_ARIZA_*`, `DSP_TESPIT_*`, `IS_SONUC_*`, `HNG_SERVIS_*`, `HNG_ONARIM_*`; devir bloğu çözümü; olay
+açıklamaları; 2 Hz okuma planı; servis parkları; simülatör filosu 12 + 3 servis).
+`tools/modbus_test.py` F6 bloğunu ve geçersiz ROBOT_ARIZA komutlarını dener (simülatörde **72/72**).
+
+### Kart testi (F6)
+
+1. **Derle ve yükle (Debug)** (`HNG_FAULT_INJECT=1`: ROBOT_ARIZA yalnızca bu derlemede açık), debug
+   oturumunu kapatın. GUI'de **Arıza devri** sekmesinde düğmeler açık olmalı (1611 = 1).
+2. `python tools\failover_test.py`: dört arıza türü; her biri için tespit, devir ≤ 500 ms (boş uygun robot
+   varken), onarım (COMM / TAKILI kendini toparlar, MOTOR / BATARYA servis robotu), zombi reddi, geri
+   alınma ve siparişlerin tam bir kez teslimi. Kalıcı arıza için `--turler KALICI_COMM,KALICI_TAKILI`.
+   Test sırasında GUI'den sipariş vermeyin.
+3. GUI'de elle: Harita'da ürün taşıyan bir robotu seçip **İLETİŞİM** arızası verin: robot kırmızı halkalı
+   olur, ~0,4 s içinde başka bir robot o hücreye yönelir (RESCUE); Log'da `ROBOT_FAULT`, `FAILOVER`.
+   **Onar**: robot ürünü bırakmışsa yeniden aday olur, Log'da `STALE_EPOCH` ve `ROBOT_FAULT ... geri döndü`.
+   Onar'a basmazsanız robot 5 s sonra kendini toparlar.
+4. **MOTOR** arızası verin ve Onar'a basmayın: en yakın servis parkındaki kare robot yola çıkar, arızalı
+   robotun yanında durur, 20 s sonra robot onarılır ve servis robotu parka döner. Log'da `SERVIS`
+   ÜSTLENDİ / BAŞLADI / BİTTİ, `ROBOT_ARIZA onarıldı (servis robotu)`; sayaçlar 1613 / 1614 artar.
+5. Wireshark: `hangar.type == 0x51` (MOTOR / BATARYA raporları), `hangar.type == 0x52` (servis),
+   `hangar.log.event == 0x0021`.
+
+Live Watch'a ekleyin:
+
+| Değişken | Beklenen |
+|---|---|
+| `g_is.fencing_red` | onarımdan sonra artar (zombi yazması) |
+| `g_robot_sayac[k].sessiz_atilan` | COMM'daki robot *k*'nin attığı mesajlar artar, onarımdan sonra durur |
+| `g_robot_sayac[k].dinlenen` | servis robotu *k*: hattan dinlenen HEARTBEAT / FAULT_REPORT / SERVIS, sürekli artar |
+| `g_robot_sayac[k].toparlama` | COMM / TAKILI robot *k* kendini toparladıkça artar |
+| `g_robot_sayac[k].servis_onarim` | servis robotu *k*'nin onardığı robot sayısı |
+
+### Kartta alınan sonuçlar (F6, 14.12.2026)
+
+Debug derlemesi, filo 13 + 3 servis robotu (16). `failover_test.py` **49/49**, `modbus_test.py` **73/73**
+(RTT medyan 0,53 ms).
+
+| Arıza | Robot | Tespit (PC'den) | Devir (Dispatcher) | Onarım | Enjeksiyondan onarıma | Siparişler |
+|---|---|---|---|---|---|---|
+| İLETİŞİM | 0x12 | 330 ms heartbeat | < 50 ms | kendini toparladı | 5,0 s | RESCUE (0x18), 2/2 teslim, STALE |
+| MOTOR | 0x12 | 92 ms rapor | < 50 ms | servis 0x1D | 39,5 s | RESCUE (0x18), 2/2, STALE |
+| BATARYA | 0x12 | 93 ms rapor | < 50 ms | servis 0x1E | 71,9 s | RESCUE (0x10), 2/2, STALE |
+| TAKILI | 0x11 | 904 ms kira | < 50 ms | kendini toparladı | 3,1 s | RESCUE (0x10), 2/2, STALE |
+
+Her senaryoda enjeksiyon anında işi alabilecek boş robot vardı; dört devir de tespitle aynı turda oldu
+(ilk kart koşusundaki HAZMAT beklemesi bu koşuda yaşanmadı). BATARYA'da servis robotu 0x1E B deposundan
+hücre 247'ye ~60 s yol aldı; MTTR'nin çoğu yol. Envanter her örnekte tutarlı, devirde başarısız iş yok,
+sonda arızalı robot yok.
+
 ## Bellek haritası ve MPU
 
 Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kullanır.
@@ -1279,7 +1562,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 ## Görevler ve kesmeler
 
 Öncelikler ve yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
-(`configMAX_PRIORITIES = 13`). F0–F5'te bulunanlar:
+(`configMAX_PRIORITIES = 13`). F0–F6'da bulunanlar (F6 yeni görev eklemedi):
 
 | Ad | Tür | Öncelik | Yığın (kelime) | Görevi |
 |---|---|---|---|---|

@@ -15,6 +15,13 @@
  * yazilir. Askidaki is beklemedeki is gibi yeniden atanir. Urunu almis
  * robot istegi is_askiya_reddet ile geri cevirir.
  *
+ * F6 ariza devri (lease, checkpoint, epoch fencing): robot isi surdukce
+ * her 500 ms'de bir PROGRESS ile is_ilerleme cagirir (kira yenileme);
+ * Dispatcher her yenilemede kirayi 1 s uzatir. Kirasi dolan ya da robotu
+ * arizali bulunan is SUSPENDED olur (sahip yok, epoch artar); urun robottaysa
+ * RESCUE olarak yeniden atanir. Eski robotun sonraki her yazmasi (eski epoch)
+ * reddedilir ve STALE_EPOCH olarak loglanir.
+ *
  * Yazanlar:
  *  - Dispatcher: is_tablosu_kilitle() ile tablonun tamamina erisir
  *    (olusturma, atama, bitenleri toplama, siparis adimlari).
@@ -75,6 +82,13 @@
 #define IS_SONUC_MOD            8U      /* F5: depo modu / CAPS_OVERRIDE isi
                                          * kesti (YANGIN'da urun yere
                                          * birakildi); deneme sayilmaz     */
+#define IS_SONUC_DEVIR          9U      /* F6: isin robotu DSP_DEVIR_AZAMI
+                                         * kez arizalandi (Dispatcher)     */
+
+/* Robot yazmasinin sonucu (is_ilerleme) */
+#define IS_YAZ_RED              0U      /* is artik robotun degil (epoch)  */
+#define IS_YAZ_TAMAM            1U
+#define IS_YAZ_KILIT            2U      /* kilit alinamadi: sonra tekrar   */
 
 #define IS_YOK_ROBOT            0U
 
@@ -106,7 +120,12 @@ typedef struct
     uint32_t t_olusma_ms;
     uint32_t t_askiya_ms;   /* askiya alma isteginin zamani             */
     uint32_t t_gonderim_ms; /* son TASK_ASSIGN                          */
-    uint32_t lease_deadline_ms;     /* F6 */
+    uint32_t lease_deadline_ms;     /* F6: kiranin bitecegi an          */
+    uint32_t t_devir_ms;    /* F6: ariza tespiti (devir bekliyor)       */
+    uint8_t  devir;         /* F6: robotu arizalanan atama sayisi       */
+    uint8_t  devreden;      /* F6: arizali eski robot (0: devir yok)    */
+    uint8_t  kira_yeni;     /* F6: robot kirayi yeniledi (Dispatcher sifirlar) */
+    uint8_t  rsv2;
 } is_t;
 
 /* Siparis durumu (ORDER_STATUS) */
@@ -130,6 +149,7 @@ typedef struct
 #define SIP_NEDEN_STOK_YOK      1U
 #define SIP_NEDEN_ZAMAN_ASIMI   2U
 #define SIP_NEDEN_DENEME        3U      /* is tekrar tekrar basarisiz   */
+#define SIP_NEDEN_DEVIR         4U      /* F6: isin robotu 3 kez arizalandi */
 
 typedef struct
 {
@@ -178,9 +198,16 @@ uint32_t is_tablosu_kopyala(is_tablosu_t *hedef);
 
 /* ---- Robotlar: fencing denetimli yazmalar ---------------------------- */
 /* Dondururler: 1 yazildi, 0 reddedildi (epoch / sahip uyusmadi ya da
- * kilit alinamadi). */
+ * kilit alinamadi). Reddedilen yazma (is bulunamadi ya da epoch eski)
+ * fencing_red'i artirir ve STALE_EPOCH loglanir. */
 uint32_t is_kabul(uint16_t id, uint16_t epoch, uint8_t robot);
+
+/* PROGRESS: checkpoint (adim) yazar ve kirayi yeniler (F6).
+ * Dondurur: IS_YAZ_TAMAM, IS_YAZ_RED (is artik robotun degil: robot isi
+ * birakir) ya da IS_YAZ_KILIT (kilit alinamadi, isi birakma). */
 uint32_t is_ilerleme(uint16_t id, uint16_t epoch, uint8_t robot, uint16_t adim);
+
+/* TASK_DONE / TASK_FAIL. Dondurur: IS_YAZ_* (is_ilerleme gibi). */
 uint32_t is_bitir(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc);
 uint32_t is_reddet(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc);
 

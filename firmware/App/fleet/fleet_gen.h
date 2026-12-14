@@ -16,7 +16,8 @@
  * Gecersiz tip icin 0 doner. */
 uint16_t filo_tip_yetenekleri(uint8_t tip);
 
-/* Filoyu robotlar[0 .. adet-1]'e yazar ve adedi (12..16) dondurur.
+/* Filoyu robotlar[0 .. adet-1]'e yazar ve adedi (15..16) dondurur:
+ * 12-13 isletme robotu + HNG_SERVIS_ROBOT_SAYISI servis robotu (F6).
  * Kalan kayitlar sifirlanir. Kurallar (F4 haritasi, bkz. harita.h):
  *  - 3 TASIYICI; 2 YUKLEYICI (teslim yerinin iki yuvasinda); 1 KONTROL
  *    (kontrol istasyonunda); GEZGIN, AGIR, HAZMAT, SAYIM'dan birer tane,
@@ -24,7 +25,9 @@ uint16_t filo_tip_yetenekleri(uint8_t tip);
  *    AGIR, HAZMAT, SAYIM),
  *  - hareketli robotlar rastgele, birbirinden farkli koridor hucrelerinin
  *    merkezinde (z = 0), batarya %60-100; sabit robotlar %100,
- *  - depo bulunulan hucreden gelir, kimlikler 0x10'dan sirali, durum IDLE. */
+ *  - depo bulunulan hucreden gelir, kimlikler 0x10'dan sirali, durum IDLE,
+ *  - F6: son uc kimlik SERVIS, depo basina bir tane servis parkinda
+ *    (harita_servis_parki), batarya %100; is almaz. */
 uint8_t filo_uret(uint32_t tohum, robot_t robotlar[HNG_AZAMI_ROBOT]);
 
 #endif /* FLEET_GEN_H */

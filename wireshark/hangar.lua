@@ -15,6 +15,8 @@
 -- kayitlari 32 baytlik little-endian log_rec_t'dir (firmware/App/diag/
 -- log_kayit.h); her kaydin kendi CRC'si denetlenir, olay argumanlari
 -- katalogdaki bicimle aciklanir.
+-- F6: FAULT_REPORT (0x51), SERVIS (0x52), HEARTBEAT'te robotun hucresi ve
+-- ariza devri log olaylari (ROBOT_FAULT, FAILOVER, ROBOT_ARIZA, SERVIS).
 --
 -- Kurulum: Wireshark > Help > About > Folders > "Personal Lua Plugins"
 -- klasorune kopyalayin ve Analyze > Reload Lua Plugins (Ctrl+Shift+L).
@@ -37,6 +39,10 @@
 --   hangar.log.src == 0x1a       robot 0x1A'nin log kayitlari (POS)
 --   hangar.log.replay == 1       kara kutu dokumu
 --   hangar.log.crc.bad           CRC'si bozuk log kayitlari
+--   hangar.ariza.kod == 1        MOTOR arizasi bildiren FAULT_REPORT'lar (F6)
+--   hangar.log.event == 0x0021   FAILOVER (is devri) log kayitlari
+--   hangar.servis.islem == 3     servis robotunun bitirdigi onarimlar (F6)
+--   hangar.servis.robot == 0x12  robot 0x12 icin servis mesajlari
 --
 -- Lua 5.2 (Wireshark 4.2 ve oncesi) ve 5.4 (Wireshark 4.4+) ile calisir:
 -- bit islemleri icin varsa "bit" / "bit32" kutuphanesi, yoksa 5.3+'in kendi
@@ -91,7 +97,7 @@ local TIP = {
     [0x11] = "ORDER_STATUS", [0x20] = "TASK_ASSIGN", [0x21] = "TASK_ACK",
     [0x22] = "TASK_DONE", [0x23] = "PROGRESS", [0x30] = "MOVE_PKG",
     [0x40] = "MODE_SET", [0x41] = "CAPS_OVERRIDE", [0x50] = "HAZARD_REPORT",
-    [0x51] = "FAULT_REPORT", [0x60] = "INVENTORY", [0x7F] = "ESTOP",
+    [0x51] = "FAULT_REPORT", [0x52] = "SERVIS", [0x60] = "INVENTORY", [0x7F] = "ESTOP",
     [0x80] = "ACK", [0x90] = "LOG_RECORD", [0xF0] = "STATS",
 }
 
@@ -112,7 +118,7 @@ local IS_TUR = { [1] = "PICK", [2] = "INSPECT", [3] = "TRANSFER", [4] = "LOAD", 
 local ONCELIK = { [0] = "TAHLIYE", [1] = "HAZMAT", [2] = "NORMAL", [3] = "SAYIM" }
 local IS_SONUC = { [0] = "TAMAM", [1] = "HASARLI", [2] = "YOL_YOK", [3] = "URUN_YOK",
                    [4] = "KAYNAK_YOK", [5] = "MESGUL", [6] = "YETENEK", [7] = "ASKIYA",
-                   [8] = "MOD" }
+                   [8] = "MOD", [9] = "DEVIR" }
 local KABUL = { [0] = "RED", [1] = "KABUL" }
 local ISLEM = { [1] = "GIT", [2] = "Z", [3] = "BEKLE", [4] = "AL", [5] = "BIRAK", [6] = "KONTROL",
                 [7] = "SEVK", [8] = "SARJ", [9] = "KALK", [10] = "IN" }
@@ -123,7 +129,7 @@ local SIP_DURUM = { [0] = "BOS", [1] = "ALINDI", [2] = "STOK_BEKLIYOR", [3] = "H
                     [4] = "TESLIM_EDILDI", [5] = "BASARISIZ" }
 local SIP_ADIM = { [0] = "SEC", [1] = "PICK", [2] = "INSPECT", [3] = "TRANSFER", [4] = "LOAD",
                    [5] = "BITTI" }
-local SIP_NEDEN = { [0] = "YOK", [1] = "STOK_YOK", [2] = "ZAMAN_ASIMI", [3] = "DENEME" }
+local SIP_NEDEN = { [0] = "YOK", [1] = "STOK_YOK", [2] = "ZAMAN_ASIMI", [3] = "DENEME", [4] = "DEVIR" }
 local KARGO = { [0] = "YOK", [1] = "ARDA", [2] = "BASKA" }
 local SKU = { [0] = "Elektronik", [1] = "Gida", [2] = "Kimyasal", [3] = "Makine parcasi",
               [4] = "Tekstil", [5] = "Yedek parca" }
@@ -148,13 +154,19 @@ local OLAY = { [0x0001] = "BOOT", [0x0002] = "LINK_UP", [0x0003] = "LINK_DOWN",
                [0x000D] = "BLACKBOX_DUMP", [0x0010] = "ORDER_NEW", [0x0011] = "ORDER_DONE",
                [0x0012] = "JOB_ASSIGN", [0x0013] = "JOB_DONE", [0x0014] = "JOB_FAIL",
                [0x0015] = "PREEMPT", [0x0020] = "ROBOT_FAULT", [0x0021] = "FAILOVER",
-               [0x0022] = "STALE_EPOCH", [0x0023] = "POS", [0x0030] = "BUDGET_OVERRUN",
+               [0x0022] = "STALE_EPOCH", [0x0023] = "POS", [0x0024] = "ROBOT_ARIZA",
+               [0x0025] = "SERVIS", [0x0030] = "BUDGET_OVERRUN",
                [0x0031] = "LOCK_TIMEOUT", [0x0032] = "QUEUE_FULL", [0x0040] = "SEC_TAG_FAIL",
                [0x0041] = "SEC_REPLAY", [0x0042] = "NET_POLICED" }
 local FAULT_TIP = { [0] = "YOK", [1] = "HARD", [2] = "MEM", [3] = "BUS", [4] = "USAGE",
                     [5] = "ASSERT", [6] = "STACK_OVF", [7] = "IWDG" }
 local RESET = { [0] = "POR", [1] = "PIN", [2] = "IWDG", [3] = "SW", [4] = "FAULT" }
 local ESTOP_KAYNAK = { [0] = "YOK", [1] = "BUTON", [2] = "MODBUS" }
+-- F6 (proto/hangar_types.h HNG_ARIZA_*, dispatch/dispatcher.h DSP_TESPIT_*)
+local ARIZA = { [0] = "YOK", [1] = "MOTOR", [2] = "BATARYA", [3] = "COMM", [4] = "TAKILI" }
+local TESPIT = { [0] = "GERI_DONDU", [1] = "HEARTBEAT", [2] = "RAPOR", [3] = "KIRA" }
+local SERVIS_ISLEM = { [1] = "USTLEN", [2] = "BASLA", [3] = "BITTI", [4] = "BIRAK" }
+local ONARAN = { [0] = "ELLE", [1] = "KENDI", [2] = "SERVIS" }
 local ENJEKSIYON = { [1] = "NULL_YAZ", [2] = "SIFIRA_BOL", [3] = "NULL_FONK", [4] = "YIGIN",
                      [5] = "ASSERT", [6] = "HANG_ROBOT", [7] = "SONSUZ_DONGU", [8] = "MESGUL_DONGU",
                      [9] = "TERS_KILIT", [10] = "DEADLOCK", [11] = "LOG_SELI" }
@@ -214,10 +226,11 @@ f.r_ariza   = ProtoField.uint8("hangar.robot.ariza", "ariza kodu", base.DEC)
 f.r_is      = ProtoField.uint16("hangar.robot.is", "job_id", base.DEC)
 f.r_epoch   = ProtoField.uint16("hangar.robot.epoch", "job_epoch", base.DEC)
 
--- HEARTBEAT: durum, batarya, ariza, yedek
+-- HEARTBEAT: durum, batarya, ariza, yedek, dugum (F6, big-endian)
 f.hb_durum   = ProtoField.uint8("hangar.hb.durum", "durum", base.DEC, DURUM)
 f.hb_batarya = ProtoField.uint8("hangar.hb.batarya", "batarya (%)", base.DEC)
 f.hb_ariza   = ProtoField.uint8("hangar.hb.ariza", "ariza kodu", base.DEC)
+f.hb_dugum   = ProtoField.uint16("hangar.hb.dugum", "dugum", base.DEC)
 
 -- ESTOP: kapsam
 f.estop_kapsam = ProtoField.uint8("hangar.estop.kapsam", "kapsam", base.HEX, ESTOP_KAPSAM)
@@ -266,6 +279,17 @@ f.ack_kabul  = ProtoField.uint8("hangar.ack.kabul", "kabul", base.DEC, ACK_KABUL
 f.ack_robot  = ProtoField.uint8("hangar.ack.robot", "robot", base.HEX, DUGUM)
 f.ack_neden  = ProtoField.uint8("hangar.ack.neden", "neden", base.DEC, ACK_NEDEN)
 f.ack_maske  = ProtoField.uint16("hangar.ack.maske", "maske", base.HEX)
+
+-- F6 FAULT_REPORT: kod, batarya, is, epoch, urun, dugum (big-endian)
+f.ar_kod     = ProtoField.uint8("hangar.ariza.kod", "ariza kodu", base.DEC, ARIZA)
+f.ar_batarya = ProtoField.uint8("hangar.ariza.batarya", "batarya (%)", base.DEC)
+f.ar_dugum   = ProtoField.uint16("hangar.ariza.dugum", "dugum", base.DEC)
+
+-- F6 SERVIS: islem, robot, kod, yedek, servis robotunun dugumu (big-endian)
+f.sv_islem   = ProtoField.uint8("hangar.servis.islem", "islem", base.DEC, SERVIS_ISLEM)
+f.sv_robot   = ProtoField.uint8("hangar.servis.robot", "arizali robot", base.HEX, DUGUM)
+f.sv_kod     = ProtoField.uint8("hangar.servis.kod", "ariza kodu", base.DEC, ARIZA)
+f.sv_dugum   = ProtoField.uint16("hangar.servis.dugum", "servis robotunun dugumu", base.DEC)
 
 -- F5 LOG_RECORD: [bayrak][N][N x 32 bayt log_rec_t, little-endian]
 f.log_bayrak = ProtoField.uint8("hangar.log.bayrak", "bayrak", base.HEX)
@@ -337,7 +361,15 @@ local function heartbeat_coz(yuk, agac)
     agac:add(f.hb_durum, yuk(0, 1))
     agac:add(f.hb_batarya, yuk(1, 1))
     agac:add(f.hb_ariza, yuk(2, 1))
-    return string.format(", %s %%%d", DURUM[yuk(0, 1):uint()] or "?", yuk(1, 1):uint())
+    local s = string.format(", %s %%%d", DURUM[yuk(0, 1):uint()] or "?", yuk(1, 1):uint())
+    if yuk(2, 1):uint() ~= 0 then
+        s = s .. " " .. (ARIZA[yuk(2, 1):uint()] or tostring(yuk(2, 1):uint()))
+    end
+    if yuk:len() >= 6 then
+        agac:add(f.hb_dugum, yuk(4, 2)):append_text(" " .. hucre(yuk(4, 2):uint()))
+        s = s .. " " .. hucre(yuk(4, 2):uint())
+    end
+    return s
 end
 
 local function estop_coz(yuk, agac)
@@ -469,6 +501,28 @@ local function genel_ack_coz(yuk, agac)
                          ad(ACK_KABUL, yuk(1, 1):uint()), yuk(2, 1):uint(), m, yetenekler(m))
 end
 
+-- ---- F6
+
+local function ariza_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.ar_kod, 0, 1 }, { f.ar_batarya, 1, 1 }, { f.is_id, 2, 2 },
+                                      { f.is_epoch, 4, 2 }, { f.is_urun, 6, 2 },
+                                      { f.ar_dugum, 8, 2, "hucre" } }, 10) then
+        return ""
+    end
+    local kod = yuk(0, 1):uint()
+    return string.format(", %s is %d urun %d %s", kod == 0 and "ONARILDI" or ad(ARIZA, kod),
+                         yuk(2, 2):uint(), yuk(6, 2):uint(), hucre(yuk(8, 2):uint()))
+end
+
+local function servis_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.sv_islem, 0, 1 }, { f.sv_robot, 1, 1 }, { f.sv_kod, 2, 1 },
+                                      { f.sv_dugum, 4, 2, "hucre" } }, 6) then
+        return ""
+    end
+    return string.format(", %s robot %02X %s %s", ad(SERVIS_ISLEM, yuk(0, 1):uint()), yuk(1, 1):uint(),
+                         ad(ARIZA, yuk(2, 1):uint()), hucre(yuk(4, 2):uint()))
+end
+
 -- Olay argumanlari (docs/icd.md "Olay katalogu"), little-endian
 local function olay_aciklama(ev, a)
     local function u8(i) return a(i, 1):uint() end
@@ -507,6 +561,25 @@ local function olay_aciklama(ev, a)
         return string.format("is %d/%d robot %02X %s", u16(0), u16(2), u8(4), ad(IS_SONUC, u8(5)))
     elseif ev == 0x0015 then
         return string.format("is %d askiya, lehine %d, robot %02X", u16(0), u16(2), u8(4))
+    elseif ev == 0x0020 then
+        if u8(1) == 0 then
+            return string.format("robot %02X geri dondu", u8(0))
+        end
+        return string.format("robot %02X %s %s hb %d ms is %d", u8(0), ad(TESPIT, u8(1)), ad(ARIZA, u8(2)),
+                             u16(4), u16(6))
+    elseif ev == 0x0021 then
+        return string.format("is %d/%d robot %02X -> %02X %d ms %s devir %d", u16(0), u16(2), u8(4), u8(5),
+                             u16(6), ad(IS_TUR, u8(8)), u8(9))
+    elseif ev == 0x0024 then
+        if u8(0) == 0 then
+            return string.format("ONARILDI (%s) %s is %d/%d urun %d", ad(ONARAN, u8(8)), ad(DURUM, u8(1)),
+                                 u16(2), u16(4), u16(6))
+        end
+        return string.format("%s %s is %d/%d urun %d", ad(ARIZA, u8(0)), ad(DURUM, u8(1)), u16(2), u16(4),
+                             u16(6))
+    elseif ev == 0x0025 then
+        return string.format("%s robot %02X %s %.1f s %s", ad(SERVIS_ISLEM, u8(0)), u8(1), ad(ARIZA, u8(2)),
+                             u16(4) / 10, hucre(a(6, 2):le_uint()))
     elseif ev == 0x0022 then
         return string.format("is %d epoch %d robot %02X", u16(0), u16(2), u8(4))
     elseif ev == 0x0023 then
@@ -579,7 +652,8 @@ end
 local YUK_COZUCU = { [0x01] = heartbeat_coz, [0x02] = telemetri_coz, [0x7F] = estop_coz,
                      [0x20] = gorev_coz, [0x21] = ack_coz, [0x22] = done_coz, [0x23] = ilerleme_coz,
                      [0x30] = move_coz, [0x60] = envanter_coz, [0x11] = siparis_coz,
-                     [0x40] = mod_coz, [0x41] = caps_coz, [0x80] = genel_ack_coz, [0x90] = log_coz }
+                     [0x40] = mod_coz, [0x41] = caps_coz, [0x51] = ariza_coz, [0x52] = servis_coz, [0x80] = genel_ack_coz,
+                     [0x90] = log_coz }
 
 ---------------------------------------------------------------------------
 -- Ana cozucu

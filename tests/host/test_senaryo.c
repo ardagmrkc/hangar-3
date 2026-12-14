@@ -247,6 +247,7 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
     uint32_t kaynak_hatasi = 0U;
     uint32_t const askiya0 = g_is.askiya;           /* sayaclar kosular boyunca birikir */
     uint32_t const askiya_red0 = g_is.askiya_red;
+    uint32_t const fencing0 = g_is.fencing_red;
     dsp_ozet_t o;
 
     dunya_kur(&w, tohum);
@@ -360,6 +361,12 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
     TEST_ASSERT_EQUAL_UINT32(0U, g_kilit.sira_ihlali);
     TEST_ASSERT_EQUAL_UINT32(1U, env_tutarli());
     TEST_ASSERT_EQUAL_UINT32(o.siparis_teslim, o.teslim_arda + o.teslim_baska);
+    /* F6: arizasiz kosuda yanlis ariza tespiti ve devir yok, robot
+     * yazmalari hic eski epoch'la reddedilmez. */
+    TEST_ASSERT_EQUAL_UINT32(0U, o.robot_ariza);
+    TEST_ASSERT_EQUAL_UINT32(0U, o.kira_doldu);
+    TEST_ASSERT_EQUAL_UINT32(0U, o.devir);
+    TEST_ASSERT_EQUAL_UINT32(fencing0, g_is.fencing_red);
     *teslim = o.siparis_teslim;
     *basarisiz = o.siparis_basarisiz;
 }

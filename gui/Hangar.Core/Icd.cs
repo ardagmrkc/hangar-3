@@ -104,6 +104,29 @@ public static class Icd
     public const int GvEnjeksiyon = 15;
     public const int GvCapsOverride = 16;  // 16-31: robot k
 
+    // F6 ariza devri blogu 1600-1631 (regmap.h REG_DV_*)
+    public const int InDevirTaban = 1600;
+    public const int InDevirBoyu = 32;
+    public const int DvRobotAriza = 0;
+    public const int DvKiraDoldu = 1;
+    public const int DvDevir = 2;
+    public const int DvKurtarma = 3;
+    public const int DvDevirTamam = 4;
+    public const int DvDevirBasarisiz = 5;
+    public const int DvRobotDonen = 6;
+    public const int DvSonDevirMs = 7;
+    public const int DvEnUzunDevirMs = 8;
+    public const int DvArizaliMaske = 9;
+    public const int DvStale = 10;
+    public const int DvArizaIzinli = 11;
+    public const int DvKendiToparlama = 12;
+    public const int DvServisUstlenme = 13;
+    public const int DvServisOnarim = 14;
+    public const int DvEnUzunServisDs = 15;   // 0,1 s
+    public const int ArizaKalici = 0x40;      // ROBOT_ARIZA arg2 bayragi (HNG_ARIZA_KALICI)
+    public const int ServisRobotSayisi = 3;   // filonun son uc kimligi (robot.h)
+    public const int DvRobot = 16;         // 16-31: robot k, ust bayt tespit, alt bayt kod
+
     // Sonraki fazlarin bloklari (sifir okunur)
     public const int InTimingTable = 500;
     public const int InTimingTableBoyu = 60;

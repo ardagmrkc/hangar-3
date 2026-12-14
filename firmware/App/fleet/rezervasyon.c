@@ -17,6 +17,7 @@ static uint8_t sahip[REZ_KATMAN_SAYISI][HRT_DUGUM_SAYISI];
 static uint8_t bekledigi[HNG_AZAMI_ROBOT];
 static dugum_t hedefler[HNG_AZAMI_ROBOT];
 static dugum_t konumlar[HNG_AZAMI_ROBOT];
+static uint8_t hareketsiz[HNG_AZAMI_ROBOT];     /* F6: arizali robot */
 
 static uint32_t robot_indeksi(uint8_t robot, uint32_t *k)
 {
@@ -53,6 +54,7 @@ void rez_sifirla(void)
             bekledigi[k] = REZ_BOS;
             hedefler[k] = (dugum_t)HRT_YOK;
             konumlar[k] = (dugum_t)HRT_YOK;
+            hareketsiz[k] = 0U;
         }
         kilit_birak(KILIT_REZERVASYON);
     }
@@ -147,13 +149,18 @@ void rez_birak(uint8_t robot, uint8_t katman, dugum_t d)
 
 void rez_robotu_birak(uint8_t robot, uint8_t katman, dugum_t haric)
 {
+    rez_robotu_birak_iki(robot, katman, haric, (dugum_t)HRT_YOK);
+}
+
+void rez_robotu_birak_iki(uint8_t robot, uint8_t katman, dugum_t haric1, dugum_t haric2)
+{
     if ((katman < REZ_KATMAN_SAYISI) && (kilitle() != 0U))
     {
         uint32_t d;
 
         for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
         {
-            if ((sahip[katman][d] == robot) && (d != (uint32_t)haric))
+            if ((sahip[katman][d] == robot) && (d != (uint32_t)haric1) && (d != (uint32_t)haric2))
             {
                 sahip[katman][d] = REZ_BOS;
             }
@@ -184,6 +191,31 @@ void rez_engeller(uint8_t robot, uint8_t katman, uint8_t engel[HRT_DUGUM_SAYISI]
         else
         {
             (void)memset(engel, 0, HRT_DUGUM_SAYISI);
+        }
+    }
+}
+
+void rez_hareketsiz_engeller(uint8_t robot, uint8_t katman, uint8_t engel[HRT_DUGUM_SAYISI])
+{
+    if ((engel != NULL) && (katman < REZ_KATMAN_SAYISI))
+    {
+        uint32_t d;
+
+        (void)memset(engel, 0, HRT_DUGUM_SAYISI);
+        if (kilitle() != 0U)
+        {
+            for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
+            {
+                uint8_t const s = sahip[katman][d];
+                uint32_t k;
+
+                if ((s != REZ_BOS) && (s != robot) && (robot_indeksi(s, &k) != 0U) &&
+                    (hareketsiz[k] != 0U))
+                {
+                    engel[d] = 1U;
+                }
+            }
+            kilit_birak(KILIT_REZERVASYON);
         }
     }
 }
@@ -260,6 +292,28 @@ uint8_t rez_bekledigi(uint8_t robot)
         b = bekledigi[k];
     }
     return b;
+}
+
+void rez_hareketsiz_yaz(uint8_t robot, uint8_t evet)
+{
+    uint32_t k;
+
+    if (robot_indeksi(robot, &k) != 0U)
+    {
+        hareketsiz[k] = (evet != 0U) ? 1U : 0U;
+    }
+}
+
+uint8_t rez_hareketsiz(uint8_t robot)
+{
+    uint32_t k;
+    uint8_t h = 0U;
+
+    if (robot_indeksi(robot, &k) != 0U)
+    {
+        h = hareketsiz[k];
+    }
+    return h;
 }
 
 void rez_bekleme_sil(uint8_t robot)

@@ -65,6 +65,7 @@
 #include "fault.h"
 #include "surum.h"
 #include "enjeksiyon.h"
+#include "robot_gorevi.h"
 #include "monitor.h"
 #include "wdg.h"
 
@@ -169,6 +170,24 @@ static void f4_guncelle(void)
     ek.rez_engellenen = g_rez.engellenen;
     ek.komut_dusen = komut_dusen;
     ek.askiya = g_is.askiya;
+    ek.robot_ariza_izinli = ayarlar.robot_ariza_izinli;
+    ek.kendi_toparlama = 0U;
+    ek.servis_ustlenme = 0U;
+    ek.servis_onarim = 0U;
+    ek.en_uzun_servis_ms = 0U;
+    for (i = 0U; i < HNG_AZAMI_ROBOT; i++)
+    {
+        /* RobotTask'lar yazar; 32 bit okuma tek seferde (gosterim). */
+        robot_sayac_t const *const c = &g_robot_sayac[i];
+
+        ek.kendi_toparlama += c->toparlama;
+        ek.servis_ustlenme += c->servis_ustlenme;
+        ek.servis_onarim += c->servis_onarim;
+        if (c->en_uzun_servis_ms > ek.en_uzun_servis_ms)
+        {
+            ek.en_uzun_servis_ms = c->en_uzun_servis_ms;
+        }
+    }
 
     regmap_f4_kodla(&goruntu, &dsp_kopya, &is_kopya, urun_kopya, &env_kopya, &ek,
                     (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount()));
@@ -308,6 +327,13 @@ static void sys_komut_isle(void)
         break;
     case SYS_KOMUT_ENJEKSIYON:
         enjeksiyon_kur((uint8_t)ayarlar.sys_arg1);
+        break;
+    case SYS_KOMUT_ROBOT_ARIZA:
+        /* F6: robot bir sonraki 50 ms adiminda uygular (robot_gorevi.c) */
+        if (robot_ariza_iste((uint8_t)ayarlar.sys_arg1, (uint8_t)ayarlar.sys_arg2) == 0U)
+        {
+            son_sys_sonuc = SYS_SONUC_RED;
+        }
         break;
     default:
         son_sys_sonuc = SYS_SONUC_YOK;
@@ -652,6 +678,7 @@ void modbus_srv_init(const acilis_bilgisi_t *a)
      * hic calismaz, komut sessizce kabul edilip unutulurdu. Reddedilir
      * (exception 03, guvenlik blogunda ENJEKSIYON = 0). */
     ayarlar.enjeksiyon_izinli = (a->guvenli_mod == 0U) ? 1U : 0U;
+    ayarlar.robot_ariza_izinli = ayarlar.enjeksiyon_izinli;    /* F6 */
 #endif
     logger_ayar((uint8_t)ayarlar.log_seviyesi, ayarlar.log_akisi_acik);
     /* SESSION_ID: her acilista yeni (F7: nonce'un ilk 7 bayti buradan). */

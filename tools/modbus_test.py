@@ -35,6 +35,7 @@ FW_SURUMU = 0x0200
 IN_SISTEM_BOYU = 22
 IN_ROBOT_TABAN, ROBOT_BLOK = 100, 16
 IN_FAULT, IN_TIMING, IN_SECURE = 400, 500, 2000
+IN_DEVIR = 1600                     # F6 ariza devri blogu, 32 register
 IN_GUVENLIK = 440
 HR_SYS = 20                         # SYS_COMMAND, ARG1, ARG2
 SYS_KARA_KUTU, SYS_ESTOP_KALDIR, SYS_MOD, SYS_CAPS = 1, 2, 3, 4
@@ -55,8 +56,9 @@ SISTEM = {0: "INIT", 1: "RUN", 2: "ESTOP", 3: "SAFE"}
 RESET = {0: "POR", 1: "PIN", 2: "IWDG", 3: "SW", 4: "FAULT"}
 MOD = {0: "NORMAL", 1: "YANGIN", 2: "SIZINTI", 3: "BAKIM"}
 TIP = {0: "GEZGIN", 1: "TASIYICI", 2: "AGIR", 3: "HAZMAT", 4: "SAYIM",
-       5: "KONTROL", 6: "YUKLEYICI"}
-TIP_CAPS = {0: 0x0007, 1: 0x000B, 2: 0x0019, 3: 0x002F, 4: 0x0043, 5: 0x0082, 6: 0x0108}
+       5: "KONTROL", 6: "YUKLEYICI", 7: "SERVIS"}
+TIP_CAPS = {0: 0x0007, 1: 0x000B, 2: 0x0019, 3: 0x002F, 4: 0x0043, 5: 0x0082, 6: 0x0108,
+            7: 0x0201}      # F6: SERVIS = MOVE | SERVIS
 DURUM = {0: "IDLE", 1: "MOVING", 2: "WORKING", 3: "CHARGING", 4: "FAULT", 5: "STOPPED"}
 DEPO = "ABC"
 
@@ -495,6 +497,26 @@ def f5_testi(m, r):
     else:
         r.hata_bekle("FAULT_INJECT (release / simulator) -> 03", 3,
                      lambda: m.registerler_yaz(HR_SYS, [5, 1, 0]))
+
+    # F6: ariza devri blogu 1600-1631 ve ROBOT_ARIZA (6) dogrulamasi; gecerli
+    # ariza enjekte edilmez (tools/failover_test.py)
+    dv = m.input_oku(IN_DEVIR, 32)
+    print(f"    devir blogu: ariza {dv[0]}, devir {dv[2]}, en uzun {dv[8]} ms, maske {dv[9]:#06x}, "
+          f"ROBOT_ARIZA {'acik' if dv[11] else 'kapali'}")
+    print(f"    onarim: kendini toparlama {dv[12]}, servis ustlenme {dv[13]}, servis onarim {dv[14]}, "
+          f"en uzun servis {dv[15] / 10:.1f} s")
+    r.denetle("1600-1631 okunabiliyor, servis onarim <= ustlenme", dv[14] <= dv[13],
+              f"({dv[13]}, {dv[14]})")
+    r.hata_bekle("1631-1632 blok disi -> 02", 2, lambda: m.input_oku(IN_DEVIR + 31, 2))
+    r.hata_bekle("ROBOT_ARIZA robot 16 -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [6, 16, 3]))
+    r.hata_bekle("ROBOT_ARIZA kod 5 -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [6, 0, 5]))
+    r.hata_bekle("ROBOT_ARIZA kalici kod 5 -> 03", 3,
+                 lambda: m.registerler_yaz(HR_SYS, [6, 0, 0x45]))
+    r.hata_bekle("ROBOT_ARIZA kalici onarim (0x40) -> 03", 3,
+                 lambda: m.registerler_yaz(HR_SYS, [6, 0, 0x40]))
+    r.hata_bekle("sistem komutu 7 -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [7, 0, 0]))
+    if dv[11] == 0:
+        r.hata_bekle("ROBOT_ARIZA (release) -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [6, 0, 3]))
 
 
 def estop_testi(m, r):

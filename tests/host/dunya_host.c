@@ -44,10 +44,37 @@ static uint16_t etkin(dunya_t *w, uint8_t k)
     return etkin_yetenek_hesapla(&w->robotlar[k], w->depo_modu);
 }
 
+/* F6: robotlarin tipleri (dinleyici servis robotlari). */
+static void tipler_al(const dunya_t *w, uint8_t tipler[HNG_AZAMI_ROBOT])
+{
+    uint8_t k;
+
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        tipler[k] = (k < w->adet) ? w->robotlar[k].type : 0xFFU;
+    }
+}
+
+/* Mesaj robot k'ye (kartta inbox -> robot gorevi mesaj_isle). */
+static void robota_ver(dunya_t *w, uint8_t k, const bus_mesaj_t *m)
+{
+    if ((davranis_sessiz(&w->davranis[k]) == 0U) || (m->tip == HNG_TIP_SERVIS))
+    {
+        davranis_mesaj(&w->davranis[k], &w->robotlar[k], etkin(w, k), m);
+        if ((m->tip == HNG_TIP_SERVIS) && (davranis_sessiz(&w->davranis[k]) == 0U))
+        {
+            w->gorunen[k] = w->robotlar[k];     /* onarim kaydi hemen */
+        }
+    }
+}
+
 static void otobus(dunya_t *w, dunya_ayna_t ayna)
 {
     bus_mesaj_t m;
     uint32_t tur;
+    uint8_t tipler[HNG_AZAMI_ROBOT];
+
+    tipler_al(w, tipler);
 
     /* Robot mesaji yeni mesaj uretebilir (ACK); sinirli tur. */
     for (tur = 0U; (tur < 4096U) && (bus_host_al(&m) != 0U); tur++)
@@ -60,13 +87,22 @@ static void otobus(dunya_t *w, dunya_ayna_t ayna)
             ayna(&m);
         }
         w->aynalanan++;
-        if ((dst >= HNG_DUGUM_ROBOT_ILK) && (dst < (HNG_DUGUM_ROBOT_ILK + w->adet)))
         {
-            uint8_t const k = (uint8_t)(dst - HNG_DUGUM_ROBOT_ILK);
-            robot_t *r = &w->robotlar[k];
+            uint32_t alicilar = bus_dinleyenler(m.tip, m.kaynak, tipler, w->adet);
+            uint8_t k;
 
-            davranis_mesaj(&w->davranis[k], r, etkin(w, k), &m);
-            w->yonlenen++;
+            if ((dst >= HNG_DUGUM_ROBOT_ILK) && (dst < (HNG_DUGUM_ROBOT_ILK + w->adet)))
+            {
+                alicilar |= (uint32_t)1U << (dst - HNG_DUGUM_ROBOT_ILK);
+                w->yonlenen++;
+            }
+            for (k = 0U; k < w->adet; k++)
+            {
+                if (((alicilar >> k) & 1U) != 0U)
+                {
+                    robota_ver(w, k, &m);
+                }
+            }
         }
     }
 }
@@ -87,6 +123,19 @@ void dunya_kur(dunya_t *w, uint32_t tohum)
     for (k = 0U; k < w->adet; k++)
     {
         davranis_baslat(&w->davranis[k], &w->robotlar[k], tohum);
+        w->gorunen[k] = w->robotlar[k];
+    }
+}
+
+void dunya_ariza(dunya_t *w, uint8_t k, uint8_t kod)
+{
+    if ((w != NULL) && (k < w->adet))
+    {
+        davranis_ariza(&w->davranis[k], &w->robotlar[k], kod);
+        if (davranis_sessiz(&w->davranis[k]) == 0U)
+        {
+            w->gorunen[k] = w->robotlar[k];
+        }
     }
 }
 
@@ -94,13 +143,47 @@ void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna)
 {
     uint8_t k;
 
+    uint16_t hb[HNG_AZAMI_ROBOT];
+
     w->simdi_ms += KIN_ADIM_MS;
+    w->hb_sayac++;
+    (void)memset(hb, 0, sizeof(hb));
+    uint8_t tipler[HNG_AZAMI_ROBOT];
+
+    tipler_al(w, tipler);
     for (k = 0U; k < w->adet; k++)
     {
         davranis_adim(&w->davranis[k], &w->robotlar[k], etkin(w, k), izin, KIN_ADIM_MS);
+        if (davranis_sessiz(&w->davranis[k]) == 0U)
+        {
+            w->gorunen[k] = w->robotlar[k];     /* kartta filo_robot_yaz */
+            if ((w->hb_sayac & 1U) == 0U)
+            {
+                /* 100 ms heartbeat: Dispatcher yasi, dinleyen servis
+                 * robotlari mesaji (kartta BusRouter; aynaya burada
+                 * yazilmaz, modbus_sim kendisi yazar). */
+                bus_mesaj_t hb;
+                uint32_t const dinleyen = bus_dinleyenler(HNG_TIP_HEARTBEAT, w->robotlar[k].id,
+                                                          tipler, w->adet);
+                uint8_t j;
+
+                w->son_hb_ms[k] = w->simdi_ms;
+                bus_hb_hazirla(&hb, &w->robotlar[k], w->davranis[k].dugum, 0U);
+                for (j = 0U; j < w->adet; j++)
+                {
+                    if (((dinleyen >> j) & 1U) != 0U)
+                    {
+                        robota_ver(w, j, &hb);
+                    }
+                }
+            }
+        }
+        hb[k] = (uint16_t)(((w->simdi_ms - w->son_hb_ms[k]) > 0xFFFFU) ?
+                           0xFFFFU : (w->simdi_ms - w->son_hb_ms[k]));
     }
     otobus(w, ayna);
     dispatcher_depo_modlari(w->depo_modu);
-    dispatcher_adim(w->robotlar, w->adet, w->simdi_ms);
+    dispatcher_hb_yaslari(hb);
+    dispatcher_adim(w->gorunen, w->adet, w->simdi_ms);
     otobus(w, ayna);
 }

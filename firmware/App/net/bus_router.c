@@ -47,9 +47,13 @@ static void aynala(const bus_mesaj_t *m)
 static void dagit(const bus_mesaj_t *m)
 {
     uint8_t depolar[HNG_AZAMI_ROBOT];
+    uint8_t tipler[HNG_AZAMI_ROBOT];
     uint8_t const adet = filo_depolari(depolar);
-    uint32_t const alicilar = bus_alicilar(m->hedef, depolar, adet);
+    uint32_t alicilar = bus_alicilar(m->hedef, depolar, adet);
     uint8_t k;
+
+    /* F6: servis robotlari hatti dinler (kabul filtresi). */
+    alicilar |= bus_dinleyenler(m->tip, m->kaynak, tipler, filo_tipleri(tipler));
 
     if ((m->tip == HNG_TIP_HEARTBEAT) && (m->hedef == HNG_DUGUM_STM32) &&
         (m->kaynak >= HNG_DUGUM_ROBOT_ILK) && (m->kaynak <= HNG_DUGUM_ROBOT_SON))

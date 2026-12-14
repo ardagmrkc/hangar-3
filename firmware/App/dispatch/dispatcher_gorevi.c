@@ -56,11 +56,18 @@ static void tur_at(void)
     TickType_t const bas = xTaskGetTickCount();
     uint8_t const adet = filo_kopyala(robotlar);
     uint8_t modlar[HNG_DEPO_SAYISI];
+    uint16_t hb[HNG_AZAMI_ROBOT];
     uint32_t sure;
+    uint8_t k;
 
     enjeksiyon_denetle(ENJ_HEDEF_DISPATCHER, dsp_yigini);
     safety_depo_modlari(modlar);
     dispatcher_depo_modlari(modlar);
+    for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        hb[k] = filo_hb_yasi(k);    /* F6: 300 ms'yi asan robot olu sayilir */
+    }
+    dispatcher_hb_yaslari(hb);
     dispatcher_adim(robotlar, adet, simdi_ms());
     sure = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - bas);
     if (sure > g_dsp_gorev.en_uzun_tur_ms)

@@ -27,6 +27,7 @@ public sealed record Anlik(
     IReadOnlyList<SiparisKaydi> Siparisler,
     IReadOnlyList<UrunKaydi> Urunler,
     IReadOnlyList<IsKaydi> Isler,
+    IReadOnlyList<ushort>? DevirBlogu,
     long IstekSayisi,
     long IstisnaSayisi,
     int YenidenBaglanmaSayisi,
@@ -74,7 +75,8 @@ public sealed record SistemKomutu(SistemKomutTuru Tur, ushort Arg1 = 0, ushort A
 ///  - 1 Hz: holding 0-3, coil'ler, discrete input'lar, ariza kaydi, zamanlama
 ///    tablosu, guvenlik blogu (6 istek)
 ///  - 2 Hz (F4): Dispatcher ozeti, siparisler, urunler (2), is tablosu
-///    (1-4 istek); toplam ~35-40 istek/s (kartin siniri 100/s)
+///    (1-4 istek), F6 ariza devri blogu; toplam ~37-42 istek/s (kartin
+///    siniri 100/s)
 ///  - yazma komutlari Channel uzerinden gelir, okumalardan once islenir;
 ///    ardindan yalnizca etkiledigi register'lar okunur (coil: 3, ayar: 1,
 ///    siparis: 1 istek), boylece art arda komutlar kartin 20 isteklik
@@ -125,6 +127,7 @@ public sealed class ModbusWorker : IAsyncDisposable
     private SiparisKaydi[] siparisler = [];
     private UrunKaydi[] urunler = [];
     private IsKaydi[] isler = [];
+    private ushort[]? devir;
     private ulong? oturum;
     private long istekSayisi;
     private long istisnaSayisi;
@@ -454,6 +457,7 @@ public sealed class ModbusWorker : IAsyncDisposable
     private void F4Oku()
     {
         OzetOku();
+        devir = Istek(b => b.InputOku(Icd.InDevirTaban, Icd.InDevirBoyu)) ?? devir;
         ushort[]? s = Istek(b => b.InputOku(Icd.InSiparisTaban, Icd.InSiparisBoyu));
         if (s is not null)
         {
@@ -541,6 +545,7 @@ public sealed class ModbusWorker : IAsyncDisposable
             Siparisler: siparisler,
             Urunler: urunler,
             Isler: isler,
+            DevirBlogu: devir,
             IstekSayisi: istekSayisi,
             IstisnaSayisi: istisnaSayisi,
             YenidenBaglanmaSayisi: Math.Max(0, baglantiSayisi - 1),

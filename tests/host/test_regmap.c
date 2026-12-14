@@ -588,9 +588,83 @@ static void test_sistem_komutu(void)
     d[1] = ENJ_YOK;
     TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
 
+    /* F6 robot arizasi: izin (debug / simulator), robot ve kod sinirlari;
+     * kod 0 onarim */
+    TEST_ASSERT_EQUAL_UINT8(0U, a.robot_ariza_izinli);
+    d[0] = SYS_KOMUT_ROBOT_ARIZA; d[1] = 3U; d[2] = HNG_ARIZA_COMM;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    a.robot_ariza_izinli = 1U;
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_ROBOT_ARIZA, a.sys_komut);
+    d[2] = HNG_ARIZA_YOK;
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[2] = HNG_ARIZA_SAYISI;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[2] = HNG_ARIZA_COMM | HNG_ARIZA_KALICI;          /* kalici ariza */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[2] = HNG_ARIZA_KALICI;                            /* kalici onarim yok */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[2] = HNG_ARIZA_SAYISI | HNG_ARIZA_KALICI;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[2] = 0x0100U | HNG_ARIZA_MOTOR;                   /* ust bayt */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[1] = HNG_AZAMI_ROBOT; d[2] = HNG_ARIZA_MOTOR;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+
     /* Blok disi */
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, REG_HR_SYS_ARG2, 2U, d));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 19U, 2U, r));
+}
+
+/* F6 devir blogu 1600-1631: sayaclar, maske, robot basina tespit/kod. */
+static void test_devir_blogu(void)
+{
+    dsp_ozet_t o;
+    regmap_f4_ek_t ek;
+    uint16_t r[REG_IN_DEVIR_BOYU];
+
+    (void)memset(&o, 0, sizeof(o));
+    (void)memset(&ek, 0, sizeof(ek));
+    o.robot_ariza = 3U;
+    o.kira_doldu = 1U;
+    o.devir = 2U;
+    o.kurtarma = 1U;
+    o.devir_tamam = 1U;
+    o.devir_basarisiz = 1U;
+    o.robot_donen = 2U;
+    o.son_devir_ms = 50U;
+    o.en_uzun_devir_ms = 70000U;           /* doyar */
+    o.arizali_maske = 0x0201U;
+    o.ariza_tespit[9] = DSP_TESPIT_HB;
+    o.ariza_kod[9] = HNG_ARIZA_COMM;
+    ek.fencing_red = 4U;
+    ek.robot_ariza_izinli = 1U;
+    ek.kendi_toparlama = 5U;
+    ek.servis_ustlenme = 3U;
+    ek.servis_onarim = 2U;
+    ek.en_uzun_servis_ms = 46050U;
+    regmap_f4_kodla(&g, &o, NULL, NULL, NULL, &ek, 0U);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_DEVIR_TABAN, REG_IN_DEVIR_BOYU, r));
+    TEST_ASSERT_EQUAL_UINT16(3U, r[REG_DV_ROBOT_ARIZA]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DV_KIRA_DOLDU]);
+    TEST_ASSERT_EQUAL_UINT16(2U, r[REG_DV_DEVIR]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DV_KURTARMA]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DV_DEVIR_TAMAM]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DV_DEVIR_BASARISIZ]);
+    TEST_ASSERT_EQUAL_UINT16(2U, r[REG_DV_ROBOT_DONEN]);
+    TEST_ASSERT_EQUAL_UINT16(50U, r[REG_DV_SON_DEVIR_MS]);
+    TEST_ASSERT_EQUAL_UINT16(0xFFFFU, r[REG_DV_EN_UZUN_DEVIR_MS]);
+    TEST_ASSERT_EQUAL_UINT16(0x0201U, r[REG_DV_ARIZALI_MASKE]);
+    TEST_ASSERT_EQUAL_UINT16(4U, r[REG_DV_STALE]);
+    TEST_ASSERT_EQUAL_UINT16(1U, r[REG_DV_ARIZA_IZINLI]);
+    TEST_ASSERT_EQUAL_UINT16(5U, r[REG_DV_KENDI_TOPARLAMA]);
+    TEST_ASSERT_EQUAL_UINT16(3U, r[REG_DV_SERVIS_USTLENME]);
+    TEST_ASSERT_EQUAL_UINT16(2U, r[REG_DV_SERVIS_ONARIM]);
+    TEST_ASSERT_EQUAL_UINT16(460U, r[REG_DV_EN_UZUN_SERVIS_DS]);
+    TEST_ASSERT_EQUAL_UINT16((DSP_TESPIT_HB << 8U) | HNG_ARIZA_COMM, r[REG_DV_ROBOT + 9U]);
+    TEST_ASSERT_EQUAL_UINT16(0U, r[REG_DV_ROBOT]);
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES,
+                          regmap_input_oku(&g, REG_IN_DEVIR_TABAN + REG_IN_DEVIR_BOYU - 1U, 2U, r));
 }
 
 int main(void)
@@ -613,5 +687,6 @@ int main(void)
     RUN_TEST(test_discrete_inputlar);
     RUN_TEST(test_fault_ve_guvenlik_bloklari);
     RUN_TEST(test_sistem_komutu);
+    RUN_TEST(test_devir_blogu);
     return UNITY_END();
 }
