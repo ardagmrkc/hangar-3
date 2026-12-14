@@ -11,6 +11,7 @@
 #define MODBUS_SRV_H
 
 #include <stdint.h>
+#include "fault.h"
 
 #define MODBUS_ISTEMCI_AZAMI    2U
 #define MODBUS_ORAN_HZ          100U    /* uzun vadede istek/s          */
@@ -38,8 +39,9 @@ extern modbus_durumu_t g_modbus;
 /* Gorevi statik olusturur ve oturum kimligini (SESSION_ID) donanim RNG'den
  * uretir. main'den, ag_init() ve filo_baslat()'tan sonra, zamanlayicidan
  * once cagrilir.
- * son_reset: HNG_RESET_* (acilista RCC_RSR'den okunan). */
-void modbus_srv_init(uint16_t son_reset);
+ * a: acilis bilgisi (reset nedeni, fault kaydi var mi, SAFE mod, ardisik
+ * fault sayisi; fault.h). Fault kaydi fault_son_kayit()'tan kopyalanir. */
+void modbus_srv_init(const acilis_bilgisi_t *a);
 
 /* Ag hazir oldugunda ag.c'den (IP gorevi) cagrilir. */
 void modbus_srv_ag_hazir(void);

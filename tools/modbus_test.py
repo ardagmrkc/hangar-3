@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""HANGAR-3 F2/F3/F4: Modbus TCP kabul testi.
+"""HANGAR-3 F2-F5: Modbus TCP kabul testi.
 
 Karta (varsayilan 192.168.10.2:502, Unit ID 1) baglanir ve ICD'deki register
 haritasini dogrular: FC01, FC02, FC03, FC04, FC05, FC06, FC16, exception
 kodlari, TCP akisinda bolunmus/birlesik istekler ve robot tablosu. F4: siparis
 ozeti, siparis / urun / is tablolari okunur, siparis komutu register'larinin
 deger denetimleri ve AUTO_RESTOCK coil'i denenir (siparis verilmez; 50
-siparislik kabul tools/siparis_test.py'de).
+siparislik kabul tools/siparis_test.py'de). F5: fault kaydi (400-431) ve
+guvenlik blogu (440-471) okunur; sistem komutu (HR 20-22) ile BAKIM modu ve
+CAPS_OVERRIDE denenir (gecersiz maske NACK), sonra eski haline dondurulur.
 Yalnizca Python standart kutuphanesi kullanir (pymodbus gerekmez).
 
 Ornekler:
@@ -19,7 +21,8 @@ Cikis kodu: 0 = butun denetimler gecti, 1 = en az biri basarisiz.
 Yazdigi her ayari (TELEM_PERIOD_MS, LOG_LEVEL, RNG_SEED, coil 1-2) test
 sonunda eski degerine geri yazar. F3: RNG_SEED yazmak filoyu o tohumla
 yeniden uretir; eski tohum geri yazilinca ayni filo geri gelir. E-STOP coil'i yalnizca --estop ile denenir;
-E-STOP Modbus'tan kaldirilamaz (HNG-S-02), kart resetlenene kadar kalir.
+coil'e 0 yazmak E-STOP'u kaldirmaz (HNG-S-02); F5'te kaldirma sistem komutuyla
+(ESTOP_RELEASE, TODO(F7): guvenli posta kutusu) yapilir ve test sonunda yapilir.
 """
 import argparse
 import socket
@@ -32,6 +35,12 @@ FW_SURUMU = 0x0200
 IN_SISTEM_BOYU = 22
 IN_ROBOT_TABAN, ROBOT_BLOK = 100, 16
 IN_FAULT, IN_TIMING, IN_SECURE = 400, 500, 2000
+IN_GUVENLIK = 440
+HR_SYS = 20                         # SYS_COMMAND, ARG1, ARG2
+SYS_KARA_KUTU, SYS_ESTOP_KALDIR, SYS_MOD, SYS_CAPS = 1, 2, 3, 4
+SONUC = {0: "YOK", 1: "TAMAM", 2: "RED", 3: "DEGISMEDI", 4: "DOLU"}
+GV_SON_KOMUT, GV_SON_SONUC, GV_SAYAC, GV_CAPS_RED = 0, 1, 2, 3
+GV_LOG_DROPS, GV_CAPS_OVERRIDE = 12, 16
 HR_TELEM, HR_LOG, HR_SEED = 0, 1, 2
 HR_ORDER_SKU, HR_ORDER_KM, HR_COMMAND = 10, 11, 12
 COIL_ESTOP, COIL_TELEM, COIL_LOG, COIL_AUTO_RESTOCK = 0, 1, 2, 3
@@ -249,10 +258,16 @@ def robot_testi(m, r, robot_sayisi):
     r.denetle(f"filoda olmayan {16 - robot_sayisi} blok sifir", bos)
     depolar = {rb["depo"] for rb in robotlar[:robot_sayisi]}
     r.denetle("robotlar 3 depoya dagitilmis", depolar == {0, 1, 2}, f"({sorted(depolar)})")
-    print("FC04 sonraki faz bloklari (fault 400, zamanlama 500, guvenli yanit 2000)")
-    r.denetle("400-431, 500-559, 2000-2071 okunabiliyor ve 0",
-              all(v == 0 for v in m.input_oku(IN_FAULT, 32) + m.input_oku(IN_TIMING, 60)
-                  + m.input_oku(IN_SECURE, 72)))
+    print("FC04 fault kaydi 400-431, guvenlik 440-471; sonraki faz (500, 2000)")
+    f = m.input_oku(IN_FAULT, 32)
+    g = m.input_oku(IN_GUVENLIK, 32)
+    gorev = bytes(b for v in f[20:28] for b in (v >> 8, v & 0xFF)).split(b"\0")[0]
+    print(f"    fault tipi {f[0]}, ardisik {f[1]}, PC {u32(f, 2):08X}, gorev {gorev.decode('ascii', 'replace')!r}, "
+          f"satir {u32(f, 18)}; LOG_DROPS {u32(g, GV_LOG_DROPS)}, CAPS_RED {g[GV_CAPS_RED]}")
+    r.denetle("fault tipi 0-7 (0: kayit yok)", 0 <= f[0] <= 7, f"({f[0]})")
+    r.denetle("fault yoksa blok 0", f[0] != 0 or not any(f))
+    r.denetle("500-559, 2000-2071 okunabiliyor ve 0",
+              all(v == 0 for v in m.input_oku(IN_TIMING, 60) + m.input_oku(IN_SECURE, 72)))
 
 
 def yazma_testi(m, r):
@@ -425,14 +440,67 @@ def hiz_testi(m, r):
     r.denetle("NET_POLICED_DROPS artti", sonrasi - oncesi >= mesgul, f"({sonrasi - oncesi})")
 
 
+def sys_komut(m, komut, arg1=0, arg2=0):
+    """Sistem komutu (FC16, HR 20-22); Safety'nin sonucu guvenlik blogundan."""
+    once = m.input_oku(IN_GUVENLIK + GV_SAYAC, 1)[0]
+    m.registerler_yaz(HR_SYS, [komut, arg1, arg2])
+    for _ in range(20):
+        g = m.input_oku(IN_GUVENLIK, 32)
+        if g[GV_SAYAC] != once:
+            return g
+        time.sleep(0.05)
+    return g
+
+
+def f5_testi(m, r):
+    print("F5: sistem komutu (HR 20-22): BAKIM modu, CAPS_OVERRIDE, NACK")
+    s = m.input_oku(0, IN_SISTEM_BOYU)
+    eski_modlar = list(s[5:8])
+    t = robot_tablosu(m)
+    robotlar = [robot_coz(t[i:i + ROBOT_BLOK]) for i in range(0, len(t), ROBOT_BLOK)]
+    hedef = next((k for k, rb in enumerate(robotlar[:s[4]]) if rb["depo"] == 2), None)
+    g = sys_komut(m, SYS_MOD, 2, 3)                     # depo C BAKIM
+    r.denetle("MODE_SET -> TAMAM", SONUC.get(g[GV_SON_SONUC]) in ("TAMAM", "DEGISMEDI"),
+              f"({SONUC.get(g[GV_SON_SONUC], g[GV_SON_SONUC])})")
+    time.sleep(0.2)
+    r.denetle("DEPOT_MODE_C = BAKIM", m.input_oku(7, 1)[0] == 3)
+    if hedef is not None:
+        rb = robot_coz(m.input_oku(IN_ROBOT_TABAN + hedef * ROBOT_BLOK, ROBOT_BLOK))
+        r.denetle("BAKIM deposundaki robotun efektif yetenegi 0", rb["eff"] == 0, f"({rb['eff']:#06x})")
+    sys_komut(m, SYS_MOD, 2, eski_modlar[2])
+
+    red = m.input_oku(IN_GUVENLIK + GV_CAPS_RED, 1)[0]
+    g = sys_komut(m, SYS_CAPS, 0, 0x0018)               # CARRY | HEAVY, MOVE yok
+    r.denetle("gecersiz CAPS_OVERRIDE -> RED (NACK)", g[GV_SON_SONUC] == 2,
+              f"({SONUC.get(g[GV_SON_SONUC], g[GV_SON_SONUC])})")
+    r.denetle("CAPS_RED artti", g[GV_CAPS_RED] == red + 1, f"({red} -> {g[GV_CAPS_RED]})")
+    eski = g[GV_CAPS_OVERRIDE]
+    g = sys_komut(m, SYS_CAPS, 0, 0x0001)               # yalnizca MOVE
+    r.denetle("gecerli CAPS_OVERRIDE -> TAMAM ve 456'da gorunur",
+              g[GV_SON_SONUC] == 1 and g[GV_CAPS_OVERRIDE] == 0x0001)
+    time.sleep(0.2)
+    rb = robot_coz(m.input_oku(IN_ROBOT_TABAN, ROBOT_BLOK))
+    r.denetle("robot 0x10 efektif yetenegi <= MOVE", (rb["eff"] & ~0x0001) == 0, f"({rb['eff']:#06x})")
+    sys_komut(m, SYS_CAPS, 0, eski)
+    r.hata_bekle("gecersiz depo (MODE_SET depo 3) -> 03", 3,
+                 lambda: m.registerler_yaz(HR_SYS, [SYS_MOD, 3, 0]))
+    r.hata_bekle("FAULT_INJECT (release / simulator) -> 03", 3,
+                 lambda: m.registerler_yaz(HR_SYS, [5, 1, 0]))
+
+
 def estop_testi(m, r):
-    print("E-STOP (HNG-S-02): sifresiz kurulur, Modbus'tan kaldirilamaz")
+    print("E-STOP (HNG-S-02): sifresiz kurulur, coil'den kaldirilamaz")
     m.coil_yaz(COIL_ESTOP, True)
+    time.sleep(0.1)
     s = m.input_oku(1, 1)[0]
     r.denetle("SYSTEM_STATE = ESTOP", s == 2, f"({SISTEM.get(s, s)})")
     r.denetle("DI ESTOP_ACTIVE = 1", m.bitler(2, 0, 1) == [1])
     r.hata_bekle("E-STOP kaldirma (coil 0 = 0) -> 03", 3, lambda: m.coil_yaz(COIL_ESTOP, False))
-    print("    Not: E-STOP kartta reset ile kalkar (F7'de guvenli posta kutusuyla).")
+    g = sys_komut(m, SYS_ESTOP_KALDIR)
+    time.sleep(0.1)
+    s = m.input_oku(1, 1)[0]
+    r.denetle("ESTOP_RELEASE (TODO(F7)) -> RUN", g[GV_SON_SONUC] == 1 and s == 1,
+              f"({SONUC.get(g[GV_SON_SONUC])}, {SISTEM.get(s, s)})")
 
 
 def main():
@@ -443,7 +511,7 @@ def main():
                     help="gecikme olcumu icin FC04 0-21 okuma sayisi")
     ap.add_argument("--hiz", action="store_true", help="100 istek/s sinirini dene")
     ap.add_argument("--estop", action="store_true",
-                    help="E-STOP coil'ini dene (kart resetlenene kadar ESTOP'ta kalir)")
+                    help="E-STOP coil'ini dene (sonunda ESTOP_RELEASE ile kaldirilir)")
     arg = ap.parse_args()
 
     print(f"HANGAR-3 Modbus testi -> {arg.ip}:{arg.port}, Unit ID 1")
@@ -463,6 +531,7 @@ def main():
         yazma_testi(m, r)
         hata_testi(m, r)
         f4_testi(m, r)
+        f5_testi(m, r)
         akis_testi(m, r)
         istemci_testi(arg.ip, arg.port, r)
 

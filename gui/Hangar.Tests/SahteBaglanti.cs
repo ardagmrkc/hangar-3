@@ -13,6 +13,8 @@ internal sealed class SahteBaglanti : IModbusBaglanti
     public List<string> Istekler { get; } = [];
     /// <summary>HR 10-12'ye (siparis komutu) yazilanlar; HR 0-3'ten ayri tutulur.</summary>
     public List<ushort[]> SiparisYazmalari { get; } = [];
+    public List<ushort[]> SistemYazmalari { get; } = [];
+    public bool SistemYanitsiz { get; set; }
     public int BaglanmaDenemesi { get; private set; }
     public int KesSayisi { get; private set; }
     public int BasarisizBaglanma { get; set; }
@@ -102,6 +104,29 @@ internal sealed class SahteBaglanti : IModbusBaglanti
     public void HoldingYaz(int adres, IReadOnlyList<ushort> degerler)
     {
         Gir($"FC16 {adres} {degerler.Count}");
+        if ((adres == Icd.HrSysKomut) && SistemYanitsiz)
+        {
+            return;
+        }
+        if (adres == Icd.HrSysKomut)
+        {
+            // Safety gibi: gecersiz CAPS maskesi (MOVE'suz) RED, digerleri TAMAM.
+            SistemYazmalari.Add([.. degerler]);
+            int g = Icd.InGuvenlikTaban;
+            bool red = (degerler[0] == (ushort)SistemKomutTuru.Caps) && ((degerler[2] & (ushort)Yetenek.Move) == 0);
+            Input[g + Icd.GvSonKomut] = degerler[0];
+            Input[g + Icd.GvSonSonuc] = (ushort)(red ? SistemSonucu.Red : SistemSonucu.Tamam);
+            Input[g + Icd.GvKomutSayaci]++;
+            if (red)
+            {
+                Input[g + Icd.GvCapsRed]++;
+            }
+            else if (degerler[0] == (ushort)SistemKomutTuru.Caps)
+            {
+                Input[g + Icd.GvCapsOverride + degerler[1]] = degerler[2];
+            }
+            return;
+        }
         if (adres == Icd.HrOrderSku)
         {
             SiparisYazmalari.Add([.. degerler]);

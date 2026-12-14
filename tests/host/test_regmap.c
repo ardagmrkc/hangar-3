@@ -71,11 +71,13 @@ static void test_varsayilan_ayarlar(void)
     TEST_ASSERT_EQUAL_UINT32(0U, a.rng_tohumu);
     TEST_ASSERT_EQUAL_UINT8(0U, a.estop_istendi);
     TEST_ASSERT_EQUAL_UINT8(1U, a.telemetri_acik);
-    TEST_ASSERT_EQUAL_UINT8(0U, a.log_akisi_acik);
+    TEST_ASSERT_EQUAL_UINT8(1U, a.log_akisi_acik);     /* F5 */
     TEST_ASSERT_EQUAL_UINT8(1U, a.otomatik_stok);
     TEST_ASSERT_EQUAL_UINT8(0U, a.siparis_sku);
     TEST_ASSERT_EQUAL_UINT16(REG_KM_VARSAYILAN, a.siparis_km);
     TEST_ASSERT_EQUAL_UINT8(0U, a.komut);
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_YOK, a.sys_komut);
+    TEST_ASSERT_EQUAL_UINT8(0U, a.enjeksiyon_izinli);
     regmap_ayarlar_varsayilan(NULL);    /* cokmemeli */
 }
 
@@ -501,6 +503,96 @@ static void test_discrete_inputlar(void)
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_discrete_oku(NULL, 0U, 1U, b));
 }
 
+/* ---- F5: fault kaydi (400-431), guvenlik blogu (440-471), sistem komutu -- */
+
+static void test_fault_ve_guvenlik_bloklari(void)
+{
+    fault_record_t f;
+    uint16_t r[REG_IN_GUVENLIK_BOYU];
+    uint32_t i;
+
+    (void)memset(&f, 0, sizeof(f));
+    f.type = FAULT_MEM;
+    f.pc = 0x08012345UL;
+    fault_gorev_adi_yaz(&f, "Robot10");
+    fault_regmap_kodla(&f, g.fault);
+    for (i = 0U; i < REG_IN_GUVENLIK_BOYU; i++)
+    {
+        g.guvenlik[i] = (uint16_t)(0x1000U + i);
+    }
+
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_FAULT_RECORD, REG_IN_FAULT_RECORD_BOYU, r));
+    TEST_ASSERT_EQUAL_UINT16(FAULT_MEM, r[FREG_TIP]);
+    TEST_ASSERT_EQUAL_HEX16(0x0801U, r[FREG_PC]);
+    TEST_ASSERT_EQUAL_HEX16(0x2345U, r[FREG_PC + 1U]);
+    TEST_ASSERT_EQUAL_HEX16(0x526FU, r[FREG_GOREV]);
+
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_GUVENLIK_TABAN, REG_IN_GUVENLIK_BOYU, r));
+    TEST_ASSERT_EQUAL_HEX16(0x1000U, r[REG_GV_SON_KOMUT]);
+    TEST_ASSERT_EQUAL_HEX16(0x101FU, r[REG_IN_GUVENLIK_BOYU - 1U]);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_GUVENLIK_TABAN + REG_GV_LOG_DROPS, 2U, r));
+    TEST_ASSERT_EQUAL_HEX16(0x100CU, r[0]);
+
+    /* blok disi: 432-439 ve 472 */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 436U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 471U, 2U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 472U, 1U, r));
+}
+
+static void test_sistem_komutu(void)
+{
+    uint16_t const mod[3] = { SYS_KOMUT_MOD, 2U, HNG_MOD_YANGIN };
+    uint16_t const caps[3] = { SYS_KOMUT_CAPS, 15U, 0x0009U };
+    uint16_t r[3];
+    uint16_t d[3];
+
+    /* Uc register tek istekte (FC16): komut ve argumanlar birlikte */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, mod));
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_MOD, a.sys_komut);
+    TEST_ASSERT_EQUAL_UINT16(2U, a.sys_arg1);
+    TEST_ASSERT_EQUAL_UINT16(HNG_MOD_YANGIN, a.sys_arg2);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_oku(&a, REG_HR_SYS_KOMUT, 3U, r));
+    TEST_ASSERT_EQUAL_UINT16(0U, r[0]);                 /* komut okunurken 0 */
+    TEST_ASSERT_EQUAL_UINT16(2U, r[1]);
+
+    /* Argumanlar once, komut sonra (FC06): saklanan argumanlarla denetlenir */
+    a.sys_komut = SYS_KOMUT_YOK;
+    d[0] = 15U;
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_ARG1, 1U, d));
+    d[0] = SYS_KOMUT_CAPS;
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 1U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, caps));
+    /* Gecersiz maske regmap'te reddedilmez: Safety NACK eder ve sayar */
+    d[0] = SYS_KOMUT_CAPS; d[1] = 3U; d[2] = 0x0018U;   /* CARRY | HEAVY, MOVE yok */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+
+    /* Gecersiz degerler: hicbiri yazilmaz */
+    a.sys_komut = SYS_KOMUT_YOK;
+    d[0] = SYS_KOMUT_SAYISI; d[1] = 0U; d[2] = 0U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[0] = SYS_KOMUT_MOD; d[1] = HNG_DEPO_SAYISI; d[2] = HNG_MOD_NORMAL;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[1] = 0U; d[2] = HNG_MOD_BAKIM + 1U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[0] = SYS_KOMUT_CAPS; d[1] = HNG_AZAMI_ROBOT; d[2] = 0U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_YOK, a.sys_komut);
+
+    /* FAULT_INJECT yalnizca izin varken (debug derlemesi) */
+    d[0] = SYS_KOMUT_ENJEKSIYON; d[1] = ENJ_NULL_YAZ; d[2] = 0U;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    a.enjeksiyon_izinli = 1U;
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[1] = ENJ_SAYISI;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    d[1] = ENJ_YOK;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+
+    /* Blok disi */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, REG_HR_SYS_ARG2, 2U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 19U, 2U, r));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -519,5 +611,7 @@ int main(void)
     RUN_TEST(test_f4_bloklari);
     RUN_TEST(test_estop_kilitlenir);
     RUN_TEST(test_discrete_inputlar);
+    RUN_TEST(test_fault_ve_guvenlik_bloklari);
+    RUN_TEST(test_sistem_komutu);
     return UNITY_END();
 }

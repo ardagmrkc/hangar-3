@@ -49,6 +49,7 @@
 #define URUN_KONTROLDE          3U
 #define URUN_RAMPADA            4U
 #define URUN_GIRISTE            5U
+#define URUN_YERDE              6U      /* F5 YANGIN: tasiyici bulundugu hucreye birakti */
 
 /* Urun bayraklari */
 #define ENV_B_BOZUK             0x01U   /* gercek (arayuze gitmez)    */
@@ -101,6 +102,7 @@ typedef struct
     uint8_t  kontrolde;
     uint8_t  rampada;
     uint8_t  giriste;
+    uint8_t  yerde;                     /* F5: YANGIN'da birakilan */
     uint8_t  k_dolu;                    /* tabla: duran + ayrilan  */
     uint8_t  tutarli;
     uint8_t  mevcut[ENV_SKU_SAYISI];    /* siparise verilebilir (raf, kapi) */
@@ -156,10 +158,16 @@ void env_k_birak(uint16_t urun);
 
 /* ---- Robotlar -------------------------------------------------------- */
 
-/* Robot urunu alir. Urun RAFTA/KONTROLDE/GIRISTE olmali ve dugum'de
+/* Robot urunu alir. Urun RAFTA/KONTROLDE/GIRISTE/YERDE olmali ve dugum'de
  * durmali (rampadaki urunu YUKLEYICI env_sevk ile alir). 1: alindi (durum
  * TASINIYOR, tutan robot). */
 uint32_t env_al(uint16_t urun, uint8_t robot, dugum_t dugum);
+
+/* F5 YANGIN: tasinan urunu robotun bulundugu (gecilebilir) hucreye birakir:
+ * durum YERDE. Siparis, hedef raf ve kontrol tablasi ayirmalari korunur:
+ * Dispatcher isi ayni urun icin bu hucreden yeniden baslatir (mod bitince
+ * bir robot alir). 1: tamam. */
+uint32_t env_yere_birak(uint16_t urun, uint8_t robot, dugum_t dugum);
 
 /* Rafa birakir (ayrilan rafa). 1: tamam. */
 uint32_t env_birak_raf(uint16_t urun, uint8_t robot, dugum_t raf);

@@ -1,10 +1,11 @@
-# HANGAR-3 ICD — Modbus TCP register haritası (F2), UDP akışları (F3) ve siparişler (F4)
+# HANGAR-3 ICD — Modbus TCP register haritası (F2), UDP akışları (F3), siparişler (F4), fault / log / modlar (F5)
 
 Kaynak: sistem tasarım dokümanı, ICD bölümü (Modbus). Kod karşılıkları:
 `firmware/App/net/regmap.h` (adresler), `firmware/App/proto/hangar_types.h` (durum kodları, çerçeve
 tipleri), `firmware/App/net/telemetri.h` + `net_tx.h` (UDP), `firmware/App/net/bus.h` (F4 otobüs
-yükleri), `firmware/App/dispatch/*.h` (F4 iş / sipariş / ürün kodları), `gui/Hangar.Core/Icd.cs` +
-`Kodlar.cs` + `Harita.cs` (GUI). İkisinin aynı olduğunu `gui/Hangar.Tests/IcdUyumTestleri.cs` her test çalışmasında C
+yükleri), `firmware/App/dispatch/*.h` (F4 iş / sipariş / ürün kodları), `firmware/App/diag/fault_kayit.h`,
+`log_kayit.h`, `enjeksiyon.h`, `firmware/App/safety/modlar.h` (F5), `gui/Hangar.Core/Icd.cs` +
+`Kodlar.cs` + `Harita.cs` + `Tani.cs` + `Log.cs` (GUI). İkisinin aynı olduğunu `gui/Hangar.Tests/IcdUyumTestleri.cs` her test çalışmasında C
 başlıklarını okuyarak denetler.
 
 Dokümanda yalnızca adı verilen kodların sayısal değerleri (robot tipi, durum, mod, reset nedeni…)
@@ -45,7 +46,7 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 |---|---|---|
 | 0 | `ESTOP_ENGAGE` | 1 yazmak E-STOP'u kurar (şifresiz, HNG-S-02). **0 yazmak E-STOP'u kaldırmaz**: kuruluyken 0 → exception 03. F2'de yalnızca kart resetiyle, F7'de kimliği doğrulanmış güvenli komutla kalkar |
 | 1 | `TELEMETRY_ENABLE` | UDP 5001 telemetri akışı (F3). Açılışta **1**: kart PC dinlemese de yayınlar (dokümandaki deney 5, ICMP port unreachable) |
-| 2 | `LOG_STREAM_ENABLE` | log akışı (F5) |
+| 2 | `LOG_STREAM_ENABLE` | **F5.** UDP 5003 log akışı (LOG_RECORD). Açılışta **1**. 0 iken kayıtlar yine kara kutuya yazılır, yalnızca ağa çıkmaz |
 | 3 | `AUTO_RESTOCK` | **F4.** Açılışta **1**: bir ürün çeşidinin siparişe verilebilir stoğu bitince GİRİŞ kapısına o çeşitten 2 ürün gelir (en az 2 s arayla, kapıda bir çeşitten en fazla 2). 0 iken stoğu olmayan sipariş hemen `STOK_YOK` ile biter |
 
 ## Discrete input'lar (FC02)
@@ -55,7 +56,7 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 | 0 | `ESTOP_ACTIVE` | `SYSTEM_STATE == ESTOP` |
 | 1 | `ANY_FAULT` | filodaki (ilk `ROBOT_COUNT`) herhangi bir robotun durumu FAULT |
 | 2 | `SECURE_SESSION_READY` | F7 (şimdilik 0) |
-| 3 | `LAST_BOOT_WAS_FAULT` | F5, `.noinit` arıza kaydı (şimdilik 0) |
+| 3 | `LAST_BOOT_WAS_FAULT` | **F5.** Açılışta `.noinit_dtcm`'de geçerli fault kaydı bulundu (tip 1–7). Kayıt 400–431'e kopyalanır |
 
 ## Input register'lar (FC04)
 
@@ -64,20 +65,20 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 | Adres | Ad | Not |
 |---|---|---|
 | 0 | `FW_VERSION` | `0x0200` |
-| 1 | `SYSTEM_STATE` | INIT 0, RUN 1, ESTOP 2, SAFE 3 **(F2)**. Açılışta INIT, Modbus sunucusu dinlemeye başlayınca RUN, E-STOP'ta ESTOP |
+| 1 | `SYSTEM_STATE` | INIT 0, RUN 1, ESTOP 2, SAFE 3 **(F2)**. Açılışta INIT, Modbus sunucusu dinlemeye başlayınca RUN, E-STOP'ta ESTOP. **F5:** art arda 3 fault / IWDG resetinden sonra SAFE (robotlar ve Dispatcher başlatılmaz; Modbus, telemetri ve log çalışır) |
 | 2–3 | `UPTIME_S` | 32 bit, saniye |
 | 4 | `ROBOT_COUNT` | 12–16 (HNG-F-01) |
 | 5–7 | `DEPOT_MODE` A, B, C | NORMAL 0, YANGIN 1, SIZINTI 2, BAKIM 3 **(F2)** |
-| 8 | `CPU_LOAD_PERMILLE` | binde; F5'te ölçülecek (şimdilik 0) |
+| 8 | `CPU_LOAD_PERMILLE` | binde; **F5:** Monitor görevi 1 s'de bir, FreeRTOS çalışma süresi istatistiğinden (IDLE payı) |
 | 9 | `ACTIVE_JOBS` | iş tablosunda ASSIGNED / IN_PROGRESS iş sayısı (F4) |
 | 10 | `PENDING_JOBS` | robot bekleyen (PENDING) iş sayısı (F4) |
-| 11 | `LOG_DROPS` | F5 |
+| 11 | `LOG_DROPS` | **F5.** LogQueue dolu olduğu için atılan log kaydı (16 bitte doyar; 32 bitlik değer 452–453'te) |
 | 12 | `NET_POLICED_DROPS` | hız sınırı yüzünden reddedilen istek (16 bit, taşar) |
 | 13 | `MIN_FREE_NET_BUFFERS` | açılıştan beri en az boş ağ tamponu (24 tampon var) |
 | 14–17 | `SESSION_ID` | 64 bit, her açılışta donanım RNG'den yeni; değişmesi kartın yeniden başladığını gösterir |
-| 18 | `LAST_RESET_CAUSE` | POR 0, PIN 1, IWDG 2, SW 3, FAULT 4 **(F2)**. `RCC_RSR`'den; öncelik IWDG/WWDG > SW > POR/BOR > PIN. FAULT F5'te |
+| 18 | `LAST_RESET_CAUSE` | POR 0, PIN 1, IWDG 2, SW 3, FAULT 4 **(F2)**. `RCC_RSR`'den; öncelik IWDG/WWDG > SW > POR/BOR > PIN. **F5:** yazılım reseti geçerli fault kaydıyla geldiyse FAULT. Bayraklar okunduktan sonra RMVF ile temizlenir |
 | 19 | — | ayrılmış, 0 |
-| 20–21 | `BUILD_HASH` | 32 bit; F5'te (şimdilik 0) |
+| 20–21 | `BUILD_HASH` | **F5.** 32 bit: derlemenin git kısa özeti (`git rev-parse --short=8 HEAD`). IAR ön derleme adımı (`firmware/EWARM/build_info.bat`) `firmware/Core/Inc/build_info.h`'yi yazar; flash'taki `hng_build_hash` sembolü. GUI bunu seçilen ELF'teki sembolle karşılaştırır |
 
 ### Robot blokları 100–355 (robot *k*: 100 + 16·*k*, *k* = 0..15)
 
@@ -88,7 +89,7 @@ GUI üç istekte okur: 100–224 (125), 225–349 (125), 350–355 (6). Filoda o
 | +0 | id / tip | üst bayt id (0x10 + *k*), alt bayt tip |
 | +1 | depo / durum | üst bayt depo (A 0, B 1, C 2), alt bayt durum |
 | +2 | caps | yetenek bitleri |
-| +3 | eff_caps | etkin yetenekler = caps & caps_override (F5'te depo modu maskesi de) |
+| +3 | eff_caps | etkin yetenekler = caps & caps_override & mode_mask[depo modu] (F5; robot 50 ms'de bir hesaplar) |
 | +4–5 | x | int32, mm (üst kelime önce) |
 | +6–7 | y | int32, mm (F4 haritası: bkz. "Dünya modeli") |
 | +8–9 | z | int32, mm |
@@ -115,8 +116,9 @@ HAZMAT 0x020, COUNT 0x040, INSPECT 0x080, LOAD 0x100.
 | YUKLEYICI | CARRY \| LOAD (0x0108) |
 
 > Doküman tutarsızlığı: dokümanın tip tablosunda YUKLEYICI'nin yetenekleri CARRY | LOAD
-> (MOVE yok, v_max 500 mm/s), ama aynı doküman "CARRY, MOVE gerektirir" kuralını koyuyor. Tablo
-> dokümandaki gibi bırakıldı; F5'te (yetenek kuralları) karara bağlanmalı.
+> (MOVE yok, v_max 500 mm/s), ama aynı doküman "CARRY, MOVE gerektirir" kuralını koyuyor.
+> **F5 kararı:** kural (`caps_valid`) yalnızca CAPS_OVERRIDE ile gelen **maskeye** uygulanır;
+> fabrika yetenekleri tablodaki gibi kalır. YUKLEYICI rampadaki sabit istasyondur, MOVE'u yoktur.
 
 **Robot durumları (F2):** IDLE 0, MOVING 1, WORKING 2, CHARGING 3, FAULT 4, STOPPED 5.
 
@@ -247,11 +249,58 @@ istasyonunun bulduğu bozukluk (0x02) görünür.
 IADE 9, YERLESTIR 10. **Durum (doküman):** BOS 0, PENDING 1, ASSIGNED 2, IN_PROGRESS 3,
 SUSPENDED 4, DONE 5, FAILED 6. **Öncelik:** TAHLIYE 0, HAZMAT 1, NORMAL 2, SAYIM 3.
 
+### Fault kaydı 400–431 (F5, `FAULT_RECORD`)
+
+Açılışta `.noinit_dtcm`'deki kayıt (magic `0xFA017EAD` + CRC) geçerliyse buraya kopyalanır ve
+magic silinir; kart bir sonraki resette aynı kaydı yeniden görmez. Kayıt yoksa blok 0'dır.
+32 bit alanlar iki register, üst kelime önce (ofsetler `FREG_*`, `fault_kayit.h`).
+
+| Ofset | Alan | Not |
+|---|---|---|
+| 0 | tip | YOK 0, HARD 1, MEM 2, BUS 3, USAGE 4, ASSERT 5, STACK_OVF 6, IWDG 7 |
+| 1 | ardışık | art arda fault / IWDG reseti (3 → SAFE). POR ve RESET düğmesi sıfırlar; 60 s başarılı çalışma da |
+| 2–3 | PC | istisna çerçevesindeki PC. ASSERT: `fault_assert`'in dönüş adresi (çağıran satır = PC−1). STACK_OVF / IWDG: 0 |
+| 4–5 | LR | istisna çerçevesindeki LR |
+| 6–7 | CFSR | MMFSR (bit 0–7), BFSR (8–15), UFSR (16–31) |
+| 8–9 | HFSR | FORCED (bit 30): yapılandırılabilir fault HardFault'a yükseldi |
+| 10–11 | MMFAR | yalnızca CFSR.MMARVALID (bit 7) 1 ise geçerli |
+| 12–13 | BFAR | yalnızca CFSR.BFARVALID (bit 15) 1 ise geçerli |
+| 14–15 | WDG maskesi | IWDG: check-in yapmayan slotlar (aşağıdaki slot tablosu) |
+| 16–17 | tick | fault anı, ms (`xTaskGetTickCount`) |
+| 18–19 | satır | ASSERT: `__LINE__` |
+| 20–27 | görev | 16 karakter, register başına 2 (üst bayt önce), sonu 0. IWDG: ilk takılan slotun adı ya da açlıkta o an çalışan görev |
+| 28–29 | xPSR | bit 0–8 sıfır değilse fault bir kesmede oldu |
+| 30–31 | EXC_RETURN | bit 2: 1 PSP (görev), 0 MSP (kesme / çekirdek); bit 4: 0 ise FPU çerçevesi |
+
+**Dosya adı register'larda yoktur** (`__FILE__` flash'ta bir göstericidir). GUI dosya:satırı PC'den
+(ASSERT'te PC−1, NULL fonksiyon çağrısında LR) `arm-none-eabi-addr2line -e nefes_led.out -f -C`
+ile çözer; bunun için kartta çalışan derlemenin ELF'i gerekir (BUILD_HASH'ler aynı olmalı).
+ASSERT'te satır numarası kayıtta doğrudan vardır.
+
+### Güvenlik bloğu 440–471 (F5)
+
+| Ofset | Ad | Not |
+|---|---|---|
+| 0 | `SON_KOMUT` | son sistem komutu (HR 20) |
+| 1 | `SON_SONUC` | YOK 0, TAMAM 1, RED 2 (NACK), DEGISMEDI 3 (zaten öyleydi), DOLU 4 (SafetyQueue dolu, tekrar deneyin) |
+| 2 | `KOMUT_SAYACI` | işlenen sistem komutu; artması sonucun hazır olduğunu gösterir |
+| 3 | `CAPS_RED` | reddedilen CAPS_OVERRIDE |
+| 4 | `ESTOP_KAYNAK` | YOK 0, BUTON 1 (PC13), MODBUS 2 |
+| 5 | `ESTOP_SAYISI` | açılıştan beri |
+| 6 | `ARDISIK` | ardışık fault / IWDG reseti (fault kaydındakiyle aynı sayaç) |
+| 7 | `GUVENLI_MOD` | 1: kart SAFE modda açıldı |
+| 8 | `KORUNAN_KAYIT` | kara kutuda döküm bekleyen kayıt (önceki çalışmanın, en çok 256) |
+| 9 | `LOG_SEQ` | son log kaydının seq'i |
+| 10–11 | `LOG_KAYIT` | kara kutuya yazılan kayıt |
+| 12–13 | `LOG_DROPS` | 32 bit |
+| 14 | `LOG_CERCEVE` | gönderilen LOG_RECORD çerçevesi |
+| 15 | `ENJEKSIYON` | 1: bu derlemede FAULT_INJECT açık (IAR Debug) |
+| 16–31 | `CAPS_OVERRIDE` | robot *k*'nin kısıtlama maskesi (0xFFFF = kısıtlama yok) |
+
 ### Sonraki fazların blokları (okunabilir, hepsi 0)
 
 | Adres | Ad | Faz |
 |---|---|---|
-| 400–431 | `FAULT_RECORD` | F5 |
 | 500–559 | `TIMING_TABLE` | F6 |
 | 2000–2071 | `SECURE_RESP` | F7 |
 
@@ -279,6 +328,20 @@ SUSPENDED 4, DONE 5, FAILED 6. **Öncelik:** TAHLIYE 0, HAZMAT 1, NORMAL 2, SAYI
   `KOMUT_SAYACI` (614) artar, `son sonuç` (616) TAMAM / DOLU / GECERSIZ olur, kabul edilen
   siparişin id'si `son sipariş`te (615). Kuyruk doluysa komut atılır ve `CMD_QUEUE_DROPS` (618)
   artar. Sipariş tablosu doluyken (16 yuvanın hepsi aktif) sonuç DOLU'dur; sonra yeniden denenir.
+- **Sistem komutu (F5):** 20–22 (`SYS_KOMUT`, `ARG1`, `ARG2`) **FC16 ile tek istekte** yazılır;
+  her zaman 0 okunur. ModbusSrv komutu doğrular (geçersiz kod / aralık → exception 03), Safety
+  komutlarını SafetyQueue'ya koyar. Sonuç güvenlik bloğundadır: `KOMUT_SAYACI` (442) artınca
+  `SON_SONUC` (441) geçerlidir. GUI yazmadan önce sayacı okur, sonra 20 ms arayla en çok 10 kez
+  yoklar.
+
+| Kod | Komut | ARG1 | ARG2 | Kim işler |
+|---|---|---|---|---|
+| 1 | `BLACKBOX_DUMP` | — | — | Logger: korunan halkayı UDP 5003'ten REPLAY bayrağıyla gönderir, sonra bırakır |
+| 2 | `ESTOP_RELEASE` | — | — | Safety. **TODO(F7):** şimdilik düz komut; F7'de kimliği doğrulanmış güvenli posta kutusu |
+| 3 | `MODE_SET` | depo (A 0, B 1, C 2) | mod (NORMAL 0, YANGIN 1, SIZINTI 2, BAKIM 3) | Safety → SysEvents mod bitleri |
+| 4 | `CAPS_OVERRIDE` | robot *k* (0..15) | maske | Safety; `caps_valid` bozuksa RED + `CAPS_NACK` logu |
+| 5 | `FAULT_INJECT` | tür (1..11, aşağıda) | — | yalnızca IAR Debug (`HNG_FAULT_INJECT=1`); Release'te ve simülatörde exception 03 |
+
 - Değerler RAM'dedir; kart resetlenince açılış değerlerine döner.
 - 1000 `SECURE_REQ_LEN`, 1001–1070 `SECURE_REQ_DATA`: **F7**. F2'de bu adresler exception 02 verir.
 
@@ -289,7 +352,7 @@ SUSPENDED 4, DONE 5, FAILED 6. **Öncelik:** TAHLIYE 0, HAZMAT 1, NORMAL 2, SAYI
 | 5000 | PC → kart | UDP echo (yalnızca Debug derlemesi) |
 | 5001 | kart → 192.168.10.1 | **TELEMETRY**: `TELEM_PERIOD_MS`'te bir (açılışta 100 ms → 10 Hz), `TELEMETRY_ENABLE` açıkken |
 | 5002 | kart → 192.168.10.255 (yayın) | **otobüs aynası**: robotlar ve çekirdek arasındaki her otobüs mesajı |
-| 5003 | kart → 192.168.10.1 | log (F5) |
+| 5003 | kart → 192.168.10.1 | **LOG_RECORD** (F5): 40 kayıtta bir ya da en geç 1 s'de, `LOG_STREAM_ENABLE` açıkken |
 
 Kart 5001–5003 akışlarını tek soketten (`NetTx` görevi, yerel port 5001) gönderir; kaynak port
 her zaman 5001'dir (5000'deki debug echo'nun kendi soketi vardır). Windows'ta bu paketlerin uygulamaya ulaşması için ağ profili **Özel** olmalı ve
@@ -336,8 +399,14 @@ x 42000, y −4000, z 1500, vx −1500, vy 0, vz 500, %87, arıza yok, iş 0x123
 | TASK_DONE | 22 | robot → 01 | 7 bayt: iş, epoch, sonuç, ürün | iş bitince ya da başarısız olunca |
 | INVENTORY | 60 | robot → 01 | 5 bayt: ürün, olay, düğüm | tarayan robot bozuk ürün görünce (olay 1) |
 | ORDER_STATUS | 11 | 01 → 00 | 11 bayt: sipariş, durum, adım, neden, kargo, ürün, iş, sku | siparişin durumu / adımı değişince |
+| MODE_SET | 40 | 01 → FA / FB / FC | 2 bayt: depo, yeni mod | **F5**, Safety modu değiştirince (robotu 50 ms adımını beklemeden uyandırır) |
+| CAPS_OVERRIDE | 41 | 01 → robot | 2 bayt: maske (u16) | **F5**, geçerli CAPS_OVERRIDE'da |
+| ACK (NACK) | 80 | 01 → 00 | 6 bayt: istek tipi (41), kabul (0 = NACK), robot, neden (1: yetenek bağımlılığı), maske (u16) | **F5**, reddedilen CAPS_OVERRIDE'da |
 
 Dokümandaki örnek E-STOP: `A5 5A 02 7F 01 FF 00 00 00 2A 00 01 00 EE 34` (SEQ 42).
+F5 mesajlarının asıl değeri Safety'nin durumundadır (robot eff_caps'i oradan okur); otobüs mesajı
+robotu uyandırır ve Wireshark'ta görünmesini sağlar. E-STOP'un kaynağı (buton / Modbus) yükte değil,
+`ESTOP` log olayındadır.
 HEARTBEAT'in SEQ'i robot başına ayrı sayaçtır. 16 robotla 5002'de ~160 çerçeve/s akar; F4 iş
 mesajları buna saniyede birkaç çerçeve ekler.
 
@@ -354,7 +423,8 @@ mesajları buna saniyede birkaç çerçeve ekler.
 
 - **İş sonucu (TASK_DONE sonucu, TASK_ACK nedeni):** TAMAM 0, HASARLI 1 (INSPECT: ürün bozuk),
   YOL_YOK 2, URUN_YOK 3, KAYNAK_YOK 4 (DockSem / rampa yuvası yok), MESGUL 5, YETENEK 6,
-  ASKIYA 7 (Dispatcher isteğiyle bırakıldı, iş SUSPENDED; yalnızca TASK_DONE).
+  ASKIYA 7 (Dispatcher isteğiyle bırakıldı, iş SUSPENDED; yalnızca TASK_DONE), MOD 8 (F5: depo modu
+  ya da CAPS_OVERRIDE işin yeteneğini kaldırdı; Dispatcher işi uygun bir robota yeniden atar).
 - **PROGRESS işlemi:** GIT 1, Z 2, BEKLE 3, AL 4, BIRAK 5, KONTROL 6, SEVK 7, SARJ 8, KALK 9, IN 10.
 - **INVENTORY olayı:** BOZUK_BILDIRIM 1, GIRIS 2, SEVK_ARDA 3, SEVK_BASKA 4, IADE 5, KONTROL_BOZUK 6.
   F4'te kabloya yalnızca robotların bozuk bildirimi (1) çıkar; diğerleri ayrılmıştır.
@@ -376,14 +446,134 @@ hedefli E-STOP mesajı otobüse konur. Robot mesajı alınca hemen, almasa bile 
 adımında biti görüp durur (STOPPED, hız 0); E-STOP kalkana kadar yerinden kıpırdamaz, ama
 heartbeat'i sürer.
 
+## Depo modları ve yetenek kısıtlaması (F5)
+
+`eff_caps = caps & caps_override & mode_mask[depot_mode[robot.depo]]` (`firmware/App/safety/modlar.h`).
+Mod değişikliği yolu: Modbus `MODE_SET` → ModbusSrv → SafetyQueue → Safety → `SysEvents` mod bitleri
+(depo *d* için mod *m*: bit 1 + 3*d* + (*m* − 1); bit 0 ESTOP) → her robot ve Dispatcher bir sonraki
+50 ms adımında görür. Mod `DEPOT_MODE` (5–7) ve `MODE_CHANGE` log olayında görünür.
+
+| Mod | mode_mask | Robotlar | Dispatcher |
+|---|---|---|---|
+| NORMAL 0 | 0xFFFF | — | — |
+| YANGIN 1 | MOVE \| SCAN \| DETECT | o depodaki taşıyıcılar ürünü bulundukları hücreye bırakır (ürün durumu YERDE 6), işi MOD sonucuyla keser ve çıkışa (GİRİŞ kapısı) gider; diğerleri işini bırakıp çıkışa gider. Çıkış tek hücre: 10 s tıkalı kalan robot olduğu yerde bekler | o depoya taşıma işi atanmaz; yerdeki ürün YANGIN kalkınca rafa yerleştirilir |
+| SIZINTI 2 | HAZMAT yetenekli robotta 0xFFFF, diğerlerinde 0 | HAZMAT olmayanlar MOVE'u kaybeder: parça ortasındaysa a_max ile yavaşlayıp durur, işini MOD sonucuyla bırakır | HAZMAT olmayan robota iş atanmaz |
+| BAKIM 3 | 0 | depodaki robotlar durur, işlerini bırakır; başka depoya geçemez | o depoya iş atanmaz |
+| E-STOP | (global) | `motion_enable = 0`: hız 0, STOPPED | atama durur |
+
+**CAPS_OVERRIDE:** robot başına 16 bit maske (açılışta 0xFFFF). `caps_valid(maske)` (CARRY → MOVE,
+HEAVY → CARRY, HAZMAT → CARRY) bozuksa komut RED, `CAPS_RED` (443) artar, `CAPS_NACK` loglanır,
+maske değişmez. Geçerliyse `CAPS_OVERRIDE` loglanır; 456–471'de görünür.
+
+**E-STOP sırası (`estop_engage`):** `g_motion_enable = 0` (tek bayt) → `SysEvents` ESTOP biti →
+otobüse FF hedefli E-STOP (timeout 0) → `ESTOP` logu. Kaynak: PC13 butonu (EXTI, 50 ms sekme
+bastırma, Safety queue set'inde semafor) ya da Modbus coil 0. Ölçüm: PE13 (D3) EXTI kesmesinin
+başında, PE14 (D4) `motion_enable = 0` yazılınca tersine döner (kabul: iki kenar arası ≤ 5 ms).
+
+## Log akışı ve kara kutu (F5)
+
+### Kayıt (`log_rec_t`, 32 bayt, **little-endian**)
+
+Kayıt kabloya bellekteki gibi gider (HANGAR çerçeve başlığı big-endian, kayıtlar little-endian).
+
+| Ofset | Boy | Alan | Not |
+|---|---|---|---|
+| 0 | 4 | ts_us | TIM2, 1 MHz (simülatörde çalışma süresi) |
+| 4 | 2 | seq | her olayda +1 (düşen kayıtta da): PC'deki boşluk kayıp kayıttır; 65535 → 0 sarar |
+| 6 | 1 | src | SISTEM 01, SAFETY 02, MODBUS 03, BUS 04, NETTX 05, DISPATCHER 06, WDG 07, LOGGER 08, MONITOR 09, ISR 0A; robotlar kendi id'leriyle (10–1F) |
+| 7 | 1 | level | ERROR 0, WARN 1, INFO 2, DEBUG 3 (`LOG_LEVEL`, HR 1'den büyük olanlar yazılmaz) |
+| 8 | 2 | event | olay kodu, aşağıda |
+| 10 | 20 | args | olaya göre |
+| 30 | 2 | crc16 | ilk 30 bayt, CRC-16/CCITT-FALSE |
+
+### LOG_RECORD çerçevesi (TYPE 90, SRC 01, DST 00, UDP 5003)
+
+Yük: `[bayrak u8][N u8][N × 32 bayt kayıt]`, N ≤ 40 (en çok 1282 bayt). Bayrak: REPLAY 0x01 (kara
+kutu dökümü), SON 0x02 (dökümün son çerçevesi). Logger 100 ms'de bir LogQueue'dan (128 × 32 B,
+`log_olay` timeout 0: dolu ise `LOG_DROPS` artar, çağıran beklemez) en çok 128 kayıt alır, kara kutuya
+yazar ve 40 kayıtta bir (yarım parti en geç 1 s'de) çerçeve gönderir.
+
+**Kara kutu:** DTCM `.noinit_dtcm`'de iki halka × 256 kayıt. Açılışta önceki çalışmanın halkası
+geçerliyse silinmez (KORUNAN, sayısı 448'de) ve yeni kayıtlar öteki halkaya yazılır. `BLACKBOX_DUMP`
+korunan halkayı eskiden yeniye REPLAY bayrağıyla gönderir (turda en çok 2 çerçeve), son çerçevede SON,
+sonra halkayı bırakır (448 → 0) ve `BLACKBOX_DUMP` olayını loglar. REPLAY kayıtlarının seq'i önceki
+çalışmanındır; canlı akışın boşluk sayımına katılmaz.
+
+### Olay kataloğu (`firmware/App/diag/log_kayit.h`)
+
+Argümanlar little-endian; boş bırakılan baytlar 0.
+
+| Kod | Olay | Kaynak | args |
+|---|---|---|---|
+| 0001 | BOOT | SISTEM | reset nedeni u8, fault tipi u8, ardışık u8, SAFE u8, BUILD_HASH u32 @4 |
+| 0002 / 0003 | LINK_UP / LINK_DOWN | SISTEM | — (Plus-TCP ağ olayı; DOWN: WARN) |
+| 0004 | MODE_CHANGE | SAFETY | depo u8, eski mod u8, yeni mod u8 |
+| 0005 | ESTOP | SAFETY | kaynak u8 (BUTON 1, MODBUS 2) |
+| 0006 | ESTOP_RELEASE | SAFETY | — |
+| 0007 | SAFE_MODE | SISTEM | ardışık u8 |
+| 0008 | CAPS_OVERRIDE | SAFETY | robot id u8, —, maske u16 @2 |
+| 0009 | CAPS_NACK | SAFETY | robot id u8, —, maske u16 @2 |
+| 000A | FAULT_RECORD | SISTEM | tip u8, —×3, pc u32 @4, lr u32 @8, cfsr u32 @12, satır u32 @16 (açılışta, önceki fault için) |
+| 000B | WDG_STUCK | WDG | maske u32 |
+| 000C | FAULT_INJECT | SISTEM | tür u8 (WARN; ardından enjeksiyon) |
+| 000D | BLACKBOX_DUMP | LOGGER | gönderilen kayıt u16 |
+| 0010 | ORDER_NEW | DISPATCHER | sipariş u16, sku u8, —, km u16 @4 |
+| 0011 | ORDER_DONE | DISPATCHER | sipariş u16, durum u8, neden u8, süre s u16 @4 (BASARISIZ ise WARN) |
+| 0012 | JOB_ASSIGN | DISPATCHER | iş u16, epoch u16, robot u8, tür u8, öncelik u8 |
+| 0013 / 0014 | JOB_DONE / JOB_FAIL | DISPATCHER | iş u16, epoch u16, robot u8, sonuç u8 (FAIL: WARN) |
+| 0015 | PREEMPT | DISPATCHER | iş u16, lehine iş u16, robot u8 |
+| 0020 / 0021 | ROBOT_FAULT / FAILOVER | — | F6 |
+| 0022 | STALE_EPOCH | DISPATCHER | iş u16, epoch u16, robot u8 (fencing reddi, WARN) |
+| 0023 | POS | robot | x i32, y i32, z i32, durum u8 @12, batarya u8 @13, iş u16 @14 (robot başına 1 Hz) |
+| 0030–0032 | BUDGET_OVERRUN, LOCK_TIMEOUT, QUEUE_FULL | — | F6 (LOCK_TIMEOUT: kilit u8, QUEUE_FULL: kuyruk u8) |
+| 0040–0042 | SEC_TAG_FAIL, SEC_REPLAY, NET_POLICED | — | F7 |
+
+## Watchdog (F5)
+
+24 check-in slotu, 32 bitlik maske (fault kaydı 14–15, `WDG_STUCK`). GUI'deki adlar `wdg.c` ile
+aynıdır (NUnit testi denetler).
+
+| Bit | Slot | Bit | Slot |
+|---|---|---|---|
+| 0 | Safety | 8–23 | Robot10 … Robot1F (robot *k* → bit 8 + *k*) |
+| 1 | TmrSvc (100 ms yazılım zamanlayıcısı) | | |
+| 2 | ModbusSrv | | |
+| 3 | BusRouter | | |
+| 4 | NetTx | | |
+| 5 | Dispatcher | | |
+| 6 | Logger | | |
+| 7 | Monitor | | |
+
+WdgMgr (öncelik 3) 100 ms'de bir tarar; takılan slot yoksa IWDG1'i (nominal 250 ms) besler. Takılan
+slot varsa beslemeyi bırakır, fault kaydına IWDG tipi, maske ve ilk takılanın adı yazılır. Açlık
+denetçisi (TIM2 CC1 kesmesi, 25 ms) WdgMgr 150 ms çalışmadıysa o an çalışan görevin adını yazar.
+En kötü reset süresi 486 ms. IWDG debugger'da durur. `HNG_IWDG_ENABLE=0` derlemesinde takılma
+loglanır ama reset olmaz.
+
+## FAULT_INJECT türleri (F5, yalnızca IAR Debug)
+
+| Tür | Ad | Beklenen kayıt |
+|---|---|---|
+| 1 | NULL yazma | MEM, CFSR DACCVIOL, MMFAR 0, PC → `enjeksiyon.c:satır` |
+| 2 | sıfıra bölme | USAGE, CFSR DIVBYZERO (CCR.DIV_0_TRP), PC → `enjeksiyon.c:satır` |
+| 3 | NULL fonksiyon | USAGE INVSTATE / MEM IACCVIOL, LR → çağıran satır |
+| 4 | yığın taşması | STACK_OVF, görev adı (PC 0) |
+| 5 | assert | ASSERT, dosya:satır (satır kayıtta) |
+| 6 | HANG robot | IWDG, "Robot10" |
+| 7 | sonsuz döngü | IWDG (açlık), "Dispatcher" |
+| 8 | meşgul döngü | IWDG (açlık), "Mesgul10" (öncelik 10'da CPU yiyen görev) |
+| 9 | ters kilit | ASSERT, `kilit.c` (kilit sırası ihlali) |
+| 10 | deadlock | IWDG, maske "Dispatcher, Robot10" |
+| 11 | log seli | reset yok: LOG_DROPS artar, hiçbir görev bloklanmaz |
+
 ## GUI'nin okuma planı (`gui/Hangar.Core/ModbusWorker.cs`)
 
 | Sıklık | İstekler | İstek/s |
 |---|---|---|
 | 5 Hz | FC04 0–21 (1) + robot blokları (3) | 20 |
-| 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 500–559 | 5 |
+| 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 440–471 (F5), FC04 500–559 | 6 |
 | 2 Hz (F4) | FC04 600–647, 650–761, ürünler 800–924 + 925–927, iş tablosu 1200–1324 (+ en çok 3) | 10–14 |
-| yazmadan sonra | coil: sistem bloğu + coil + DI (3); ayar: FC03 0–3 (1); sipariş: 600–647 (1) | — |
+| yazmadan sonra | coil: sistem bloğu + coil + DI (3); ayar: FC03 0–3 (1); sipariş: 600–647 (1); sistem komutu (F5): 440–471 önce, FC16 20–22, sonuç gelene kadar 440–471 (20 ms arayla en çok 10), sonra sistem bloğu | — |
 
 Toplam ~35–40 istek/s; kartın 100 istek/s sınırının yarısından az. GUI ile bir test betiği aynı
 anda çalışırsa ikisinin toplamı sınırı aşabilir ve exception 06 görülür (beklenen davranış;

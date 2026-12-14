@@ -17,6 +17,8 @@
 #include "udp_echo.h"
 #include "modbus_srv.h"
 #include "net_tx.h"
+#include "log_kayit.h"
+#include "hangar_types.h"
 #include <string.h>
 
 /* STM32 NetworkInterface.c icinde tanimli; Plus-TCP basliklarinda bildirimi yok. */
@@ -209,10 +211,12 @@ void vApplicationIPNetworkEventHook_Multi(eIPCallbackEvent_t eNetworkEvent,
         udp_echo_ag_hazir();
         modbus_srv_ag_hazir();
         net_tx_ag_hazir();
+        log_olay(LOG_SRC_SISTEM, HNG_LOG_INFO, EVT_LINK_UP, NULL, 0U);
     }
     else
     {
         g_ag_durumu.ayakta = 0U;
         g_ag_durumu.dusme_sayisi++;
+        log_olay(LOG_SRC_SISTEM, HNG_LOG_WARN, EVT_LINK_DOWN, NULL, 0U);
     }
 }

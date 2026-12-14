@@ -231,6 +231,8 @@
                 <debug>1</debug>
                 <option>
                     <name>CCDefines</name>
+                    <state>HNG_FAULT_INJECT=1</state>
+                    <state>HNG_IWDG_ENABLE=1</state>
                     <state>STM32H753xx</state>
                     <state>HSE_VALUE=5000000</state>
                     <state>STM32H7</state>
@@ -311,11 +313,11 @@
                 </option>
                 <option>
                     <name>IExtraOptionsCheck</name>
-                    <state>0</state>
+                    <state>1</state>
                 </option>
                 <option>
                     <name>IExtraOptions</name>
-                    <state></state>
+                    <state>--no_path_in_file_macros</state>
                 </option>
                 <option>
                     <name>CCLangConformance</name>
@@ -1131,7 +1133,15 @@
         <settings>
             <name>BUILDACTION</name>
             <archiveVersion>2</archiveVersion>
-            <data />
+            <data>
+                <buildActions>
+                    <buildAction>
+                        <cmdline>cmd /c "$PROJ_DIR$\build_info.bat"</cmdline>
+                        <workingDirectory>$PROJ_DIR$</workingDirectory>
+                        <buildSequence>preCompile</buildSequence>
+                    </buildAction>
+                </buildActions>
+            </data>
         </settings>
         <settings>
             <name>Coder</name>
@@ -1370,6 +1380,7 @@
                 <option>
                     <name>CCDefines</name>
                     <state>NDEBUG</state>
+                    <state>HNG_IWDG_ENABLE=1</state>
                     <state>STM32H753xx</state>
                     <state>HSE_VALUE=5000000</state>
                     <state>STM32H7</state>
@@ -1450,11 +1461,11 @@
                 </option>
                 <option>
                     <name>IExtraOptionsCheck</name>
-                    <state>0</state>
+                    <state>1</state>
                 </option>
                 <option>
                     <name>IExtraOptions</name>
-                    <state></state>
+                    <state>--no_path_in_file_macros</state>
                 </option>
                 <option>
                     <name>CCLangConformance</name>
@@ -2270,7 +2281,15 @@
         <settings>
             <name>BUILDACTION</name>
             <archiveVersion>2</archiveVersion>
-            <data />
+            <data>
+                <buildActions>
+                    <buildAction>
+                        <cmdline>cmd /c "$PROJ_DIR$\build_info.bat"</cmdline>
+                        <workingDirectory>$PROJ_DIR$</workingDirectory>
+                        <buildSequence>preCompile</buildSequence>
+                    </buildAction>
+                </buildActions>
+            </data>
         </settings>
         <settings>
             <name>Coder</name>
@@ -2301,6 +2320,27 @@
         <group>
             <name>diag</name>
             <file>
+                <name>$PROJ_DIR$\..\App\diag\enjeksiyon.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\enjeksiyon.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\fault.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\fault.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\fault_isleyiciler.s</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\fault_kayit.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\fault_kayit.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\diag\kilit.c</name>
             </file>
             <file>
@@ -2310,7 +2350,46 @@
                 <name>$PROJ_DIR$\..\App\diag\reset_nedeni.c</name>
             </file>
             <file>
+                <name>$PROJ_DIR$\..\App\diag\log_kayit.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\log_kayit.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\logger.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\logger.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\monitor.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\monitor.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\diag\reset_nedeni.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\surum.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\wdg.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\wdg.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\wdg_mgr.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\wdg_mgr.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\zaman.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\diag\zaman.h</name>
             </file>
         </group>
         <group>
@@ -2453,6 +2532,18 @@
         </group>
         <group>
             <name>safety</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\safety\modlar.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\safety\modlar.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\safety\safety.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\safety\safety.h</name>
+            </file>
             <file>
                 <name>$PROJ_DIR$\..\App\safety\sys_olaylar.c</name>
             </file>

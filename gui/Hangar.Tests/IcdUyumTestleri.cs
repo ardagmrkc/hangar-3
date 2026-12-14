@@ -41,11 +41,55 @@ public partial class IcdUyumTestleri
         ["REG_IN_ROBOT_TABAN"] = Icd.InRobotTaban,
         ["REG_ROBOT_BLOK_BOYU"] = Icd.RobotBlokBoyu,
         ["REG_IN_FAULT_RECORD"] = Icd.InFaultRecord,
-        ["REG_IN_FAULT_RECORD_BOYU"] = Icd.InFaultRecordBoyu,
         ["REG_IN_TIMING_TABLE"] = Icd.InTimingTable,
         ["REG_IN_TIMING_TABLE_BOYU"] = Icd.InTimingTableBoyu,
         ["REG_IN_SECURE_RESP"] = Icd.InSecureResp,
         ["REG_IN_SECURE_RESP_BOYU"] = Icd.InSecureRespBoyu,
+        // F5: fault kaydi, guvenlik blogu, sistem komutu, log
+        ["FREG_TIP"] = Icd.FregTip,
+        ["FREG_ARDISIK"] = Icd.FregArdisik,
+        ["FREG_PC"] = Icd.FregPc,
+        ["FREG_LR"] = Icd.FregLr,
+        ["FREG_CFSR"] = Icd.FregCfsr,
+        ["FREG_HFSR"] = Icd.FregHfsr,
+        ["FREG_MMFAR"] = Icd.FregMmfar,
+        ["FREG_BFAR"] = Icd.FregBfar,
+        ["FREG_WDG_MASKE"] = Icd.FregWdgMaske,
+        ["FREG_TICK"] = Icd.FregTick,
+        ["FREG_SATIR"] = Icd.FregSatir,
+        ["FREG_GOREV"] = Icd.FregGorev,
+        ["FREG_XPSR"] = Icd.FregXpsr,
+        ["FREG_EXC_RETURN"] = Icd.FregExcReturn,
+        ["FREG_BOYU"] = Icd.InFaultRecordBoyu,
+        ["FAULT_GOREV_ADI"] = Icd.FaultGorevAdi,
+        ["REG_IN_GUVENLIK_TABAN"] = Icd.InGuvenlikTaban,
+        ["REG_IN_GUVENLIK_BOYU"] = Icd.InGuvenlikBoyu,
+        ["REG_GV_SON_KOMUT"] = Icd.GvSonKomut,
+        ["REG_GV_SON_SONUC"] = Icd.GvSonSonuc,
+        ["REG_GV_KOMUT_SAYACI"] = Icd.GvKomutSayaci,
+        ["REG_GV_CAPS_RED"] = Icd.GvCapsRed,
+        ["REG_GV_ESTOP_KAYNAK"] = Icd.GvEstopKaynak,
+        ["REG_GV_ESTOP_SAYISI"] = Icd.GvEstopSayisi,
+        ["REG_GV_ARDISIK"] = Icd.GvArdisik,
+        ["REG_GV_GUVENLI_MOD"] = Icd.GvGuvenliMod,
+        ["REG_GV_KORUNAN_KAYIT"] = Icd.GvKorunanKayit,
+        ["REG_GV_LOG_SEQ"] = Icd.GvLogSeq,
+        ["REG_GV_LOG_KAYIT"] = Icd.GvLogKayit,
+        ["REG_GV_LOG_DROPS"] = Icd.GvLogDrops,
+        ["REG_GV_LOG_CERCEVE"] = Icd.GvLogCerceve,
+        ["REG_GV_ENJEKSIYON"] = Icd.GvEnjeksiyon,
+        ["REG_GV_CAPS_OVERRIDE"] = Icd.GvCapsOverride,
+        ["REG_HR_SYS_KOMUT"] = Icd.HrSysKomut,
+        ["REG_HR_SYS_ARG1"] = Icd.HrSysArg1,
+        ["REG_HR_SYS_ARG2"] = Icd.HrSysArg2,
+        ["REG_HR_SYS_SAYISI"] = Icd.HrSysSayisi,
+        ["LOG_ARG_BOYU"] = Icd.LogArgBoyu,
+        ["LOG_CERCEVE_KAYIT"] = Icd.LogCerceveKayit,
+        ["LOG_YUK_BASLIK"] = Icd.LogYukBaslik,
+        ["LOG_BAYRAK_REPLAY"] = Icd.LogBayrakReplay,
+        ["LOG_BAYRAK_SON"] = Icd.LogBayrakSon,
+        ["BB_KAYIT"] = Icd.BbKayit,
+        ["MOD_SAYISI"] = Icd.ModSayisi,
         ["REG_ROBOT_ID_TIP"] = Icd.RobotIdTip,
         ["REG_ROBOT_DEPO_DURUM"] = Icd.RobotDepoDurum,
         ["REG_ROBOT_CAPS"] = Icd.RobotCaps,
@@ -229,6 +273,14 @@ public partial class IcdUyumTestleri
         ("KARGO_", typeof(Kargo), []),
         ("DSP_KOMUT_", typeof(SiparisKomutu), []),
         ("DSP_SONUC_", typeof(KomutSonucu), []),
+        // F5
+        ("FAULT_", typeof(FaultTipi), ["FAULT_TIP_SAYISI", "FAULT_GOREV_ADI"]),
+        ("SYS_KOMUT_", typeof(SistemKomutTuru), ["SYS_KOMUT_SAYISI"]),
+        ("SYS_SONUC_", typeof(SistemSonucu), []),
+        ("ENJ_", typeof(EnjeksiyonTuru), ["ENJ_SAYISI", "ENJ_HEDEF_"]),
+        ("ESTOP_SRC_", typeof(EstopKaynagi), []),
+        ("LOG_SRC_", typeof(LogKaynagi), []),
+        ("EVT_", typeof(OlayKodu), []),
     ];
 
     private static Dictionary<string, long> cTanimlari = [];
@@ -252,6 +304,10 @@ public partial class IcdUyumTestleri
             "firmware/App/dispatch/dispatcher.h",
             "firmware/App/dispatch/envanter.h",
             "firmware/App/dispatch/is_tablosu.h",
+            "firmware/App/diag/fault_kayit.h",
+            "firmware/App/diag/log_kayit.h",
+            "firmware/App/diag/enjeksiyon.h",
+            "firmware/App/safety/modlar.h",
         ];
         cTanimlari = [];
         foreach (string b in basliklar)
@@ -301,6 +357,19 @@ public partial class IcdUyumTestleri
             }
         }
     }
+
+    [Test]
+    public void WDG_slot_adlari_wdg_c_ile_ayni()
+    {
+        string c = File.ReadAllText(Path.Combine(DepoKoku.Bul(), "firmware/App/diag/wdg.c"));
+        int bas = c.IndexOf("\"Safety\"", StringComparison.Ordinal);
+        Assert.That(bas, Is.GreaterThan(0), "wdg.c ad tablosu");
+        string[] adlar = [.. AdDeseni().Matches(c[bas..]).Select(m => m.Groups[1].Value).Take(TaniAdlari.WdgSlotlari.Length)];
+        Assert.That(adlar, Is.EqualTo(TaniAdlari.WdgSlotlari));
+    }
+
+    [GeneratedRegex("\"([A-Za-z0-9]+)\"")]
+    private static partial Regex AdDeseni();
 
     private static bool Haric(string ad, string[] haric) =>
         haric.Any(h => h.EndsWith('_') ? ad.StartsWith(h, StringComparison.Ordinal) : ad == h);

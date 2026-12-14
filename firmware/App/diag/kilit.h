@@ -68,6 +68,11 @@ void kilit_baslat(void);
 uint32_t kilit_al(kilit_id_t id);
 void kilit_birak(kilit_id_t id);
 
+/* F5 FAULT_INJECT (yalnizca debug): kilit sirasi denetimini ve TLS maskesini
+ * atlayarak mutex'i portMAX_DELAY ile alir (bilerek deadlock denemesi).
+ * Firmware'de, HNG_FAULT_INJECT derlemesinde vardir. */
+void kilit_ham_al(kilit_id_t id);
+
 /* Cagiran gorevin tuttugu kilitlerin maskesi (bit id). */
 uint32_t kilit_tutulan(void);
 

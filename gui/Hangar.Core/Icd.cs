@@ -65,9 +65,46 @@ public static class Icd
     public const int RobotUrun = 14;     // tasinan urun (0 yok), F4
     public const int RobotHedef = 15;    // gidilen dugum (0xFFFF yok), F4
 
-    // Sonraki fazlarin bloklari (F2'de sifir okunur)
+    // F5 fault kaydi 400-431 (fault_kayit.h FREG_*): 32 bit degerler ust kelime once,
+    // gorev adi 2 karakter / register (ilk karakter ust baytta)
     public const int InFaultRecord = 400;
     public const int InFaultRecordBoyu = 32;
+    public const int FregTip = 0;
+    public const int FregArdisik = 1;
+    public const int FregPc = 2;
+    public const int FregLr = 4;
+    public const int FregCfsr = 6;
+    public const int FregHfsr = 8;
+    public const int FregMmfar = 10;
+    public const int FregBfar = 12;
+    public const int FregWdgMaske = 14;
+    public const int FregTick = 16;
+    public const int FregSatir = 18;
+    public const int FregGorev = 20;
+    public const int FregXpsr = 28;
+    public const int FregExcReturn = 30;
+    public const int FaultGorevAdi = 16;
+
+    // F5 guvenlik blogu 440-471 (regmap.h REG_GV_*)
+    public const int InGuvenlikTaban = 440;
+    public const int InGuvenlikBoyu = 32;
+    public const int GvSonKomut = 0;
+    public const int GvSonSonuc = 1;
+    public const int GvKomutSayaci = 2;
+    public const int GvCapsRed = 3;
+    public const int GvEstopKaynak = 4;
+    public const int GvEstopSayisi = 5;
+    public const int GvArdisik = 6;
+    public const int GvGuvenliMod = 7;
+    public const int GvKorunanKayit = 8;
+    public const int GvLogSeq = 9;
+    public const int GvLogKayit = 10;      // 10-11
+    public const int GvLogDrops = 12;      // 12-13
+    public const int GvLogCerceve = 14;
+    public const int GvEnjeksiyon = 15;
+    public const int GvCapsOverride = 16;  // 16-31: robot k
+
+    // Sonraki fazlarin bloklari (sifir okunur)
     public const int InTimingTable = 500;
     public const int InTimingTableBoyu = 60;
     public const int InSecureResp = 2000;
@@ -172,6 +209,23 @@ public static class Icd
     public const int KmVarsayilan = 10;
     public const int KmAzami = 2000;
     public const int ArdaKargoKmAzami = 50;
+
+    // F5 sistem komutu: SYS_COMMAND, ARG1, ARG2 tek FC16 ile (HR 20-22).
+    // Sonuc guvenlik blogunda (GvSonSonuc, GvKomutSayaci).
+    public const int HrSysKomut = 20;
+    public const int HrSysArg1 = 21;
+    public const int HrSysArg2 = 22;
+    public const int HrSysSayisi = 3;
+
+    // F5 LOG_RECORD (0x90) yuku ve kara kutu (log_kayit.h)
+    public const int LogKayitBoyu = 32;
+    public const int LogArgBoyu = 20;
+    public const int LogCerceveKayit = 40;
+    public const int LogYukBaslik = 2;
+    public const byte LogBayrakReplay = 0x01;
+    public const byte LogBayrakSon = 0x02;
+    public const int BbKayit = 256;
+    public const int ModSayisi = 4;
 
     // UDP portlari (F3, firmware/App/net/net_tx.h). Kart telemetriyi PC'ye
     // (192.168.10.1:5001), otobus aynasini yayina (192.168.10.255:5002) yollar.

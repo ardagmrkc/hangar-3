@@ -253,6 +253,12 @@ static uint32_t tutarlilik(void)
                 ok = 0U;
             }
             break;
+        case URUN_YERDE:
+            if ((harita_gecilir(u->dugum, 0U) == 0U) || (u->tutan != 0U))
+            {
+                ok = 0U;
+            }
+            break;
         default:
             ok = 0U;
             break;
@@ -447,6 +453,7 @@ uint32_t env_kopyala(urun_t hedef[ENV_URUN_AZAMI], env_ozet_t *ozet)
                 case URUN_TASINIYOR: ozet->tasinan++;   break;
                 case URUN_KONTROLDE: ozet->kontrolde++; break;
                 case URUN_RAMPADA:   ozet->rampada++;   break;
+                case URUN_YERDE:     ozet->yerde++;     break;
                 default:             ozet->giriste++;   break;
                 }
                 if (u->sku < ENV_SKU_SAYISI)
@@ -670,7 +677,7 @@ uint32_t env_al(uint16_t urun, uint8_t robot, dugum_t dugum)
 
         if ((i < ENV_URUN_AZAMI) && (urunler[i].dugum == dugum) &&
             ((urunler[i].durum == URUN_RAFTA) || (urunler[i].durum == URUN_KONTROLDE) ||
-             (urunler[i].durum == URUN_GIRISTE)))
+             (urunler[i].durum == URUN_GIRISTE) || (urunler[i].durum == URUN_YERDE)))
         {
             urun_t *u = &urunler[i];
 
@@ -797,6 +804,31 @@ uint8_t env_rampa_ayir(uint16_t urun)
         kilit_birak(KILIT_ENVANTER);
     }
     return yuva;
+}
+
+uint32_t env_yere_birak(uint16_t urun, uint8_t robot, dugum_t dugum)
+{
+    uint32_t tamam = 0U;
+
+    if (kilitle() != 0U)
+    {
+        uint32_t const i = tasinan(urun, robot);
+
+        if ((i < ENV_URUN_AZAMI) && (harita_gecilir(dugum, 0U) != 0U))
+        {
+            urunler[i].durum = URUN_YERDE;
+            urunler[i].tutan = 0U;
+            urunler[i].dugum = dugum;
+            urunler[i].z = 0;
+            tamam = 1U;
+        }
+        else
+        {
+            g_env.hata++;
+        }
+        kilit_birak(KILIT_ENVANTER);
+    }
+    return tamam;
 }
 
 void env_rampa_birak(uint16_t urun)

@@ -50,6 +50,12 @@ pos_t kin_konum(const kin_parca_t *p);
 /* Anlik hiz vektoru (mm/s). */
 void kin_hiz_vektoru(const kin_parca_t *p, int16_t *vx, int16_t *vy, int16_t *vz);
 
+/* Frenle (F5: mod MOVE'u kaldirdi): hiz adim basina a_max ile azalir,
+ * robot parca uzerinde ilerleyerek durur; parca yarim kalabilir ve sonra
+ * kin_adim ile 0 hizdan surdurulur. kin_adim'in frenleme egrisi sayesinde
+ * parcanin sonu asilmaz. 1: parcanin sonuna varildi (hiz 0). */
+uint32_t kin_frenle(kin_parca_t *p, uint32_t a_max, uint32_t dt_ms);
+
 /* E-STOP "sanal motor surucusu": hiz aninda 0, konum oldugu yerde kalir. */
 void kin_durdur(kin_parca_t *p);
 

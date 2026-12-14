@@ -21,6 +21,7 @@ public sealed record Anlik(
     IReadOnlyList<bool>? Coiller,
     IReadOnlyList<bool>? DiscreteGirisler,
     IReadOnlyList<ushort>? ArizaKaydi,
+    IReadOnlyList<ushort>? GuvenlikBlogu,
     IReadOnlyList<ushort>? ZamanlamaTablosu,
     DispatcherOzeti? Ozet,
     IReadOnlyList<SiparisKaydi> Siparisler,
@@ -56,11 +57,22 @@ public sealed record DispatcherKomutu(SiparisKomutu Tur, int Sku, int Km) : Modb
 }
 
 /// <summary>
+/// F5 sistem komutu: SYS_COMMAND, ARG1, ARG2 tek FC16 ile (HR 20-22). Kart
+/// komutu Safety gorevine verir; sonuc guvenlik blogunda (440-471) gorunur.
+/// Worker yazdiktan sonra KOMUT_SAYACI degisene kadar (en fazla ~200 ms)
+/// blogu okur ve sonucu dondurur (RED: NACK, DOLU: SafetyQueue dolu).
+/// </summary>
+public sealed record SistemKomutu(SistemKomutTuru Tur, ushort Arg1 = 0, ushort Arg2 = 0) : ModbusKomut
+{
+    public ushort[] Registerler() => [(ushort)Tur, Arg1, Arg2];
+}
+
+/// <summary>
 /// Karta tek erisim noktasi. EasyModbus ModbusClient thread-safe olmadigi icin
 /// baglantiyi yalnizca bu sinifin gorevi kullanir:
 ///  - 5 Hz: sistem blogu (1 istek) + robot bloklari (3 istek)
 ///  - 1 Hz: holding 0-3, coil'ler, discrete input'lar, ariza kaydi, zamanlama
-///    tablosu (5 istek)
+///    tablosu, guvenlik blogu (6 istek)
 ///  - 2 Hz (F4): Dispatcher ozeti, siparisler, urunler (2), is tablosu
 ///    (1-4 istek); toplam ~35-40 istek/s (kartin siniri 100/s)
 ///  - yazma komutlari Channel uzerinden gelir, okumalardan once islenir;
@@ -84,6 +96,8 @@ public sealed class ModbusWorker : IAsyncDisposable
     public const int AzamiBeklemeMs = 8000;
     public const int ZamanAsimiMs = 1000;
     public const int KuyrukBoyu = 16;
+    public const int SonucDenemesi = 10;
+    public const int SonucAraligiMs = 20;
 
     private readonly IModbusBaglanti baglanti;
     private readonly string ip;
@@ -105,6 +119,7 @@ public sealed class ModbusWorker : IAsyncDisposable
     private bool[]? coiller;
     private bool[]? girisler;
     private ushort[]? arizaKaydi;
+    private ushort[]? guvenlik;
     private ushort[]? zamanlama;
     private DispatcherOzeti? ozet;
     private SiparisKaydi[] siparisler = [];
@@ -319,6 +334,14 @@ public sealed class ModbusWorker : IAsyncDisposable
                         is_.Sonuc.TrySetResult(null);
                         OzetOku();
                         break;
+                    case SistemKomutu k:
+                        {
+                            ushort[]? once = GuvenlikOku();
+                            baglanti.HoldingYaz(Icd.HrSysKomut, k.Registerler());
+                            is_.Sonuc.TrySetResult(SistemSonucuBekle(once?[Icd.GvKomutSayaci]));
+                            SistemOku();
+                            break;
+                        }
                     default:
                         throw new NotSupportedException(is_.Komut.GetType().Name);
                 }
@@ -335,6 +358,36 @@ public sealed class ModbusWorker : IAsyncDisposable
                 throw;
             }
         }
+    }
+
+    private ushort[]? GuvenlikOku()
+    {
+        ushort[]? g = Istek(b => b.InputOku(Icd.InGuvenlikTaban, Icd.InGuvenlikBoyu));
+        if (g is not null)
+        {
+            guvenlik = g;
+        }
+        return g;
+    }
+
+    /// <summary>KOMUT_SAYACI degisene kadar guvenlik blogunu okur; sonucu metne cevirir (null: kabul).</summary>
+    private string? SistemSonucuBekle(ushort? onceki)
+    {
+        for (int i = 0; i < SonucDenemesi; i++)
+        {
+            ushort[]? g = GuvenlikOku();
+            if ((g is not null) && ((onceki is null) || (g[Icd.GvKomutSayaci] != onceki)))
+            {
+                return (SistemSonucu)g[Icd.GvSonSonuc] switch
+                {
+                    SistemSonucu.Red => "Kart reddetti (NACK)",
+                    SistemSonucu.Dolu => "Kart meşgul: SafetyQueue dolu, tekrar deneyin",
+                    _ => null,
+                };
+            }
+            Thread.Sleep(SonucAraligiMs);
+        }
+        return "Kart komutun sonucunu bildirmedi (zaman aşımı)";
     }
 
     private void KomutlariReddet(string neden)
@@ -391,6 +444,7 @@ public sealed class ModbusWorker : IAsyncDisposable
         girisler = Istek(b => b.DiscreteOku(0, Icd.DiSayisi)) ?? girisler;
         arizaKaydi = Istek(b => b.InputOku(Icd.InFaultRecord, Icd.InFaultRecordBoyu)) ?? arizaKaydi;
         zamanlama = Istek(b => b.InputOku(Icd.InTimingTable, Icd.InTimingTableBoyu)) ?? zamanlama;
+        GuvenlikOku();
     }
 
     /// <summary>F4 bloklari. Bir parca gelmezse o tablonun eski hali kalir.</summary>
@@ -478,6 +532,7 @@ public sealed class ModbusWorker : IAsyncDisposable
             Coiller: coiller,
             DiscreteGirisler: girisler,
             ArizaKaydi: arizaKaydi,
+            GuvenlikBlogu: guvenlik,
             ZamanlamaTablosu: zamanlama,
             Ozet: ozet,
             Siparisler: siparisler,

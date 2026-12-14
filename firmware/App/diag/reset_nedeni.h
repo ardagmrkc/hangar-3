@@ -9,8 +9,9 @@
  * Bir reset birden fazla bayrak birakir: NRST pini her ic resette de
  * surulur, bu yuzden PINRSTF neredeyse her zaman 1'dir. Oncelik:
  * IWDG/WWDG > yazilim > guc acilisi/BOR > pin.
- * FAULT ayrimi RSR'den yapilamaz (fault isleyici yazilim reseti yapar);
- * F5'te .noinit fault kaydina bakilarak SW yerine FAULT yazilacak.
+ * FAULT ayrimi RSR'den yapilamaz (fault isleyici yazilim reseti yapar):
+ * reset_nedeni_kesinlestir .noinit fault kaydina bakarak SW yerine FAULT
+ * yazar (F5).
  */
 #ifndef RESET_NEDENI_H
 #define RESET_NEDENI_H
@@ -26,5 +27,10 @@
 
 /* HNG_RESET_* degerlerinden birini dondurur. */
 uint16_t reset_nedeni_coz(uint32_t rsr);
+
+/* neden SW ise ve gecerli fault kaydinin tipi (FAULT_*) YOK / IWDG degilse
+ * HNG_RESET_FAULT; aksi halde neden aynen. fault_tipi: kayit gecersizse
+ * FAULT_YOK verilir. */
+uint16_t reset_nedeni_kesinlestir(uint16_t neden, uint32_t fault_tipi);
 
 #endif /* RESET_NEDENI_H */

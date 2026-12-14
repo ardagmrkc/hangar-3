@@ -136,6 +136,7 @@ public enum UrunDurumu : byte
     Kontrolde = 3,
     Rampada = 4,
     Giriste = 5,
+    Yerde = 6,      // F5 YANGIN: tasiyici bulundugu hucreye birakti
 }
 
 /// <summary>Arayuze giden urun bayraklari (ENV_B_*; gercek bozukluk gizlidir).</summary>
@@ -258,7 +259,7 @@ public static class Adlar
 
     private static readonly string[] SiparisAdimlari = ["ürün seçimi", "PICK", "INSPECT", "TRANSFER", "LOAD", "bitti"];
     private static readonly string[] SiparisNedenleri = ["-", "stok yok", "zaman aşımı", "iş tekrar tekrar başarısız"];
-    private static readonly string[] UrunDurumlari = ["-", "rafta", "taşınıyor", "kontrolde", "rampada", "girişte"];
+    private static readonly string[] UrunDurumlari = ["-", "rafta", "taşınıyor", "kontrolde", "rampada", "girişte", "yerde (yangın)"];
 
     private static readonly string[] IsTurleri =
         ["?", "PICK", "INSPECT", "TRANSFER", "LOAD", "COUNT", "RESCUE", "CHARGE", "EVAC", "İADE", "YERLEŞTİR"];

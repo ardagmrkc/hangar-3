@@ -28,6 +28,8 @@
 #include "dispatcher.h"
 #include "envanter.h"
 #include "is_tablosu.h"
+#include "fault_kayit.h"
+#include "enjeksiyon.h"
 
 #define REG_FW_SURUMU               0x0200U
 
@@ -70,8 +72,27 @@
 #define REG_ROBOT_BLOK_BOYU         16U
 #define REG_IN_ROBOT_BOYU           (REG_ROBOT_BLOK_BOYU * HNG_AZAMI_ROBOT)  /* 256 */
 
-#define REG_IN_FAULT_RECORD         400U    /* 400-431 (F5) */
-#define REG_IN_FAULT_RECORD_BOYU    32U
+#define REG_IN_FAULT_RECORD         400U    /* 400-431 (F5), ofsetler FREG_* (fault_kayit.h) */
+#define REG_IN_FAULT_RECORD_BOYU    FREG_BOYU
+
+/* F5 guvenlik ve log blogu 440-471. 32 bit degerler ust kelime once. */
+#define REG_IN_GUVENLIK_TABAN       440U
+#define REG_IN_GUVENLIK_BOYU        32U
+#define REG_GV_SON_KOMUT            0U  /* son SYS_KOMUT                       */
+#define REG_GV_SON_SONUC            1U  /* SYS_SONUC_*                         */
+#define REG_GV_KOMUT_SAYACI         2U  /* islenen sistem komutu               */
+#define REG_GV_CAPS_RED             3U  /* NACK edilen CAPS_OVERRIDE           */
+#define REG_GV_ESTOP_KAYNAK         4U  /* ESTOP_SRC_* (modlar.h)              */
+#define REG_GV_ESTOP_SAYISI         5U
+#define REG_GV_ARDISIK              6U  /* ardisik fault / IWDG reseti         */
+#define REG_GV_GUVENLI_MOD          7U  /* 1: SAFE modda acildi                */
+#define REG_GV_KORUNAN_KAYIT        8U  /* kara kutuda dokum bekleyen kayit    */
+#define REG_GV_LOG_SEQ              9U  /* son log kaydinin seq'i              */
+#define REG_GV_LOG_KAYIT            10U /* 10-11: yazilan log kaydi            */
+#define REG_GV_LOG_DROPS            12U /* 12-13: LOG_DROPS (32 bit)           */
+#define REG_GV_LOG_CERCEVE          14U /* gonderilen LOG_RECORD cercevesi     */
+#define REG_GV_ENJEKSIYON           15U /* 1: FAULT_INJECT bu derlemede acik   */
+#define REG_GV_CAPS_OVERRIDE        16U /* 16-31: robot k'nin caps_override'i  */
 #define REG_IN_TIMING_TABLE         500U    /* 500-559 (F8) */
 #define REG_IN_TIMING_TABLE_BOYU    60U
 #define REG_IN_SECURE_RESP          2000U   /* 2000-2071 (F7) */
@@ -188,6 +209,29 @@
 #define REG_HR_ORDER_KM             11U /* 1..2000                      */
 #define REG_HR_COMMAND              12U /* DSP_KOMUT_SIPARIS 1, DSP_KOMUT_URUN_GETIR 2 */
 #define REG_HR_SIPARIS_SAYISI       3U
+
+/* F5 sistem komutu 20-22: FC16 ile tek istekte yazilir; SYS_KOMUT her
+ * zaman 0 okunur. Mod, CAPS ve E-STOP kaldirma SafetyQueue uzerinden Safety
+ * gorevine gider; sonuc guvenlik blogunda (REG_GV_SON_SONUC).
+ * TODO(F7): ESTOP_KALDIR, MOD ve CAPS guvenli posta kutusuna tasinacak. */
+#define REG_HR_SYS_KOMUT            20U
+#define REG_HR_SYS_ARG1             21U
+#define REG_HR_SYS_ARG2             22U
+#define REG_HR_SYS_SAYISI           3U
+
+#define SYS_KOMUT_YOK               0U
+#define SYS_KOMUT_KARA_KUTU         1U  /* BLACKBOX_DUMP                       */
+#define SYS_KOMUT_ESTOP_KALDIR      2U  /* ESTOP_RELEASE                       */
+#define SYS_KOMUT_MOD               3U  /* MODE_SET: arg1 depo, arg2 mod       */
+#define SYS_KOMUT_CAPS              4U  /* CAPS_OVERRIDE: arg1 robot k, arg2 maske */
+#define SYS_KOMUT_ENJEKSIYON        5U  /* FAULT_INJECT: arg1 ENJ_* (debug)    */
+#define SYS_KOMUT_SAYISI            6U
+
+#define SYS_SONUC_YOK               0U
+#define SYS_SONUC_TAMAM             1U
+#define SYS_SONUC_RED               2U  /* NACK (gecersiz maske ...)           */
+#define SYS_SONUC_DEGISMEDI         3U  /* zaten oyleydi                       */
+#define SYS_SONUC_DOLU              4U  /* SafetyQueue dolu: tekrar deneyin    */
 #define REG_KM_VARSAYILAN           10U
 /* 1000-1070 SECURE_REQ (F7'de eklenecek; o zamana kadar gecersiz adres) */
 
@@ -228,6 +272,9 @@ typedef struct
     uint16_t siparis[REG_IN_SIPARIS_BOYU];
     uint16_t urun[REG_IN_URUN_BOYU];
     uint16_t isler[REG_IN_IS_BOYU];
+    /* F5: sahibi kodlar (fault_regmap_kodla, guvenlik blogu) */
+    uint16_t fault[REG_IN_FAULT_RECORD_BOYU];
+    uint16_t guvenlik[REG_IN_GUVENLIK_BOYU];
 } regmap_goruntu_t;
 
 /* F4 ozetinin dispatcher / envanter disindaki kaynaklari. */
@@ -256,10 +303,15 @@ typedef struct
     uint8_t  siparis_sku;       /* HR 10 */
     uint16_t siparis_km;        /* HR 11 */
     uint8_t  komut;             /* HR 12: 0 yok; sahibi gonderip sifirlar */
+    uint8_t  sys_komut;         /* HR 20: 0 yok; sahibi isleyip sifirlar  */
+    uint16_t sys_arg1;          /* HR 21 */
+    uint16_t sys_arg2;          /* HR 22 */
+    uint8_t  enjeksiyon_izinli; /* 1: FAULT_INJECT kabul edilir (debug)   */
 } regmap_ayarlar_t;
 
 /* Acilis degerleri: TELEM 100 ms, LOG INFO, tohum 0, TELEMETRY_ENABLE 1,
- * AUTO_RESTOCK 1, diger coil'ler 0; siparis SKU 0, km 10, komut yok. */
+ * LOG_STREAM_ENABLE 1 (F5), AUTO_RESTOCK 1, ESTOP 0; siparis SKU 0, km 10,
+ * komut yok; sistem komutu yok, enjeksiyon kapali (sahibi acar). */
 void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a);
 
 /* Okumalar: [adres, adres+adet) tamamen tanimli tek bir blogun icinde

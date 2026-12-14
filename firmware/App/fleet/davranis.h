@@ -33,7 +33,15 @@
  *    robotunda catal asagida, GIT arasi ya da islem baslamadan) isi birakir
  *    ve bos kalir; urunu aldiysa istegi geri cevirir,
  *  - hareket ancak hareket izni (E-STOP yok) VE efektif MOVE yetenegi
- *    varken uygulanir.
+ *    varken uygulanir,
+ *  - F5 depo modlari (davranis_depo_modlari): efektif yetenek isin
+ *    istedigini artik vermiyorsa (mod ya da CAPS_OVERRIDE) urun alinmadan
+ *    once is guvenli noktada IS_SONUC_MOD ile birakilir (Dispatcher deneme
+ *    saymadan yeniden kuyruga koyar). YANGIN'daki depoda tasiyici (CARRY
+ *    tipi) urunu tasiyorsa bulundugu hucreye birakir (env_yere_birak) ve
+ *    tahliye noktasina (dis kapi, GIRIS) gider; hicbir depoda YANGIN
+ *    kalmayinca normal davranisa doner. SIZINTI ve BAKIM'da MOVE yoktur:
+ *    robot yerinde durur, isini (ve urununu) korur.
  *
  * Modul donanimdan bagimsizdir: firmware'de robot gorevi, PC'de simulator
  * ve host testleri ayni kodu calistirir. Paylasilan tablolara (is tablosu,
@@ -57,6 +65,10 @@
 #define DV_PARK_BEKLEME_MS      1000U   /* bos kalinca parka gitmeden once     */
 #define DV_YENIDEN_PLAN_MS      2000U   /* dokuman: 2 s bekle, yeniden planla  */
 #define DV_YOL_ZAMAN_ASIMI_MS   120000U /* urun alinmadan once en fazla        */
+/* F5 tahliye: cikis tek hucre (dis kapi). Birden cok robot ayni anda
+ * tahliye olurken ilk varan kapiyi tutar; digerlerinin yolu tikanir. Toplam
+ * bu kadar tikali bekleyen robot oldugu yerde durur (README, sadelestirme). */
+#define DV_TAHLIYE_BEKLEME_MS   10000U
 #define DV_GERI_CEKIL_MS        15000U  /* dongu olmasa da bu kadar tikaliysa yol ac */
 #define DV_ONDEN_AYIR           3U      /* bir seferde onden ayrilan en fazla hucre */
 #define DV_RAMPA_AYIR_HUCRE     3U      /* TRANSFER: rampa yuvasi son 3 hucrede ayrilir */
@@ -95,6 +107,7 @@ typedef struct
 #define DV_MOD_IS       1U
 #define DV_MOD_SARJ     2U
 #define DV_MOD_PARK     3U
+#define DV_MOD_TAHLIYE  4U      /* F5: YANGIN, dis kapiya gidiyor */
 
 typedef struct
 {
@@ -119,6 +132,9 @@ typedef struct
     uint32_t hata;          /* beklenmeyen envanter cevabi    */
     uint32_t askiya;        /* Dispatcher istedi, is birakildi */
     uint32_t askiya_red;    /* urun robottaydi, birakilmadi   */
+    uint32_t mod_kesti;     /* F5: mod / CAPS_OVERRIDE isi kesti */
+    uint32_t yere_birakma;  /* F5: YANGIN'da urun yere birakildi */
+    uint32_t tahliye;       /* F5: tahliyeye cikis            */
 } dv_sayac_t;
 
 typedef struct
@@ -144,6 +160,9 @@ typedef struct
     uint8_t      is_bekliyor;   /* park yolunda is geldi             */
     uint8_t      bitis_bekliyor;/* is_bitir yazilamadi, tekrar       */
     uint8_t      askiya_istendi;/* Dispatcher isi birakmasini istedi */
+    uint8_t      depo_modu[HNG_DEPO_SAYISI]; /* F5: HNG_MOD_*        */
+    uint8_t      tahliye_bitti; /* F5: tahliye noktasina varildi (ya da yol yok) */
+    uint32_t     tahliye_bekleme_ms;    /* F5: tahliyede tikali gecen toplam */
 
     dugum_t      yol[YOL_AZAMI_BOY];
     uint16_t     yol_boyu;
@@ -195,5 +214,9 @@ void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
  * noktada is_askiya_al ile isi birakir ya da urun robottaysa
  * is_askiya_reddet ile geri cevirir. */
 void davranis_askiya_iste(davranis_t *d);
+
+/* F5: depo modlari (HNG_MOD_*); her adimdan once (robot gorevi SysEvents'ten,
+ * simulator kendi durumundan). */
+void davranis_depo_modlari(davranis_t *d, const uint8_t modlar[HNG_DEPO_SAYISI]);
 
 #endif /* DAVRANIS_H */

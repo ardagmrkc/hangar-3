@@ -38,6 +38,7 @@ typedef struct
     uint32_t mesaj;         /* inbox'tan alinan mesaj                      */
     uint32_t estop;         /* E-STOP mesajiyla aninda durma               */
     uint32_t gorev;         /* islenen TASK_ASSIGN (F4)                    */
+    uint32_t mod;           /* MODE_SET / CAPS_OVERRIDE uyandirmasi (F5)   */
     uint32_t durak;         /* filo yenilenirken beklenen periyot          */
     uint32_t hb_dusen;      /* BusQueue dolu: heartbeat atildi             */
     uint32_t gecikme;       /* adim siniri kacirildi, yeniden hizalandi   */

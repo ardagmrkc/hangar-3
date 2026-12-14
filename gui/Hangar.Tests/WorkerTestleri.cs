@@ -62,6 +62,7 @@ public class WorkerTestleri
         Assert.That(Say("FC02 0 4"), Is.EqualTo(2));
         Assert.That(Say("FC04 400 32"), Is.EqualTo(2));
         Assert.That(Say("FC04 500 60"), Is.EqualTo(2));
+        Assert.That(Say("FC04 440 32"), Is.EqualTo(2));
         // 4 F4 turu (150, 650, 1150, 1650): ozet, siparisler, urunler (2), isler
         Assert.That(Say("FC04 600 48"), Is.EqualTo(4));
         Assert.That(Say("FC04 650 112"), Is.EqualTo(4));
@@ -69,7 +70,7 @@ public class WorkerTestleri
         Assert.That(Say("FC04 864 64"), Is.EqualTo(4));
         Assert.That(Say("FC04 1200 125"), Is.EqualTo(4));
         // Saniyede ~35 istek: kartin 100/s sinirinin cok altinda
-        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 10 + 20));
+        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 12 + 20));
         Assert.That(Son.IstekSayisi, Is.EqualTo(sahte.Istekler.Count));
     }
 
@@ -200,6 +201,51 @@ public class WorkerTestleri
         Assert.That(sahte.SiparisYazmalari.Single(), Is.EqualTo(new ushort[] { 3, 120, 1 }));
         Assert.That(Son.Ozet!.KomutSayaci, Is.EqualTo(1));
         Assert.That(Son.Ozet.SonSonuc, Is.EqualTo(KomutSonucu.Tamam));
+    }
+
+    [Test]
+    public async Task Sistem_komutu_HR_20_22_tek_FC16_sonuc_guvenlik_blogundan()
+    {
+        w.Tur(0);
+        Task<string?> sonuc = w.Calistir(new SistemKomutu(SistemKomutTuru.Mod, 1, (ushort)DepoModu.Yangin));
+        int once = sahte.Istekler.Count;
+        w.Tur(10);
+
+        Assert.That(await sonuc, Is.Null);
+        // once sayac okunur, yazilir, sayac degisene kadar okunur, sistem blogu tazelenir
+        Assert.That(sahte.Istekler.Skip(once), Is.EqualTo(new[] { "FC04 440 32", "FC16 20 3", "FC04 440 32", "FC04 0 22" }));
+        Assert.That(sahte.SistemYazmalari.Single(), Is.EqualTo(new ushort[] { 3, 1, 1 }));
+        GuvenlikOzeti g = TaniCozucu.Guvenlik(Son.GuvenlikBlogu)!;
+        Assert.That((g.SonKomut, g.SonSonuc, g.KomutSayaci), Is.EqualTo((SistemKomutTuru.Mod, SistemSonucu.Tamam, (ushort)1)));
+    }
+
+    [Test]
+    public async Task Gecersiz_CAPS_maskesi_NACK_olarak_doner()
+    {
+        w.Tur(0);
+        Task<string?> red = w.Calistir(new SistemKomutu(SistemKomutTuru.Caps, 2, (ushort)(Yetenek.Carry | Yetenek.Heavy)));
+        w.Tur(10);
+        Task<string?> kabul = w.Calistir(new SistemKomutu(SistemKomutTuru.Caps, 2, (ushort)(Yetenek.Move | Yetenek.Scan)));
+        w.Tur(20);
+
+        Assert.That(await red, Does.Contain("NACK"));
+        Assert.That(await kabul, Is.Null);
+        GuvenlikOzeti g = TaniCozucu.Guvenlik(Son.GuvenlikBlogu)!;
+        Assert.That(g.CapsRed, Is.EqualTo(1));
+        Assert.That(g.CapsOverride[2], Is.EqualTo(Yetenek.Move | Yetenek.Scan));
+    }
+
+    [Test]
+    public async Task Sonuc_gelmezse_zaman_asimi_bildirilir()
+    {
+        w.Tur(0);
+        // Sayac degismesin: sahte yazmayi yutar
+        sahte.SistemYanitsiz = true;
+        Task<string?> sonuc = w.Calistir(new SistemKomutu(SistemKomutTuru.KaraKutu));
+        w.Tur(10);
+
+        Assert.That(await sonuc, Does.Contain("zaman aşımı"));
+        Assert.That(sahte.Istekler.Count(x => x == "FC04 440 32"), Is.EqualTo(1 + ModbusWorker.SonucDenemesi));
     }
 
     [Test]

@@ -1,8 +1,9 @@
 /*
  * bus_router.c - BusRouter gorevi: robot otobusu
  *
- * HNG-R-01: sonsuz bekleme yok (BusQueue en fazla 1 s beklenir; inbox ve
+ * HNG-R-01: sonsuz bekleme yok (BusQueue en fazla 100 ms beklenir; inbox ve
  * TxQueue'ya yazma beklemez). HNG-R-02: gorev ve kuyruk statik.
+ * F5: her turda watchdog check-in (otobus bos olsa da 100 ms'de bir).
  */
 #include "FreeRTOS.h"
 #include "task.h"
@@ -12,8 +13,9 @@
 #include "net_tx.h"
 #include "filo.h"
 #include "robot_gorevi.h"
+#include "wdg.h"
 
-#define BEKLEME_MS          1000U
+#define BEKLEME_MS          100U    /* WDG_BUSROUTER zaman asimi 300 ms */
 #define YIGIN_OLCUM_MESAJI  256U
 
 bus_durumu_t g_bus;
@@ -80,6 +82,7 @@ static void bus_router_gorevi(void *parametre)
     {
         bus_mesaj_t m;
 
+        wdg_checkin(WDG_BUSROUTER);
         if (xQueueReceive(bus_kuyrugu, &m, pdMS_TO_TICKS(BEKLEME_MS)) == pdPASS)
         {
             g_bus.alinan++;

@@ -8,6 +8,8 @@ dogrudan dokumandan / host testlerinden alinmis altin ornektir:
   - test_telemetri.c'deki robot kaydi (0x1A, x 42000, y -4000, vx -1500 ...)
 F4 is ve siparis mesajlari bus.h'deki yuk duzenleriyle uretilir (16 bit
 alanlar big-endian); hucre dugumu = (satir + 1) * 32 + (sutun + 1).
+F5: MODE_SET, CAPS_OVERRIDE, ACK/NACK (big-endian) ve LOG_RECORD; log
+kayitlari log_kayit.h'deki 32 baytlik little-endian log_rec_t'dir.
 
 Kullanim: python wireshark/test_dissector.py [--tshark YOL]
 Cikis kodu: 0 = hepsi gecti, 1 = en az biri basarisiz, 2 = tshark yok.
@@ -50,6 +52,12 @@ def robot_kaydi(id_, durum, x, y, z, vx, vy, vz, bat, ariza, is_, epoch):
     return struct.pack(">BBiiihhhBBHH", id_, durum, x, y, z, vx, vy, vz, bat, ariza, is_, epoch)
 
 
+def log_kaydi(seq, src, seviye, olay, args=b"", ts=0, bozuk=False):
+    govde = struct.pack("<IHBBH", ts, seq, src, seviye, olay) + args.ljust(20, b"\0")
+    crc = crc16(govde) ^ (0xFFFF if bozuk else 0)
+    return govde + struct.pack("<H", crc)
+
+
 def dugum(sutun, satir):
     return (satir + 1) * 32 + (sutun + 1)
 
@@ -86,7 +94,7 @@ def ornek_paketler():
     tlm12 = cerceve(0x02, 0x01, 0x00, 514, b"".join(robotlar[:12]))
     hb = cerceve(0x01, 0x13, 0x01, 0xBEEF, bytes([2, 87, 3, 0]))
     bozuk = DOKUMAN_ESTOP[:-1] + bytes([DOKUMAN_ESTOP[-1] ^ 0xFF])
-    auth = cerceve(0x40, 0x00, 0xFA, 9, b"\x01", bayrak=0x01, etiket=bytes(range(16)))
+    auth = cerceve(0x40, 0x00, 0xFA, 9, b"\x00\x01", bayrak=0x01, etiket=bytes(range(16)))
     kisa = cerceve(0x01, 0x14, 0x01, 1, bytes(4))[:-3]
     k_istasyonu, rampa0, raf = dugum(15, 5), dugum(24, 0), dugum(3, 4)
     # TASK_ASSIGN: is, epoch, tur, oncelik, urun, kaynak, hedef, kaynak z, hedef z, siparis, caps, km
@@ -100,6 +108,21 @@ def ornek_paketler():
     siparis = cerceve(0x11, 0x01, 0x00, 301, struct.pack(">HBBBBHHB", 4, 4, 5, 0, 1, 17, 235, 2))
     kisa_ack = cerceve(0x21, 0x15, 0x01, 44, bytes([0, 9, 0]))
     askiya = cerceve(0x22, 0x18, 0x01, 45, struct.pack(">HHBH", 240, 3, 7, 0))
+    # F5
+    mod = cerceve(0x40, 0x01, 0xFB, 50, bytes([1, 1]))                     # depo B YANGIN
+    caps = cerceve(0x41, 0x01, 0x13, 51, struct.pack(">H", 0x0003))        # MOVE|SCAN
+    nack = cerceve(0x80, 0x01, 0x00, 52, struct.pack(">BBBBH", 0x41, 0, 0x13, 1, 0x0018))
+    canli = [
+        log_kaydi(100, 0x01, 2, 0x0001, struct.pack("<BBBBI", 4, 5, 1, 0, 0x0DA832C5), ts=1000),
+        log_kaydi(101, 0x02, 1, 0x0004, bytes([1, 0, 1]), ts=2000),
+        log_kaydi(102, 0x1A, 2, 0x0023, struct.pack("<iiiBBH", 42000, -4000, 1500, 1, 87, 233), ts=3000),
+        log_kaydi(103, 0x06, 2, 0x0012, struct.pack("<HHBBB", 233, 1, 0x12, 3, 2), ts=4000),
+    ]
+    log_canli = cerceve(0x90, 0x01, 0x00, 7, bytes([0, len(canli)]) + b"".join(canli))
+    dokum = [log_kaydi(450, 0x01, 0, 0x000A, struct.pack("<BxxxIIII", 5, 0x0800E14E, 0x08001201, 0, 138)),
+             log_kaydi(451, 0x02, 1, 0x0009, struct.pack("<BxH", 0x13, 0x0018), bozuk=True)]
+    log_dokum = cerceve(0x90, 0x01, 0x00, 8, bytes([0x03, 2]) + b"".join(dokum))
+    log_eksik = cerceve(0x90, 0x01, 0x00, 9, bytes([0, 2]) + canli[0])
     return [
         paket(tlm16, 5001),                         # 1 telemetri, 16 robot
         paket(hb, 5002, yayin=True),                # 2 heartbeat robot 0x13
@@ -118,6 +141,12 @@ def ornek_paketler():
         paket(siparis, 5002, yayin=True),           # 15 ORDER_STATUS teslim edildi
         paket(kisa_ack, 5002, yayin=True),          # 16 TASK_ACK yuku kisa
         paket(askiya, 5002, yayin=True),            # 17 TASK_DONE ASKIYA (preemption)
+        paket(mod, 5002, yayin=True),               # 18 MODE_SET depo B YANGIN
+        paket(caps, 5002, yayin=True),              # 19 CAPS_OVERRIDE robot 0x13 MOVE|SCAN
+        paket(nack, 5002, yayin=True),              # 20 ACK: CAPS_OVERRIDE NACK
+        paket(log_canli, 5003),                     # 21 LOG_RECORD canli, 4 kayit
+        paket(log_dokum, 5003),                     # 22 LOG_RECORD REPLAY|SON, 1 kayit CRC bozuk
+        paket(log_eksik, 5003),                     # 23 LOG_RECORD N 2, 1 kayit
     ]
 
 
@@ -141,12 +170,12 @@ class Tshark:
         return p.stdout
 
     def alanlar(self, filtre, *alanlar):
-        arg = ["-T", "fields", "-E", "separator=|", "-E", "occurrence=a", "-E", "aggregator=,"]
+        arg = ["-T", "fields", "-E", "separator=/t", "-E", "occurrence=a", "-E", "aggregator=,"]
         if filtre:
             arg += ["-Y", filtre]
         for a in alanlar:
             arg += ["-e", a]
-        return [satir.split("|") for satir in self.calistir(*arg).splitlines()]
+        return [satir.split("\t") for satir in self.calistir(*arg).splitlines()]
 
     def kareler(self, filtre):
         return [int(s[0]) for s in self.alanlar(filtre, "frame.number")]
@@ -192,7 +221,7 @@ def main():
             ["2", "0x01", "0x13", "0x01", "48879", "4"],
             ["3", "0x7f", "0x01", "0xff", "42", "1"],
             ["4", "0x7f", "0x01", "0xff", "42", "1"],
-            ["5", "0x40", "0x00", "0xfa", "9", "1"],
+            ["5", "0x40", "0x00", "0xfa", "9", "2"],
             ["6", "0x01", "0x14", "0x01", "1", "4"],
             ["7", "", "", "", "", ""],
             ["8", "0x02", "0x01", "0x00", "514", "312"],
@@ -207,7 +236,7 @@ def main():
         denetle("hangar.crc.bad -> yalnizca bozuk CRC", t.kareler("hangar.crc.bad") == [4])
         denetle("hangar.len.bad -> kisa cerceve", t.kareler("hangar.len.bad") == [6])
         denetle("HANGAR olmayan UDP 5003 paketi cozulmez",
-                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 18)])
+                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 24)])
         denetle("dokumandaki E-STOP CRC'si 0xEE34 ve gecerli",
                 t.alanlar("frame.number == 3", "hangar.crc")[0][0].lower() == "0xee34"
                 and 3 not in t.kareler("hangar.crc.bad"))
@@ -270,6 +299,46 @@ def main():
                                      (14, "urun 21 BOZUK_BILDIRIM (3, 4)"),
                                      (15, "siparis 4 TESLIM_EDILDI BITTI"), (17, "is 240 ASKIYA")):
             denetle(f"Info sutunu {kare}: {beklenen_metin}", beklenen_metin in bilgi[kare], f"({bilgi[kare]})")
+
+        # ---- F5
+        m = t.alanlar("frame.number == 18", "hangar.mod.depo", "hangar.mod.yeni")[0]
+        denetle("MODE_SET: depo B (1) YANGIN (1)", m == ["1", "1"], f"({m})")
+        denetle("hangar.mod.yeni == 1 -> YANGIN'a gecis", t.kareler("hangar.mod.yeni == 1") == [5, 18])
+        c = t.alanlar("frame.number == 19", "hangar.caps.maske")[0]
+        denetle("CAPS_OVERRIDE maskesi 0x0003", c[0].lower() == "0x0003", f"({c})")
+        n = t.alanlar("frame.number == 20", "hangar.ack.tip", "hangar.ack.kabul", "hangar.ack.robot",
+                      "hangar.ack.neden", "hangar.ack.maske")[0]
+        denetle("ACK: CAPS_OVERRIDE NACK robot 0x13 neden 1 maske 0x0018",
+                [x.lower() for x in n] == ["0x41", "0", "0x13", "1", "0x0018"], f"({n})")
+        denetle("hangar.ack.kabul == 0 -> NACK", t.kareler("hangar.ack.kabul == 0") == [20])
+        lg = t.alanlar("frame.number == 21", "hangar.log.n", "hangar.log.seq", "hangar.log.src",
+                       "hangar.log.level", "hangar.log.event", "hangar.log.ts_us")[0]
+        denetle("LOG_RECORD: 4 kayit, seq/src/level/event/ts little-endian",
+                [x.lower() for x in lg] == ["4", "100,101,102,103", "0x01,0x02,0x1a,0x06", "2,1,2,2",
+                                            "0x0001,0x0004,0x0023,0x0012", "1000,2000,3000,4000"], f"({lg})")
+        denetle("hangar.log.event == 0x0012 -> JOB_ASSIGN kaydi olan cerceve",
+                t.kareler("hangar.log.event == 0x0012") == [21])
+        denetle("hangar.log.src == 0x1a -> robotun POS kaydi", t.kareler("hangar.log.src == 0x1a") == [21])
+        denetle("hangar.log.replay == 1 -> kara kutu dokumu", t.kareler("hangar.log.replay == 1") == [22])
+        denetle("hangar.log.son == 1 -> dokumun son cercevesi", t.kareler("hangar.log.son == 1") == [22])
+        denetle("hangar.log.crc.bad -> yalnizca bozuk kayitli cerceve", t.kareler("hangar.log.crc.bad") == [22])
+        denetle("cerceve CRC'si saglam (kayit CRC'si ayri denetlenir)", 22 not in t.kareler("hangar.crc.bad"))
+        denetle("hangar.log.n.bad -> N yuk boyuyla uyusmuyor", t.kareler("hangar.log.n.bad") == [23])
+        for kare, beklenen_metin in ((18, "depo B YANGIN"), (19, "maske 0x0003 MOVE|SCAN"),
+                                     (20, "CAPS_OVERRIDE NACK robot 13 maske 0x0018 CARRY|HEAVY"),
+                                     (21, "4 kayit seq 100..103"), (22, "2 kayit seq 450..451 REPLAY SON"),
+                                     (22, "[1 kayit CRC hatali]")):
+            gercek = bilgi[kare]
+            denetle(f"Info sutunu {kare}: {beklenen_metin}", beklenen_metin in gercek, f"({gercek})")
+        # Kayit alt agaci etiketleri (katalog aciklamalari)
+        ag = t.calistir("-Y", "frame.number == 21 || frame.number == 22", "-V")
+        for parca in ("#100 SISTEM INFO  BOOT reset FAULT, fault ASSERT, ardisik 1, hash 0DA832C5",
+                      "#101 SAFETY WARN  MODE_CHANGE depo B: NORMAL -> YANGIN",
+                      "#102 ROBOT_1A INFO  POS (42000, -4000, 1500) mm MOVING %87 is 233",
+                      "#103 DISPATCHER INFO  JOB_ASSIGN is 233/1 -> robot 12 TRANSFER NORMAL",
+                      "#450 SISTEM ERROR FAULT_RECORD ASSERT PC 0800E14E LR 08001201 CFSR 00000000 satir 138",
+                      "#451 SAFETY WARN  CAPS_NACK robot 13 maske 0x0018 CARRY|HEAVY"):
+            denetle(f"kayit etiketi: {parca}", parca in ag, "")
 
         denetle("tshark/Lua hata vermedi", not t.hatalar, f"({t.hatalar[:2]})")
 

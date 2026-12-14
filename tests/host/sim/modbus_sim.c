@@ -19,17 +19,31 @@
  *  - F4: COMMAND (HR 12) siparis / urun getirme komutunu Dispatcher'a verir,
  *    AUTO_RESTOCK coil'i otomatik urun girisini acar / kapatir; robotlar
  *    ve Dispatcher arasindaki butun otobus mesajlari 5002'ye aynalanir.
+ *  - F5: E-STOP ve sistem komutlari (HR 20-22: BLACKBOX_DUMP, ESTOP_RELEASE,
+ *    MODE_SET, CAPS_OVERRIDE) kartin Safety gorevindeki saf kodla
+ *    (safety_isle, modlar.c) islenir; depo modlari robotlarin efektif
+ *    yetenegine ve Dispatcher'a gider, MODE_SET / CAPS_OVERRIDE / NACK
+ *    cerceveleri 5002'ye aynalanir. Olaylar (log_olay) kartin Logger'i gibi
+ *    100 ms'de bir kara kutuya yazilir ve LOG_STREAM_ENABLE aciksa 40'arli
+ *    LOG_RECORD (0x90) cerceveleriyle 5003'e gider. FAULT_INJECT yoktur
+ *    (kartta da yalnizca debug derlemesinde).
  * Kartta Dispatcher komutu CmdQueue uzerinden en gec 50 ms sonra isler;
  * burada komut istek islenirken hemen islenir.
- * Kartta 192.168.10.1:5001 (telemetri) ve 192.168.10.255:5002 (otobus
- * aynasi) olan hedefler burada varsayilan 127.0.0.1:5001 ve :5002'dir.
+ * Kartta 192.168.10.1:5001 (telemetri), 192.168.10.255:5002 (otobus
+ * aynasi) ve 192.168.10.1:5003 (log) olan hedefler burada varsayilan
+ * 127.0.0.1:5001, :5002 ve :5003'tur.
  *
- * Kullanim: modbus_sim [port] [tohum] [--udp IP] [--tlm PORT] [--bus PORT] [--hiz N]
+ * Kullanim: modbus_sim [port] [tohum] [--udp IP] [--tlm PORT] [--bus PORT] [--log PORT]
+ *                      [--hiz N] [--fault TIP]
  *   port   Modbus TCP, varsayilan 1502 (Linux'ta 1024 alti portlar root ister)
  *   tohum  filo tohumu, varsayilan 12345 (12 robot; 73: 16 robot)
  *   --udp  UDP hedefi, varsayilan 127.0.0.1
  *   --tlm  telemetri portu, varsayilan 5001 (0: gonderme)
  *   --bus  otobus aynasi portu, varsayilan 5002 (0: gonderme)
+ *   --log  log portu, varsayilan 5003 (0: gonderme)
+ *   --fault TIP  kartsiz GUI denemesi: acilista TIP (1-7, FAULT_*) tipinde
+ *          ornek bir fault kaydi (400-431) ve korunmus bir kara kutu
+ *          (onceki "calismanin" 50 kaydi) varmis gibi baslar
  *   --hiz  simulasyon hizi 1-100, varsayilan 1: her 50 ms'de N robot adimi
  *          (robotlar, Dispatcher ve siparis sureleri N kat hizli; uptime,
  *          telemetri periyodu ve Modbus hiz siniri gercek zamanda kalir).
@@ -53,6 +67,11 @@
 #include "dispatcher.h"
 #include "kilit.h"
 #include "rezervasyon.h"
+#include "modlar.h"
+#include "log_kayit.h"
+#include "log_host.h"
+#include "fault_kayit.h"
+#include "frame.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,7 +135,31 @@ static unsigned bus_portu = 5002U;
 static unsigned hiz = 1U;
 static uint16_t tlm_sira;
 static uint16_t estop_sira;
-static uint8_t estop_yayinlandi;
+
+/* F5: Safety, Logger ve kara kutu (kartta safety.c, logger.c) */
+#define LOG_TUR_MS          100U
+#define LOG_PARTI_MS        1000U
+#define LOG_DOKUM_TUR       2U
+#define LOG_KUYRUK          128U
+
+static safety_durum_t guv;
+static kara_kutu_t kk;
+static log_rec_t parti[LOG_CERCEVE_KAYIT];
+static uint32_t parti_adet;
+static uint64_t parti_basi;
+static uint16_t log_sira;
+static uint32_t log_cerceve;
+static unsigned log_portu = 5003U;
+static struct sockaddr_in log_hedef;
+static uint32_t dokum_halka = BB_HALKA;
+static uint32_t dokum_ind;
+static uint32_t dokum_adet;
+static uint8_t dokum_istendi;
+static uint16_t f5_bus_sira;
+static uint8_t son_sys_komut;
+static uint8_t son_sys_sonuc;
+static uint16_t sys_sayaci;
+static uint8_t fault_vardi;
 
 static uint64_t simdi_ms(void)
 {
@@ -179,20 +222,23 @@ static void filo_uret_sim(uint32_t tohum)
     }
     memset(&filo, 0, sizeof(filo));
     dunya_kur(&filo.w, t);          /* paylasilan tablolar + filo + davranislar */
+    /* Safety durumu dunyadan bagimsizdir: modlar ve CAPS_OVERRIDE kalir */
+    memcpy(filo.w.depo_modu, guv.depo_modu, sizeof(filo.w.depo_modu));
     for (uint8_t k = 0U; k < filo.w.adet; k++)
     {
         filo.son_hb_ms[k] = simdi;
+        filo.w.robotlar[k].caps_override = guv.caps_override[k];
     }
 }
 
 static uint16_t etkin(const robot_t *r)
 {
-    return (uint16_t)(r->caps & r->caps_override);
+    return etkin_yetenek_hesapla(r, guv.depo_modu);
 }
 
 static void filo_adim(void)
 {
-    uint32_t const izin = (ayarlar.estop_istendi == 0U) ? 1U : 0U;
+    uint32_t const izin = (guv.estop == 0U) ? 1U : 0U;
     uint64_t const simdi = simdi_ms();
 
     /* Robot adimlari, otobus (TASK_ASSIGN / ACK / ...) ve Dispatcher turu;
@@ -221,11 +267,222 @@ static void filo_adim(void)
     }
 }
 
+/* ------------------------------------------------------------------------- */
+/* Logger ve kara kutu (kartta logger.c)                                      */
+/* ------------------------------------------------------------------------- */
+
+static void log_cerceve_gonder(uint8_t bayrak, const log_rec_t *k, uint32_t adet)
+{
+    static uint8_t yuk[LOG_YUK_AZAMI];
+    static uint8_t cerceve[HNG_BASLIK_BOYU + LOG_YUK_AZAMI + HNG_CRC_BOYU];
+    size_t const yb = log_yuk_kodla(bayrak, k, adet, yuk, sizeof(yuk));
+    hng_cerceve_t c;
+    size_t yazilan = 0U;
+
+    memset(&c, 0, sizeof(c));
+    c.tip = HNG_TIP_LOG_RECORD;
+    c.kaynak = HNG_DUGUM_STM32;
+    c.hedef = HNG_DUGUM_PC;
+    c.sira = log_sira;
+    c.yuk_boyu = (uint16_t)yb;
+    c.yuk = yuk;
+    if ((yb > 0U) && (cerceve_kodla(&c, cerceve, sizeof(cerceve), &yazilan) == CERCEVE_TAMAM))
+    {
+        log_sira++;
+        log_cerceve++;
+        udp_gonder(cerceve, yazilan, &log_hedef, log_portu);
+    }
+}
+
+static void log_yaz(uint8_t src, uint8_t seviye, uint16_t olay, const uint8_t *a, uint32_t boy)
+{
+    log_olay(src, seviye, olay, a, boy);
+}
+
+static void dokum_adimi(void)
+{
+    if ((dokum_halka == BB_HALKA) && (dokum_istendi != 0U))
+    {
+        dokum_istendi = 0U;
+        dokum_halka = bb_bul(&kk, BB_KORUNAN);
+        if (dokum_halka == BB_HALKA)
+        {
+            dokum_halka = bb_bul(&kk, BB_AKTIF);
+        }
+        dokum_ind = 0U;
+        dokum_adet = (dokum_halka < BB_HALKA) ? kk.halka[dokum_halka].adet : 0U;
+        if (dokum_adet == 0U)
+        {
+            dokum_halka = BB_HALKA;
+        }
+    }
+    for (uint32_t n = 0U; (n < LOG_DOKUM_TUR) && (dokum_halka < BB_HALKA); n++)
+    {
+        log_rec_t tampon[LOG_CERCEVE_KAYIT];
+        uint32_t adet = 0U;
+        uint8_t bayrak = LOG_BAYRAK_REPLAY;
+
+        while ((adet < LOG_CERCEVE_KAYIT) && ((dokum_ind + adet) < dokum_adet))
+        {
+            tampon[adet] = *bb_kayit(&kk, dokum_halka, dokum_ind + adet);
+            adet++;
+        }
+        if ((dokum_ind + adet) >= dokum_adet)
+        {
+            bayrak |= LOG_BAYRAK_SON;
+        }
+        log_cerceve_gonder(bayrak, tampon, adet);
+        dokum_ind += adet;
+        if (dokum_ind >= dokum_adet)
+        {
+            uint8_t a[LOG_ARG_BOYU];
+
+            memset(a, 0, sizeof(a));
+            log_arg16(a, 0U, (uint16_t)dokum_adet);
+            if (kk.halka[dokum_halka].durum == BB_KORUNAN)
+            {
+                bb_korunani_birak(&kk);
+            }
+            dokum_halka = BB_HALKA;
+            log_yaz(LOG_SRC_LOGGER, HNG_LOG_INFO, EVT_BLACKBOX_DUMP, a, 2U);
+        }
+    }
+}
+
+/* Kartta Logger gorevi: 100 ms'de LogQueue'dan en fazla 128 kayit. */
+static void logger_tur(void)
+{
+    static log_rec_t al[LOG_KUYRUK];
+    uint64_t const simdi = simdi_ms();
+    uint32_t const n = log_host_al(al, LOG_KUYRUK);
+
+    log_host_seviye((uint8_t)ayarlar.log_seviyesi);
+    for (uint32_t i = 0U; i < n; i++)
+    {
+        bb_ekle(&kk, &al[i]);
+        if (ayarlar.log_akisi_acik != 0U)
+        {
+            if (parti_adet == 0U)
+            {
+                parti_basi = simdi;
+            }
+            parti[parti_adet] = al[i];
+            parti_adet++;
+            if (parti_adet >= LOG_CERCEVE_KAYIT)
+            {
+                log_cerceve_gonder(0U, parti, parti_adet);
+                parti_adet = 0U;
+            }
+        }
+    }
+    if ((parti_adet > 0U) && ((simdi - parti_basi) >= LOG_PARTI_MS))
+    {
+        log_cerceve_gonder(0U, parti, parti_adet);
+        parti_adet = 0U;
+    }
+    dokum_adimi();
+}
+
+/* --fault: onceki calisma fault'la bitmis gibi (kartsiz GUI denemesi). */
+static void ornek_fault(unsigned tip)
+{
+    static const uint32_t cfsr[FAULT_TIP_SAYISI] =
+    {
+        0U, 0U, 0x00000082UL, 0x00008200UL, 0x02000000UL, 0U, 0U, 0U
+    };
+    static const char *const gorev[FAULT_TIP_SAYISI] =
+    {
+        "?", "Robot10", "Robot10", "Dispatcher", "Dispatcher", "Dispatcher", "Robot10", "Mesgul10"
+    };
+    fault_record_t f;
+
+    memset(&f, 0, sizeof(f));
+    f.type = tip;
+    f.pc = 0x08001234UL;
+    f.lr = 0x08001201UL;
+    f.xpsr = 0x61000000UL;
+    f.cfsr = cfsr[tip];
+    f.hfsr = (tip == FAULT_HARD) ? 0x40000000UL : 0U;
+    f.mmfar = (tip == FAULT_MEM) ? 0x00000000UL : 0U;
+    f.bfar = (tip == FAULT_BUS) ? 0x60000000UL : 0U;
+    f.exc_return = 0xFFFFFFEDUL;
+    f.tick = 61234U;
+    f.line = (tip == FAULT_ASSERT) ? 123U : 0U;
+    f.boot_fail_count = 1U;
+    f.wdg_maske = (tip == FAULT_IWDG) ? 0x00000020UL : 0U;
+    fault_gorev_adi_yaz(&f, gorev[tip]);
+    fault_muhurle(&f);
+    fault_regmap_kodla(&f, goruntu.fault);
+    goruntu.son_acilis_fault = 1U;
+    goruntu.son_reset = (tip == FAULT_IWDG) ? HNG_RESET_IWDG : HNG_RESET_FAULT;
+    fault_vardi = 1U;
+
+    /* Onceki calismanin kara kutusu: 50 kayit (olay katalogu bicimi; her
+     * dorduncusu JOB_ASSIGN, kalanlar POS), sonra FAULT_RECORD ve "reset" */
+    for (uint32_t i = 0U; i < 50U; i++)
+    {
+        log_rec_t k;
+        uint8_t a[LOG_ARG_BOYU];
+        uint8_t const robot = (uint8_t)(HNG_DUGUM_ROBOT_ILK + (i % 12U));
+
+        memset(a, 0, sizeof(a));
+        if ((i % 4U) == 0U)
+        {
+            log_arg16(a, 0U, (uint16_t)(100U + i));    /* is    */
+            log_arg16(a, 2U, 1U);                      /* epoch */
+            a[4] = robot;
+            a[5] = IS_TUR_PICK;
+            a[6] = IS_ONC_NORMAL;
+            log_kayit_doldur(&k, 11000000U + (i * 1000000U), (uint16_t)(400U + i), LOG_SRC_DISPATCHER,
+                             HNG_LOG_INFO, EVT_JOB_ASSIGN, a, 7U);
+        }
+        else
+        {
+            log_arg32(a, 0U, 2500U * (i % 10U));
+            log_arg32(a, 4U, 1250U + (2500U * (i % 7U)));
+            a[12] = HNG_RDURUM_MOVING;
+            a[13] = (uint8_t)(90U - i);
+            log_arg16(a, 14U, (uint16_t)(100U + (i & ~3U)));
+            log_kayit_doldur(&k, 11000000U + (i * 1000000U), (uint16_t)(400U + i), robot,
+                             HNG_LOG_INFO, EVT_POS, a, 16U);
+        }
+        bb_ekle(&kk, &k);
+    }
+    {
+        log_rec_t k;
+        uint8_t a[LOG_ARG_BOYU];
+
+        memset(a, 0, sizeof(a));
+        a[0] = (uint8_t)tip;
+        log_arg32(a, 4U, f.pc);
+        log_arg32(a, 8U, f.lr);
+        log_arg32(a, 12U, f.cfsr);
+        log_arg32(a, 16U, f.line);
+        log_kayit_doldur(&k, 61234000U, 450U, LOG_SRC_SISTEM, HNG_LOG_ERROR, EVT_FAULT_RECORD, a, 20U);
+        bb_ekle(&kk, &k);
+    }
+    (void)bb_acilis(&kk, 2U);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Safety (kartta safety.c)                                                   */
+/* ------------------------------------------------------------------------- */
+
+static void f5_bus(bus_mesaj_t *m)
+{
+    f5_bus_sira++;
+    bus_yayinla(m);
+}
+
 static void estop_yayini(void)
 {
-    if ((ayarlar.estop_istendi != 0U) && (estop_yayinlandi == 0U))
+    if ((ayarlar.estop_istendi != 0U) && (guv.estop == 0U))
     {
+        safety_msg_t const s = { SAFETY_ESTOP, ESTOP_SRC_MODBUS, 0U };
+        uint8_t a[LOG_ARG_BOYU];
         bus_mesaj_t m;
+
+        (void)safety_isle(&guv, &s);
 
         /* kartta robotlar E-STOP mesajiyla aninda (dt 0) durur */
         for (uint8_t k = 0U; k < filo.w.adet; k++)
@@ -235,7 +492,130 @@ static void estop_yayini(void)
         bus_estop_hazirla(&m, estop_sira);
         estop_sira++;
         bus_yayinla(&m);
-        estop_yayinlandi = 1U;
+        memset(a, 0, sizeof(a));
+        a[0] = ESTOP_SRC_MODBUS;
+        log_yaz(LOG_SRC_SAFETY, HNG_LOG_WARN, EVT_ESTOP, a, 1U);
+    }
+}
+
+static uint8_t sys_sonucu(uint8_t s)
+{
+    return (s == SAFETY_TAMAM) ? SYS_SONUC_TAMAM : ((s == SAFETY_DEGISMEDI) ? SYS_SONUC_DEGISMEDI : SYS_SONUC_RED);
+}
+
+static void sys_komut_isle(void)
+{
+    safety_msg_t m = { 0U, (uint8_t)ayarlar.sys_arg1, ayarlar.sys_arg2 };
+    uint8_t a[LOG_ARG_BOYU];
+    bus_mesaj_t b;
+    uint8_t sonuc;
+
+    memset(a, 0, sizeof(a));
+    son_sys_komut = ayarlar.sys_komut;
+    son_sys_sonuc = SYS_SONUC_TAMAM;
+    switch (ayarlar.sys_komut)
+    {
+    case SYS_KOMUT_KARA_KUTU:
+        dokum_istendi = 1U;
+        break;
+    case SYS_KOMUT_ESTOP_KALDIR:
+        m.tur = SAFETY_ESTOP_KALDIR;        /* TODO(F7): guvenli posta kutusu */
+        sonuc = safety_isle(&guv, &m);
+        son_sys_sonuc = sys_sonucu(sonuc);
+        if (sonuc == SAFETY_TAMAM)
+        {
+            ayarlar.estop_istendi = 0U;
+            log_yaz(LOG_SRC_SAFETY, HNG_LOG_WARN, EVT_ESTOP_RELEASE, a, 0U);
+        }
+        break;
+    case SYS_KOMUT_MOD:
+    {
+        uint8_t const eski = guv.depo_modu[m.a];
+
+        m.tur = SAFETY_MOD;
+        sonuc = safety_isle(&guv, &m);
+        son_sys_sonuc = sys_sonucu(sonuc);
+        if (sonuc == SAFETY_TAMAM)
+        {
+            memcpy(filo.w.depo_modu, guv.depo_modu, sizeof(filo.w.depo_modu));
+            bus_mesaj_baslat(&b, HNG_TIP_MODE_SET, HNG_DUGUM_STM32, (uint8_t)(HNG_HEDEF_DEPO_A + m.a), f5_bus_sira);
+            bus_ekle8(&b, m.a);
+            bus_ekle8(&b, (uint8_t)m.b);
+            f5_bus(&b);
+            a[0] = m.a;
+            a[1] = eski;
+            a[2] = (uint8_t)m.b;
+            log_yaz(LOG_SRC_SAFETY, HNG_LOG_WARN, EVT_MODE_CHANGE, a, 3U);
+        }
+        break;
+    }
+    case SYS_KOMUT_CAPS:
+        m.tur = SAFETY_CAPS;
+        sonuc = safety_isle(&guv, &m);
+        son_sys_sonuc = sys_sonucu(sonuc);
+        a[0] = (uint8_t)(HNG_DUGUM_ROBOT_ILK + m.a);
+        log_arg16(a, 2U, m.b);
+        if (sonuc == SAFETY_TAMAM)
+        {
+            if (m.a < filo.w.adet)
+            {
+                filo.w.robotlar[m.a].caps_override = m.b;
+            }
+            bus_mesaj_baslat(&b, HNG_TIP_CAPS_OVERRIDE, HNG_DUGUM_STM32, (uint8_t)(HNG_DUGUM_ROBOT_ILK + m.a),
+                             f5_bus_sira);
+            bus_ekle16(&b, m.b);
+            log_yaz(LOG_SRC_SAFETY, HNG_LOG_INFO, EVT_CAPS_OVERRIDE, a, 4U);
+        }
+        else
+        {
+            bus_mesaj_baslat(&b, HNG_TIP_ACK, HNG_DUGUM_STM32, HNG_DUGUM_PC, f5_bus_sira);
+            bus_ekle8(&b, HNG_TIP_CAPS_OVERRIDE);
+            bus_ekle8(&b, 0U);              /* NACK */
+            bus_ekle8(&b, (uint8_t)(HNG_DUGUM_ROBOT_ILK + m.a));
+            bus_ekle8(&b, 1U);              /* yetenek bagimliligi */
+            bus_ekle16(&b, m.b);
+            log_yaz(LOG_SRC_SAFETY, HNG_LOG_WARN, EVT_CAPS_NACK, a, 4U);
+        }
+        f5_bus(&b);
+        break;
+    default:
+        son_sys_sonuc = SYS_SONUC_YOK;      /* ENJEKSIYON: simulatorde yok */
+        break;
+    }
+    sys_sayaci++;
+    ayarlar.sys_komut = SYS_KOMUT_YOK;
+}
+
+static uint16_t doymali(uint32_t d)
+{
+    return (d > 0xFFFFU) ? 0xFFFFU : (uint16_t)d;
+}
+
+/* Kartta modbus_srv.c guvenlik_kodla */
+static void guvenlik_kodla(void)
+{
+    uint16_t *const g = goruntu.guvenlik;
+    uint32_t const korunan = bb_bul(&kk, BB_KORUNAN);
+
+    g[REG_GV_SON_KOMUT] = son_sys_komut;
+    g[REG_GV_SON_SONUC] = son_sys_sonuc;
+    g[REG_GV_KOMUT_SAYACI] = sys_sayaci;
+    g[REG_GV_CAPS_RED] = doymali(guv.caps_red);
+    g[REG_GV_ESTOP_KAYNAK] = guv.estop_kaynak;
+    g[REG_GV_ESTOP_SAYISI] = doymali(guv.estop_sayisi);
+    g[REG_GV_ARDISIK] = fault_vardi;
+    g[REG_GV_GUVENLI_MOD] = 0U;
+    g[REG_GV_KORUNAN_KAYIT] = (korunan < BB_HALKA) ? doymali(kk.halka[korunan].adet) : 0U;
+    g[REG_GV_LOG_SEQ] = log_host_seq();
+    g[REG_GV_LOG_KAYIT] = (uint16_t)(log_host_yazilan() >> 16U);
+    g[REG_GV_LOG_KAYIT + 1U] = (uint16_t)(log_host_yazilan() & 0xFFFFU);
+    g[REG_GV_LOG_DROPS] = (uint16_t)(log_host_kayip() >> 16U);
+    g[REG_GV_LOG_DROPS + 1U] = (uint16_t)(log_host_kayip() & 0xFFFFU);
+    g[REG_GV_LOG_CERCEVE] = (uint16_t)(log_cerceve & 0xFFFFU);
+    g[REG_GV_ENJEKSIYON] = 0U;
+    for (uint32_t k = 0U; k < HNG_AZAMI_ROBOT; k++)
+    {
+        g[REG_GV_CAPS_OVERRIDE + k] = guv.caps_override[k];
     }
 }
 
@@ -274,10 +654,13 @@ static void goruntu_guncelle(void)
 {
     uint64_t const simdi = simdi_ms();
 
-    if (ayarlar.estop_istendi != 0U)
+    ayarlar.estop_istendi = (guv.estop != 0U) ? 1U : ayarlar.estop_istendi;
+    goruntu.sistem_durumu = (ayarlar.estop_istendi != 0U) ? HNG_SISTEM_ESTOP : HNG_SISTEM_RUN;
+    for (uint32_t d = 0U; d < HNG_DEPO_SAYISI; d++)
     {
-        goruntu.sistem_durumu = HNG_SISTEM_ESTOP;
+        goruntu.depo_modu[d] = guv.depo_modu[d];    /* uint8_t -> register */
     }
+    goruntu.log_kaybi = doymali(log_host_kayip());
     goruntu.calisma_s = (uint32_t)((simdi - baslangic_ms) / 1000U);
     goruntu.polis_kaybi = (uint16_t)(kova.dusurulen & 0xFFFFU);
     goruntu.robot_sayisi = filo.w.adet;
@@ -290,6 +673,7 @@ static void goruntu_guncelle(void)
         goruntu.hb_yasi_ms[k] = (k < filo.w.adet) ? (uint16_t)((yas > 0xFFFFU) ? 0xFFFFU : yas) : 0U;
     }
     f4_guncelle();
+    guvenlik_kodla();
 }
 
 static void ayarlari_uygula(void)
@@ -312,6 +696,10 @@ static void ayarlari_uygula(void)
                ayarlar.siparis_sku, ayarlar.siparis_km, sonuc);
         fflush(stdout);
         ayarlar.komut = 0U;
+    }
+    if (ayarlar.sys_komut != SYS_KOMUT_YOK)
+    {
+        sys_komut_isle();
     }
     estop_yayini();
 }
@@ -370,8 +758,10 @@ static void udp_ac(const char *ip)
     tlm_hedef.sin_family = AF_INET;
     (void)inet_pton(AF_INET, ip, &tlm_hedef.sin_addr);
     bus_hedef = tlm_hedef;
+    log_hedef = tlm_hedef;
     tlm_hedef.sin_port = htons((uint16_t)tlm_portu);
     bus_hedef.sin_port = htons((uint16_t)bus_portu);
+    log_hedef.sin_port = htons((uint16_t)log_portu);
 }
 
 int main(int argc, char **argv)
@@ -385,6 +775,8 @@ int main(int argc, char **argv)
     int evet = 1;
     uint64_t sonraki_adim;
     uint64_t sonraki_tlm;
+    uint64_t sonraki_log;
+    unsigned fault_tipi = 0U;
 
     for (int i = 1; i < argc; i++)
     {
@@ -399,6 +791,19 @@ int main(int argc, char **argv)
         else if ((strcmp(argv[i], "--bus") == 0) && ((i + 1) < argc))
         {
             bus_portu = (unsigned)strtoul(argv[++i], NULL, 10);
+        }
+        else if ((strcmp(argv[i], "--log") == 0) && ((i + 1) < argc))
+        {
+            log_portu = (unsigned)strtoul(argv[++i], NULL, 10);
+        }
+        else if ((strcmp(argv[i], "--fault") == 0) && ((i + 1) < argc))
+        {
+            fault_tipi = (unsigned)strtoul(argv[++i], NULL, 10);
+            if ((fault_tipi == 0U) || (fault_tipi >= FAULT_TIP_SAYISI))
+            {
+                fprintf(stderr, "modbus_sim: --fault 1-%u olmali\n", FAULT_TIP_SAYISI - 1U);
+                return 2;
+            }
         }
         else if ((strcmp(argv[i], "--hiz") == 0) && ((i + 1) < argc))
         {
@@ -440,6 +845,10 @@ int main(int argc, char **argv)
     baslangic_ms = simdi_ms();
     srand((unsigned)baslangic_ms);
     regmap_ayarlar_varsayilan(&ayarlar);
+    safety_durum_baslat(&guv);
+    log_host_sifirla();
+    log_host_kapasite(LOG_KUYRUK);              /* kartta LogQueue 128 */
+    (void)bb_acilis(&kk, 1U);
     filo_uret_sim(tohum);
     ayarlar.rng_tohumu = filo.w.tohum;
     memset(&goruntu, 0, sizeof(goruntu));
@@ -451,6 +860,20 @@ int main(int argc, char **argv)
     goruntu.oturum[2] = 0x51A1U;    /* "SIM" */
     goruntu.oturum[3] = 0x0001U;
     goruntu.surum_ozeti = 0x51A10000U;
+    if (fault_tipi != 0U)
+    {
+        ornek_fault(fault_tipi);
+    }
+    {
+        uint8_t a[LOG_ARG_BOYU];
+
+        memset(a, 0, sizeof(a));
+        a[0] = (uint8_t)goruntu.son_reset;
+        a[1] = (uint8_t)fault_tipi;
+        a[2] = fault_vardi;
+        log_arg32(a, 4U, goruntu.surum_ozeti);
+        log_yaz(LOG_SRC_SISTEM, HNG_LOG_INFO, EVT_BOOT, a, 8U);
+    }
     goruntu_guncelle();
     kova_baslat(&kova, 100U, 20U, (uint32_t)simdi_ms());
     for (int i = 0; i < ISTEMCI_AZAMI; i++)
@@ -470,12 +893,13 @@ int main(int argc, char **argv)
         fprintf(stderr, "modbus_sim: 127.0.0.1:%u acilamadi\n", port);
         return 1;
     }
-    printf("modbus_sim: 127.0.0.1:%u hazir, tohum %lu, %u robot, UDP %s:%u/%u, hiz %ux\n", port,
-           (unsigned long)filo.w.tohum, filo.w.adet, udp_ip, tlm_portu, bus_portu, hiz);
+    printf("modbus_sim: 127.0.0.1:%u hazir, tohum %lu, %u robot, UDP %s:%u/%u/%u, hiz %ux\n", port,
+           (unsigned long)filo.w.tohum, filo.w.adet, udp_ip, tlm_portu, bus_portu, log_portu, hiz);
     fflush(stdout);
 
     sonraki_adim = simdi_ms() + KIN_ADIM_MS;
     sonraki_tlm = simdi_ms();
+    sonraki_log = simdi_ms() + LOG_TUR_MS;
 
     for (;;)
     {
@@ -484,6 +908,9 @@ int main(int argc, char **argv)
         struct timeval bekleme;
         uint64_t simdi = simdi_ms();
         uint64_t hedef;
+
+        /* Log zaman damgasi: kartta TIM2 (1 MHz), burada calisma suresi. */
+        log_host_saat_us((uint32_t)((simdi - baslangic_ms) * 1000U));
 
         /* Zamanli isler: 50 ms robot adimi, TELEM_PERIOD_MS telemetri. */
         if (simdi >= (sonraki_adim + GERIDE_AZAMI_MS))
@@ -497,6 +924,11 @@ int main(int argc, char **argv)
                 filo_adim();
             }
             sonraki_adim += KIN_ADIM_MS;
+        }
+        if (simdi >= sonraki_log)
+        {
+            logger_tur();
+            sonraki_log = simdi + LOG_TUR_MS;
         }
         if (ayarlar.telemetri_acik == 0U)
         {
@@ -516,7 +948,7 @@ int main(int argc, char **argv)
             /* zamani gelmedi */
         }
 
-        hedef = sonraki_adim;
+        hedef = (sonraki_log < sonraki_adim) ? sonraki_log : sonraki_adim;
         if ((ayarlar.telemetri_acik != 0U) && (sonraki_tlm < hedef))
         {
             hedef = sonraki_tlm;

@@ -55,8 +55,12 @@ target_compile_options(unity PRIVATE ${HNG_EK_DERLEME})
 #   net/    regmap, modbus_pdu, policer      (F2; modbus_srv.c firmware'e ozgu)
 #           telemetri, bus                   (F3; bus_router.c, net_tx.c firmware'e ozgu)
 #   diag/   reset_nedeni                     (F2; kilit.c firmware'e ozgu)
+#           fault_kayit, log_kayit, wdg      (F5; fault.c, logger.c, wdg_mgr.c,
+#           enjeksiyon.c firmware'e ozgu)
+#   safety/ modlar                           (F5; safety.c firmware'e ozgu)
 # Firmware'e ozgu kilit ve otobus yerine PC uygulamalari baglanir:
-#   kilit_host.c (kilit.h), bus_host.c (bus_router.h: bus_gonder)
+#   kilit_host.c (kilit.h), bus_host.c (bus_router.h: bus_gonder),
+#   log_host.c (log_kayit.h: log_olay)
 # dunya_host.c: robot gorevleri + Dispatcher + BusRouter tek is parcaciginda
 add_library(hng_app STATIC
     ${HNG_APP_DIR}/proto/crc16.c
@@ -77,7 +81,12 @@ add_library(hng_app STATIC
     ${HNG_APP_DIR}/net/telemetri.c
     ${HNG_APP_DIR}/net/bus.c
     ${HNG_APP_DIR}/diag/reset_nedeni.c
+    ${HNG_APP_DIR}/diag/fault_kayit.c
+    ${HNG_APP_DIR}/diag/log_kayit.c
+    ${HNG_APP_DIR}/diag/wdg.c
+    ${HNG_APP_DIR}/safety/modlar.c
     kilit_host.c
+    log_host.c
     bus_host.c
     dunya_host.c
 )
@@ -87,6 +96,7 @@ target_include_directories(hng_app PUBLIC
     ${HNG_APP_DIR}/net
     ${HNG_APP_DIR}/diag
     ${HNG_APP_DIR}/dispatch
+    ${HNG_APP_DIR}/safety
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 target_compile_options(hng_app PRIVATE ${HNG_SIKI_UYARILAR} ${HNG_EK_DERLEME})
@@ -120,6 +130,10 @@ hng_test(test_siparis_agaci test_siparis_agaci.c)
 hng_test(test_dispatcher test_dispatcher.c)
 hng_test(test_kilit test_kilit.c)
 hng_test(test_senaryo test_senaryo.c)
+hng_test(test_fault_kayit test_fault_kayit.c)
+hng_test(test_log_kayit test_log_kayit.c)
+hng_test(test_wdg test_wdg.c)
+hng_test(test_modlar test_modlar.c)
 
 # ---- Kartsiz Modbus TCP simulatoru (tools/modbus_test.py, GUI, NUnit) -------
 # Testlerle ayni uygulama kodunu TCP (Modbus) ve UDP (telemetri, otobus

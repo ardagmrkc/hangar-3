@@ -28,7 +28,8 @@ internal sealed class SimSureci : IDisposable
 
     public int Port { get; }
 
-    public static SimSureci Baslat(int telemetriPortu = 0, int busPortu = 0, uint tohum = Tohum)
+    public static SimSureci Baslat(int telemetriPortu = 0, int busPortu = 0, uint tohum = Tohum,
+                                   int logPortu = 0, string ek = "")
     {
         string? yol = Environment.GetEnvironmentVariable("HANGAR_SIM");
         bool zorunlu = !string.IsNullOrEmpty(yol);
@@ -51,7 +52,7 @@ internal sealed class SimSureci : IDisposable
         int port = BosPort();
         Process p = new()
         {
-            StartInfo = new ProcessStartInfo(yol!, $"{port} {tohum} --udp 127.0.0.1 --tlm {telemetriPortu} --bus {busPortu}")
+            StartInfo = new ProcessStartInfo(yol!, $"{port} {tohum} --udp 127.0.0.1 --tlm {telemetriPortu} --bus {busPortu} --log {logPortu} {ek}")
             {
                 RedirectStandardOutput = true,
                 UseShellExecute = false,

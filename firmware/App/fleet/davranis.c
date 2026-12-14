@@ -179,10 +179,12 @@ static void tara(davranis_t *d, const robot_t *r, uint16_t etkin)
 }
 
 /* Parcayi bir adim surer; konum, hiz ve batarya guncellenir. 1: sona varildi. */
+/* v_max 0: frenle (MOVE yok ya da batarya bitti; a_max ile yavaslayarak dur). */
 static uint32_t parca_sur(davranis_t *d, robot_t *r, uint32_t v_max, uint32_t dt_ms)
 {
     uint32_t const once = d->parca.yol_um;
-    uint32_t const varildi = kin_adim(&d->parca, v_max, KIN_A_MAX, dt_ms);
+    uint32_t const varildi = (v_max != 0U) ? kin_adim(&d->parca, v_max, KIN_A_MAX, dt_ms)
+                                           : kin_frenle(&d->parca, KIN_A_MAX, dt_ms);
 
     if (davranis_sabit(r->type) == 0U)
     {
@@ -717,14 +719,18 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
             varildi = 1U;
         }
     }
-    else if (((etkin & HNG_CAP_MOVE) == 0U) || (r->battery_pct == 0U))
+    else if ((((etkin & HNG_CAP_MOVE) == 0U) || (r->battery_pct == 0U)) && (d->parca_aktif == 0U))
     {
-        /* MOVE geri alindi (F5) ya da batarya bitti: yerinde dur */
-        kin_durdur(&d->parca);
+        /* MOVE geri alindi (F5: SIZINTI / BAKIM / CAPS_OVERRIDE) ya da
+         * batarya bitti: hucre merkezinde bekle */
         hiz_sifirla(r);
     }
     else
     {
+        /* Parca suruyorsa MOVE'suz robot a_max ile yavaslayarak durur
+         * (asagida v_max 0); parca yarim kalir, MOVE gelince surer. */
+        uint32_t const v_max = (((etkin & HNG_CAP_MOVE) == 0U) || (r->battery_pct == 0U)) ? 0U : t.v_yatay;
+
         uint16_t const son = (d->parca_aktif == 0U) ?
                              rampa_kapisi(d, r, op, duz_parca_sonu(d, d->yol_ind)) : 0U;
 
@@ -768,7 +774,19 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
                 hiz_sifirla(r);
                 d->bekleme_ms += dt_ms;
                 d->git_ms += dt_ms;
-                if (d->bekleme_ms >= DV_YENIDEN_PLAN_MS)
+                if (d->mod == DV_MOD_TAHLIYE)
+                {
+                    d->tahliye_bekleme_ms += dt_ms;
+                    if (d->tahliye_bekleme_ms >= DV_TAHLIYE_BEKLEME_MS)
+                    {
+                        *sonuc = IS_SONUC_YOL_YOK;  /* kapi dolu: oldugu yerde bekler */
+                    }
+                }
+                if (*sonuc != SONUC_YOK)
+                {
+                    /* tahliye bitti */
+                }
+                else if (d->bekleme_ms >= DV_YENIDEN_PLAN_MS)
                 {
                     d->bekleme_ms = 0U;
                     tikanma_coz(d, r);
@@ -789,7 +807,7 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
 
         if (d->parca_aktif != 0U)
         {
-            uint32_t const sona = parca_sur(d, r, t.v_yatay, dt_ms);
+            uint32_t const sona = parca_sur(d, r, v_max, dt_ms);
             dugum_t const simdi = (sona != 0U) ? d->yol[d->parca_son] : harita_konumdan(r->pos);
             uint16_t i;
 
@@ -1119,6 +1137,10 @@ static void program_iptal(davranis_t *d, robot_t *r, uint8_t sonuc)
     }
     else
     {
+        if (d->mod == DV_MOD_TAHLIYE)
+        {
+            d->tahliye_bitti = 1U;      /* kapiya yol yok: oldugu yerde bekler */
+        }
         if ((d->mod == DV_MOD_SARJ) && (d->sarj_alindi != 0U))
         {
             kaynak_ver((kaynak_id_t)(KAYNAK_SARJ_A + d->sarj_depo));
@@ -1197,6 +1219,123 @@ static void askiya_denetle(davranis_t *d, robot_t *r)
     {
         /* parca suruyor: hucre merkezinde yeniden bakilir */
     }
+}
+
+/* ---- Depo modlari (F5) -------------------------------------------------- */
+
+static uint32_t yangin_var(const davranis_t *d)
+{
+    uint32_t var = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < HNG_DEPO_SAYISI; i++)
+    {
+        if (d->depo_modu[i] == HNG_MOD_YANGIN)
+        {
+            var = 1U;
+        }
+    }
+    return var;
+}
+
+/* Bulundugu depo YANGIN'da olan, hareket edebilen tasiyici. */
+static uint32_t yangin_tasiyicisi(const davranis_t *d, const robot_t *r)
+{
+    uint8_t const depo = harita_depo(d->dugum);
+
+    return ((depo < HNG_DEPO_SAYISI) && (d->depo_modu[depo] == HNG_MOD_YANGIN) &&
+            ((r->caps & HNG_CAP_CARRY) != 0U) && (davranis_sabit(r->type) == 0U)) ? 1U : 0U;
+}
+
+/* Hucre merkezinde, yer robotunda catal asagida, drone yerde. */
+static uint32_t duragan(const davranis_t *d, const robot_t *r)
+{
+    return ((d->parca_aktif == 0U) && (r->pos.z_mm == 0)) ? 1U : 0U;
+}
+
+static void tahliye_baslat(davranis_t *d, robot_t *r)
+{
+    fazla_rezervasyonu_birak(d, r);
+    rez_bekleme_sil(r->id);
+    if ((d->mod == DV_MOD_SARJ) && (d->sarj_alindi != 0U))
+    {
+        kaynak_ver((kaynak_id_t)(KAYNAK_SARJ_A + d->sarj_depo));
+        d->sarj_alindi = 0U;
+    }
+    program_temizle(d, DV_MOD_TAHLIYE);
+    git_ekle(d, r, harita_giris(), 1U);
+    d->tahliye_bekleme_ms = 0U;
+    d->sayac.tahliye++;
+}
+
+/* Her adimin basinda. 1: bu adim baska bir sey yapilmasin (bekle). */
+static uint32_t mod_denetle(davranis_t *d, robot_t *r, uint16_t etkin)
+{
+    uint32_t const yangin = yangin_tasiyicisi(d, r);
+    uint32_t bekle = 0U;
+
+    if ((d->is_var != 0U) && (d->mod == DV_MOD_IS) && (d->bitis_bekliyor == 0U))
+    {
+        uint32_t const yapamaz = ((etkin & d->is.req_caps) != d->is.req_caps) ? 1U : 0U;
+
+        if ((yangin != 0U) && (d->urun_alindi != 0U) && (duragan(d, r) != 0U) &&
+            ((d->op_basladi == 0U) || (d->program[d->op_ind].tur == DV_OP_GIT)))
+        {
+            /* YANGIN: urunu bulundugu hucreye birak, isi kes. */
+            if (env_yere_birak(d->is.urun, r->id, d->dugum) != 0U)
+            {
+                d->urun_alindi = 0U;
+                r->pkg_id = 0U;
+                move_gonder(d, r, BUS_MOVE_BIRAK, d->dugum);
+                d->sayac.yere_birakma++;
+                d->sayac.mod_kesti++;
+                program_iptal(d, r, IS_SONUC_MOD);
+            }
+        }
+        else if (((yapamaz != 0U) || (yangin != 0U)) && (d->urun_alindi == 0U) &&
+                 (d->dock_alindi == 0U) && (guvenli_nokta(d, r) != 0U))
+        {
+            d->sayac.mod_kesti++;
+            program_iptal(d, r, IS_SONUC_MOD);
+        }
+        else
+        {
+            /* urun robotta (YANGIN degil) ya da guvenli nokta bekleniyor */
+        }
+    }
+
+    if ((yangin != 0U) && (d->is_var == 0U) && (d->mod != DV_MOD_TAHLIYE) &&
+        (d->tahliye_bitti == 0U) && (duragan(d, r) != 0U) &&
+        ((d->mod == DV_MOD_BOS) || (d->op_basladi == 0U) ||
+         (d->program[d->op_ind].tur == DV_OP_GIT)))
+    {
+        tahliye_baslat(d, r);
+    }
+
+    if (yangin_var(d) == 0U)
+    {
+        d->tahliye_bitti = 0U;
+        if ((d->mod == DV_MOD_TAHLIYE) && (duragan(d, r) != 0U))
+        {
+            fazla_rezervasyonu_birak(d, r);
+            rez_bekleme_sil(r->id);
+            program_temizle(d, DV_MOD_BOS);
+            d->bos_ms = 0U;
+        }
+    }
+    else if ((d->tahliye_bitti != 0U) && (d->mod == DV_MOD_BOS))
+    {
+        /* tahliye noktasinda (ya da ulasilamadiysa oldugu yerde) bekler */
+        hiz_sifirla(r);
+        r->state = HNG_RDURUM_IDLE;
+        r->hedef_dugum = 0xFFFFU;
+        bekle = 1U;
+    }
+    else
+    {
+        /* tahliye suruyor ya da robot etkilenmiyor */
+    }
+    return bekle;
 }
 
 static uint32_t park_baslat(davranis_t *d, const robot_t *r)
@@ -1380,7 +1519,8 @@ void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek, const bus
         }
 
         if ((r->state == HNG_RDURUM_FAULT) || (r->state == HNG_RDURUM_STOPPED) ||
-            (d->is_var != 0U) || (d->mod == DV_MOD_SARJ))
+            (d->is_var != 0U) || (d->mod == DV_MOD_SARJ) || (d->mod == DV_MOD_TAHLIYE) ||
+            (d->tahliye_bitti != 0U))
         {
             neden = IS_SONUC_MESGUL;
         }
@@ -1438,6 +1578,16 @@ void davranis_mesaj(davranis_t *d, robot_t *r, uint16_t etkin_yetenek, const bus
     }
 }
 
+void davranis_depo_modlari(davranis_t *d, const uint8_t modlar[HNG_DEPO_SAYISI])
+{
+    uint32_t i;
+
+    for (i = 0U; (i < HNG_DEPO_SAYISI) && (d != NULL) && (modlar != NULL); i++)
+    {
+        d->depo_modu[i] = modlar[i];
+    }
+}
+
 void davranis_askiya_iste(davranis_t *d)
 {
     if (d != NULL)
@@ -1475,6 +1625,11 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
         if (d->askiya_istendi != 0U)
         {
             askiya_denetle(d, r);
+        }
+
+        if (mod_denetle(d, r, etkin_yetenek) != 0U)
+        {
+            return;     /* F5: YANGIN tahliyesi bitti, bekliyor */
         }
 
         if ((d->mod == DV_MOD_PARK) && (d->is_bekliyor != 0U) && (d->parca_aktif == 0U) &&
@@ -1520,6 +1675,11 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
                     if (d->mod == DV_MOD_IS)
                     {
                         is_sonlandir(d, r);
+                    }
+                    else if (d->mod == DV_MOD_TAHLIYE)
+                    {
+                        program_temizle(d, DV_MOD_BOS);
+                        d->tahliye_bitti = 1U;      /* kapida: YANGIN bitene kadar */
                     }
                     else
                     {

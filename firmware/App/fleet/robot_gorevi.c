@@ -11,6 +11,13 @@
  * sonraki adiminda bloklamadan bakar ve davranis_askiya_iste'yi cagirir. Filo yeniden uretilirken (durak) gorev adim atmaz ve
  * gelen mesajlari atar; dunya sifirlaninca yeni nesille bastan kurulur.
  * Filoda olmayan slotun rezervasyonlari dunya sifirlanirken silinir.
+ *
+ * F5: her turda wdg_checkin(WDG_ROBOT0 + k). Hareket izni Safety'den
+ * (motion_enable ve SysEvents ESTOP). Her 50 ms adiminda efektif yetenek
+ * yeniden hesaplanir: caps & caps_override (Safety) & mode_mask[depo modu]
+ * (SysEvents bitleri); davranis depo modlarini da alir (YANGIN tahliyesi).
+ * MODE_SET ve CAPS_OVERRIDE mesajlari robotu yalnizca uyandirir: deger
+ * paylasilan durumdan okunur, kayip mesaj durumu bozmaz.
  */
 #include "FreeRTOS.h"
 #include "task.h"
@@ -23,6 +30,11 @@
 #include "bus_router.h"
 #include "sys_olaylar.h"
 #include "kilit.h"
+#include "safety.h"
+#include "modlar.h"
+#include "wdg.h"
+#include "enjeksiyon.h"
+#include "log_kayit.h"
 
 #include <string.h>
 
@@ -31,6 +43,9 @@
  * uyanmasin (16 x 3 = 48 ms < 50 ms). */
 #define FAZ_KAYMASI_MS      3U
 #define YIGIN_OLCUM_ADIMI   20U     /* her 1 s'de bir yigin dip olcumu */
+/* F5: her robot saniyede bir POS kaydi yazar (16 robot: 16 kayit/s). Kara
+ * kutu (256 kayit) boylece fault'tan onceki ~10 s'nin konumlarini tutar. */
+#define POS_ADIM_SAYISI     (1000U / KIN_ADIM_MS)
 
 typedef struct
 {
@@ -40,6 +55,7 @@ typedef struct
     uint32_t    aktif;      /* robot filoda mi    */
     uint16_t    hb_sira;
     uint8_t     hb_sayac;
+    uint8_t     pos_sayac;
     uint8_t     k;
 } robot_baglam_t;
 
@@ -64,13 +80,19 @@ static const char gorev_adi[HNG_AZAMI_ROBOT][8] =
 
 static uint32_t hareket_izni(void)
 {
-    return ((sys_olaylar_oku() & SYS_OLAY_ESTOP) == 0U) ? 1U : 0U;
+    return safety_hareket_izni();
 }
 
-static uint16_t etkin_yetenek(const robot_t *r)
+/* caps_override Safety'den kayda alinir (Modbus ve Dispatcher kaydi okur),
+ * depo modlari davranisa verilir; sonuc eff_caps. */
+static uint16_t etkin_yetenek_tazele(robot_baglam_t *b)
 {
-    /* F5: depo modu maskesi (YANGIN/SIZINTI/BAKIM) de eklenecek. */
-    return (uint16_t)(r->caps & r->caps_override);
+    uint8_t modlar[HNG_DEPO_SAYISI];
+
+    safety_depo_modlari(modlar);
+    b->r.caps_override = safety_caps_override(b->k);
+    davranis_depo_modlari(&b->d, modlar);
+    return etkin_yetenek_hesapla(&b->r, modlar);
 }
 
 /* Filo yeniden uretildiyse yeni kaydi al, davranisi bastan kur. */
@@ -101,13 +123,31 @@ static void heartbeat_gonder(robot_baglam_t *b)
     }
 }
 
+/* EVT_POS: x i32, y i32, z i32, durum u8, batarya u8, is u16 */
+static void pos_logu(const robot_t *r)
+{
+    uint8_t a[LOG_ARG_BOYU];
+
+    (void)memset(a, 0, sizeof(a));
+    log_arg32(a, 0U, (uint32_t)r->pos.x_mm);
+    log_arg32(a, 4U, (uint32_t)r->pos.y_mm);
+    log_arg32(a, 8U, (uint32_t)r->pos.z_mm);
+    a[12] = r->state;
+    a[13] = r->battery_pct;
+    log_arg16(a, 14U, r->job_id);
+    log_olay(r->id, HNG_LOG_INFO, EVT_POS, a, 16U);
+}
+
 static void adim_at(robot_baglam_t *b)
 {
+    uint16_t eff;
+
     if (ulTaskNotifyTake(pdTRUE, 0U) != 0U)
     {
         davranis_askiya_iste(&b->d);    /* Dispatcher: isini birak */
     }
-    davranis_adim(&b->d, &b->r, etkin_yetenek(&b->r), hareket_izni(), KIN_ADIM_MS);
+    eff = etkin_yetenek_tazele(b);
+    davranis_adim(&b->d, &b->r, eff, hareket_izni(), KIN_ADIM_MS);
     filo_robot_yaz(b->k, &b->r, b->nesil);
 
     b->hb_sayac++;
@@ -115,6 +155,13 @@ static void adim_at(robot_baglam_t *b)
     {
         b->hb_sayac = 0U;
         heartbeat_gonder(b);
+    }
+
+    b->pos_sayac++;
+    if (b->pos_sayac >= POS_ADIM_SAYISI)
+    {
+        b->pos_sayac = 0U;
+        pos_logu(&b->r);
     }
 }
 
@@ -126,20 +173,31 @@ static void mesaj_isle(robot_baglam_t *b, const bus_mesaj_t *m)
     {
         /* SysEvents biti zaten kurulu; mesaj robotu sinir beklemeden
          * uyandirdi: ilerleme olmadan (dt 0) hiz 0, durum STOPPED. */
-        davranis_adim(&b->d, &b->r, etkin_yetenek(&b->r), 0U, 0U);
+        davranis_adim(&b->d, &b->r, etkin_yetenek_tazele(b), 0U, 0U);
         filo_robot_yaz(b->k, &b->r, b->nesil);
         g_robot_sayac[b->k].estop++;
     }
     else if ((m->tip == HNG_TIP_TASK_ASSIGN) && (b->aktif != 0U))
     {
         /* Kabul / ret aninda: ACK otobuse yazilir, is tablosu guncellenir. */
-        davranis_mesaj(&b->d, &b->r, etkin_yetenek(&b->r), m);
+        davranis_mesaj(&b->d, &b->r, etkin_yetenek_tazele(b), m);
         filo_robot_yaz(b->k, &b->r, b->nesil);
         g_robot_sayac[b->k].gorev++;
     }
+    else if ((m->tip == HNG_TIP_MODE_SET) || (m->tip == HNG_TIP_CAPS_OVERRIDE))
+    {
+        /* Deger Safety'nin durumundan okunur; mesaj robotu sinir
+         * beklemeden uyandirir ve kayit hemen tazelenir. */
+        if (b->aktif != 0U)
+        {
+            (void)etkin_yetenek_tazele(b);
+            filo_robot_yaz(b->k, &b->r, b->nesil);
+        }
+        g_robot_sayac[b->k].mod++;
+    }
     else
     {
-        /* F5: MODE_SET, CAPS_OVERRIDE */
+        /* diger mesajlar: yok sayilir */
     }
 }
 
@@ -158,6 +216,11 @@ static void robot_gorevi(void *parametre)
         TickType_t const bekleme = (kalan > 0) ? (TickType_t)kalan : 0U;
         uint32_t alindi;
 
+        wdg_checkin((wdg_id_t)((uint32_t)WDG_ROBOT0 + b->k));
+        if (b->k == 0U)
+        {
+            enjeksiyon_denetle(ENJ_HEDEF_ROBOT0, yiginlar[0]);
+        }
         kilit_bekleme_denetimi();
         alindi = (xQueueReceive(inbox[b->k], &m, bekleme) == pdPASS) ? 1U : 0U;
 

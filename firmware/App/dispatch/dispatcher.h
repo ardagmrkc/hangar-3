@@ -100,6 +100,7 @@ typedef struct
     uint32_t yaslanma;              /* yaslanmayla kazanilan oncelik kademesi */
     uint32_t askiya_istek;          /* robottan isi birakmasi istendi */
     uint32_t askiya_geri;           /* istek geri alindi (sure doldu, gerek kalmadi) */
+    uint32_t mod_kesti;             /* F5: mod / CAPS_OVERRIDE kesti, is yeniden kuyrukta */
     uint16_t aktif_is;              /* ACTIVE_JOBS: ASSIGNED + IN_PROGRESS */
     uint16_t bekleyen_is;           /* PENDING_JOBS */
     uint16_t aktif_siparis;
@@ -123,6 +124,14 @@ uint8_t dispatcher_komut(uint8_t komut, uint8_t sku, uint16_t km, uint32_t simdi
 
 /* AUTO_RESTOCK (varsayilan acik). */
 void dispatcher_otomatik_stok(uint8_t acik);
+
+/* F5: depo modlari (HNG_MOD_*, depo basina). Firmware'de Dispatcher gorevi
+ * her turda SysEvents'ten verir. Atamada robotun efektif yetenegi
+ * caps & caps_override & mode_mask[mod] (modlar.h) ve isin kaynak / hedef
+ * depolarinin mod maskesi isin istedigi yetenekleri kapsamalidir: BAKIM
+ * deposuna is atanmaz, YANGIN'da tasima isi yok, SIZINTI'da yalnizca HAZMAT
+ * robotlari. */
+void dispatcher_depo_modlari(const uint8_t modlar[HNG_DEPO_SAYISI]);
 
 /* 50 ms'lik tur. robotlar: filonun anlik kopyasi. */
 void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint32_t simdi_ms);

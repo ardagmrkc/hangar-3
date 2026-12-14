@@ -4,7 +4,10 @@
  * kaldirilmis robot yatayda gitmez; batarya yolla azalir, dusukte robot
  * sarja gider; ayni tohum ayni hareketi verir; Dispatcher isin
  * birakilmasini isterse (preemption) robot urunu almadiysa hucre merkezinde
- * birakir, aldiysa reddeder; askiya alinan siparis yine teslim edilir. */
+ * birakir, aldiysa reddeder; askiya alinan siparis yine teslim edilir.
+ * F5: YANGIN'da tasiyici urunu bulundugu hucreye birakir ve tahliye olur,
+ * yangin bitince urun yerden alinip siparis teslim edilir; SIZINTI/BAKIM'da
+ * MOVE'suz robot a_max ile yavaslayarak durur. */
 #include "unity.h"
 #include "dunya_host.h"
 #include "dispatcher.h"
@@ -718,6 +721,104 @@ static void test_geri_alinan_istekte_robot_devam_eder(void)
     dispatcher_otomatik_stok(1U);
 }
 
+/* ---- Depo modlari (F5) -------------------------------------------------- */
+
+static void modlar(uint8_t mod)
+{
+    uint8_t d;
+
+    for (d = 0U; d < HNG_DEPO_SAYISI; d++)
+    {
+        w.depo_modu[d] = mod;
+    }
+}
+
+/* YANGIN: urunu tasiyan robot bulundugu hucreye birakir, is kesilir
+ * (IS_SONUC_MOD, deneme sayilmaz), robot cikisa gider ve orada bekler.
+ * Yangin bitince urun yerden alinip siparis yine teslim edilir. */
+static void test_yangin_urunu_birakir_tahliye(void)
+{
+    uint8_t k;
+    uint16_t urun;
+    uint32_t bas;
+    urun_t u;
+    davranis_t const *d;
+
+    kur(21U);
+    dispatcher_otomatik_stok(0U);
+    k = siparis_isi_suren(1U);
+    d = &w.davranis[k];
+    urun = d->is.urun;
+    modlar(HNG_MOD_YANGIN);
+
+    bas = w.simdi_ms;
+    while ((d->sayac.yere_birakma == 0U) && ((w.simdi_ms - bas) < 120000U))
+    {
+        adim(1U);
+    }
+    TEST_ASSERT_EQUAL_UINT32(1U, d->sayac.yere_birakma);
+    TEST_ASSERT_TRUE(env_urun(urun, &u) != 0U);
+    TEST_ASSERT_EQUAL_UINT8(URUN_YERDE, u.durum);
+    TEST_ASSERT_EQUAL_UINT16(0U, w.robotlar[k].pkg_id);
+
+    /* tahliye: cikis kapisina gider, orada bekler; yeni is almaz */
+    bas = w.simdi_ms;
+    while ((d->tahliye_bitti == 0U) && ((w.simdi_ms - bas) < 300000U))
+    {
+        adim(1U);
+    }
+    TEST_ASSERT_EQUAL_UINT8(1U, d->tahliye_bitti);
+    TEST_ASSERT_TRUE(d->sayac.tahliye >= 1U);
+    surdur(5000U, 0U);
+    TEST_ASSERT_EQUAL_UINT8(0U, d->is_var);
+    TEST_ASSERT_EQUAL_INT16(0, w.robotlar[k].vx);
+    TEST_ASSERT_EQUAL_INT16(0, w.robotlar[k].vy);
+    {
+        dsp_ozet_t o;
+
+        TEST_ASSERT_TRUE(dispatcher_ozet(&o));
+        TEST_ASSERT_TRUE(o.mod_kesti >= 1U);
+        TEST_ASSERT_EQUAL_UINT32(0U, o.siparis_basarisiz);
+    }
+
+    modlar(HNG_MOD_NORMAL);
+    siparis_teslim_bekle();
+    TEST_ASSERT_EQUAL_UINT8(0U, d->tahliye_bitti);
+    dispatcher_otomatik_stok(1U);
+}
+
+/* SIZINTI: HAZMAT olmayan robotun yetenegi 0: yerinde durur, isini
+ * birakmaz; mod kalkinca devam eder. BAKIM ayni. */
+static void test_sizinti_hazmat_disi_durur(void)
+{
+    uint8_t k;
+    uint16_t x;
+    robot_t once;
+
+    kur(23U);
+    dispatcher_otomatik_stok(0U);
+    k = siparis_isi_suren(0U);
+    TEST_ASSERT_TRUE((w.robotlar[k].caps & HNG_CAP_HAZMAT) == 0U);
+    x = w.davranis[k].is.is_id;
+    modlar(HNG_MOD_SIZINTI);
+    surdur(3000U, 0U);
+    once = w.robotlar[k];
+    surdur(2000U, 0U);
+    TEST_ASSERT_EQUAL_INT32(once.pos.x_mm, w.robotlar[k].pos.x_mm);
+    TEST_ASSERT_EQUAL_INT32(once.pos.y_mm, w.robotlar[k].pos.y_mm);
+    TEST_ASSERT_EQUAL_INT16(0, w.robotlar[k].vx);
+    TEST_ASSERT_EQUAL_INT16(0, w.robotlar[k].vy);
+
+    modlar(HNG_MOD_BAKIM);
+    surdur(2000U, 0U);
+    TEST_ASSERT_EQUAL_INT32(once.pos.x_mm, w.robotlar[k].pos.x_mm);
+
+    modlar(HNG_MOD_NORMAL);
+    siparis_teslim_bekle();
+    (void)x;
+    dispatcher_otomatik_stok(1U);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -732,5 +833,7 @@ int main(void)
     RUN_TEST(test_askiya_istegi_guvenli_noktada_birakilir);
     RUN_TEST(test_urun_robottayken_askiya_reddedilir);
     RUN_TEST(test_geri_alinan_istekte_robot_devam_eder);
+    RUN_TEST(test_yangin_urunu_birakir_tahliye);
+    RUN_TEST(test_sizinti_hazmat_disi_durur);
     return UNITY_END();
 }

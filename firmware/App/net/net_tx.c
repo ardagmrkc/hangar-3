@@ -16,6 +16,8 @@
 #include "telemetri.h"
 #include "modbus_srv.h"
 #include "filo.h"
+#include "logger.h"
+#include "wdg.h"
 
 #include <string.h>
 
@@ -40,6 +42,7 @@ static QueueHandle_t tx_kuyrugu;
 static Socket_t      soket;
 static struct freertos_sockaddr pc_telemetri;
 static struct freertos_sockaddr yayin_bus;
+static struct freertos_sockaddr pc_log;
 
 static robot_t       tlm_robotlar[HNG_AZAMI_ROBOT];
 static uint8_t       tlm_cerceve[TLM_CERCEVE_AZAMI];
@@ -81,6 +84,7 @@ static void soket_ac(void)
 
     adres_kur(&pc_telemetri, pc, NET_TX_PORT_TELEMETRI);
     adres_kur(&yayin_bus, yayin, NET_TX_PORT_BUS);
+    adres_kur(&pc_log, pc, NET_TX_PORT_LOG);
 }
 
 static uint32_t gonder(const uint8_t *veri, size_t boy, const struct freertos_sockaddr *hedef)
@@ -135,7 +139,22 @@ static void kuyrugu_bosalt(void)
                 g_net_tx.ayna++;
             }
         }
-        /* NET_TX_HEDEF_LOG: F5 */
+        else if (oge.hedef == NET_TX_HEDEF_LOG)
+        {
+            /* Cerceve Logger'in havuzunda (1300 B, ogeye sigmaz). */
+            size_t boy = 0U;
+            const uint8_t *const c = logger_cerceve(oge.veri[0], &boy);
+
+            if ((c != NULL) && (gonder(c, boy, &pc_log) != 0U))
+            {
+                g_net_tx.log++;
+            }
+            logger_cerceve_birak(oge.veri[0]);
+        }
+        else
+        {
+            /* bilinmeyen hedef: at */
+        }
     }
     if ((i == NET_TX_TUR_CERCEVE) && (uxQueueMessagesWaiting(tx_kuyrugu) > 0U))
     {
@@ -192,6 +211,7 @@ static void net_tx_gorevi(void *parametre)
         uint16_t periyot_ms = 0U;
         uint8_t acik = 0U;
 
+        wdg_checkin(WDG_NETTX);
         modbus_srv_telemetri_ayari(&acik, &periyot_ms);
 
         if (acik == 0U)

@@ -6,6 +6,8 @@
  * adresler orayla ayni olmali, acilista mpu_yerlesimi_dogrula() denetler):
  *   ITCM   0x00000000  ilk 1 KB NULL korumasi (bos), kalan: .textrw
  *   DTCM   0x20000000  readwrite (degiskenler, statik gorev yiginlari), CSTACK
+ *          sonu: .noinit_dtcm (F5 fault kaydi, boot sayaci, kara kutu):
+ *          resette silinmez, yeri derlemeden derlemeye sabit kalir
  *   AXI    0x24000000  .axi_sram (FreeRTOS heap), HEAP
  *   SRAM1  0x30000000  DMA bolgesi, MPU ile onbelleksiz:
  *            ETH_DESC_region (ilk 1 KB, MPU: Device) .RxDescripSection, .TxDescripSection
@@ -89,6 +91,11 @@ initialize by copy { readwrite };
 /* Ethernet bolumleri acilista sifirlanmaz/kopyalanmaz: surucu tanimlayicilari
  * kendisi sifirlar (memset), tamponlari DMA ve IP yigini doldurur. */
 do not initialize  { section .TxDescripSection, section .RxDescripSection, section .EthBuffersSection };
+/* F5: fault kaydi, boot dongusu sayaci ve kara kutu resetten sag cikmali
+ * (GNU ld'deki ".noinit_dtcm (NOLOAD)" karsiligi). Icerik magic + CRC ile
+ * dogrulanir; guc acilisindaki rastgele RAM gecersiz sayilir. */
+do not initialize  { section .noinit_dtcm };
+define block NOINIT_DTCM with alignment = 8 { section .noinit_dtcm };
 if (isdefinedsymbol(__USE_DLIB_PERTHREAD))
 {
   // Required in a multi-threaded application
@@ -104,6 +111,9 @@ place in QSPI_region   { readonly section application_specific_ro };
 //place in NAND_region { };
 place in ITCMR_region  { section .textrw };
 place in DTCMR_region  { readwrite, section .dtcm_ram, block CSTACK, block PROC_STACK };
+/* "place at end of" tek aralikli bolge ister: DTCM'in ikinci 64 KB'inin sonu. */
+define region DTCMR2_region = mem:[from __ICFEDIT_region_DTCMR2_start__ to __ICFEDIT_region_DTCMR2_end__];
+place at end of DTCMR2_region { block NOINIT_DTCM };
 place in AXISR_region  { section .axi_sram, block HEAP };
 place in SRAM_region   { section .sram };
 place in ETH_DESC_region { section .TxDescripSection, section .RxDescripSection };

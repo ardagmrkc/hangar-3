@@ -23,6 +23,7 @@ static const blok_t input_bloklari[] =
     { REG_IN_FW_VERSION,    REG_IN_SISTEM_BOYU },
     { REG_IN_ROBOT_TABAN,   REG_IN_ROBOT_BOYU },
     { REG_IN_FAULT_RECORD,  REG_IN_FAULT_RECORD_BOYU },
+    { REG_IN_GUVENLIK_TABAN, REG_IN_GUVENLIK_BOYU },
     { REG_IN_TIMING_TABLE,  REG_IN_TIMING_TABLE_BOYU },
     { REG_IN_DSP_TABAN,     REG_IN_DSP_BOYU },
     { REG_IN_SIPARIS_TABAN, REG_IN_SIPARIS_BOYU },
@@ -33,11 +34,13 @@ static const blok_t input_bloklari[] =
 
 #define INPUT_BLOK_SAYISI   (sizeof(input_bloklari) / sizeof(input_bloklari[0]))
 
-/* Holding bloklari: ayarlar 0-3, siparis komutu 10-12 (F4). */
+/* Holding bloklari: ayarlar 0-3, siparis komutu 10-12 (F4), sistem komutu
+ * 20-22 (F5). */
 static const blok_t holding_bloklari[] =
 {
     { REG_HR_TELEM_PERIOD_MS, REG_HR_SAYISI },
-    { REG_HR_ORDER_SKU,       REG_HR_SIPARIS_SAYISI }
+    { REG_HR_ORDER_SKU,       REG_HR_SIPARIS_SAYISI },
+    { REG_HR_SYS_KOMUT,       REG_HR_SYS_SAYISI }
 };
 
 #define HOLDING_BLOK_SAYISI (sizeof(holding_bloklari) / sizeof(holding_bloklari[0]))
@@ -96,11 +99,15 @@ void regmap_ayarlar_varsayilan(regmap_ayarlar_t *a)
         a->rng_tohumu = 0U;
         a->estop_istendi = 0U;
         a->telemetri_acik = 1U;     /* F3: acilista yayin (dokuman deney 5) */
-        a->log_akisi_acik = 0U;
+        a->log_akisi_acik = 1U;     /* F5: acilista log akisi (UDP 5003) */
         a->otomatik_stok = 1U;      /* F4: stok bitince kapiya urun gelir */
         a->siparis_sku = 0U;
         a->siparis_km = REG_KM_VARSAYILAN;
         a->komut = 0U;
+        a->sys_komut = SYS_KOMUT_YOK;
+        a->sys_arg1 = 0U;
+        a->sys_arg2 = 0U;
+        a->enjeksiyon_izinli = 0U;
     }
 }
 
@@ -285,7 +292,7 @@ void regmap_f4_kodla(regmap_goruntu_t *g, const dsp_ozet_t *o, const is_tablosu_
     }
 }
 
-/* F4 bloklarindan tek register; blokta degilse 0. */
+/* F4 / F5 dizi bloklarindan tek register; blokta degilse 0. */
 static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
 {
     uint16_t d = 0U;
@@ -306,9 +313,17 @@ static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
     {
         d = g->isler[a - REG_IN_IS_TABAN];
     }
+    else if ((a >= REG_IN_FAULT_RECORD) && (a < (REG_IN_FAULT_RECORD + REG_IN_FAULT_RECORD_BOYU)))
+    {
+        d = g->fault[a - REG_IN_FAULT_RECORD];
+    }
+    else if ((a >= REG_IN_GUVENLIK_TABAN) && (a < (REG_IN_GUVENLIK_TABAN + REG_IN_GUVENLIK_BOYU)))
+    {
+        d = g->guvenlik[a - REG_IN_GUVENLIK_TABAN];
+    }
     else
     {
-        /* F5/F7/F8 bloklari: henuz doldurulmuyor */
+        /* F7/F8 bloklari: henuz doldurulmuyor */
     }
     return d;
 }
@@ -428,7 +443,9 @@ reg_sonuc_t regmap_holding_oku(const regmap_ayarlar_t *a, uint16_t adres, uint16
             case REG_HR_RNG_SEED + 1U:      d = alt16(a->rng_tohumu); break;
             case REG_HR_ORDER_SKU:          d = a->siparis_sku; break;
             case REG_HR_ORDER_KM:           d = a->siparis_km; break;
-            default:                        d = 0U; break;     /* COMMAND: tek seferlik */
+            case REG_HR_SYS_ARG1:           d = a->sys_arg1; break;
+            case REG_HR_SYS_ARG2:           d = a->sys_arg2; break;
+            default:                        d = 0U; break;     /* COMMAND, SYS_KOMUT: tek seferlik */
             }
             cikis[i] = d;
         }
@@ -477,10 +494,54 @@ static reg_sonuc_t holding_degeri_gecerli(uint16_t adres, uint16_t deger)
             sonuc = REG_HATA_DEGER;
         }
     }
+    else if (adres == REG_HR_SYS_KOMUT)
+    {
+        if (deger >= SYS_KOMUT_SAYISI)
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
     else
     {
         /* RNG_SEED: her deger gecerli */
     }
+    return sonuc;
+}
+
+/* Sistem komutunun argumanlari birlikte denetlenir. Maskenin kendisi
+ * (caps_valid) burada degil Safety'de denetlenir: gecersiz maske NACK ve
+ * log uretmelidir. */
+static reg_sonuc_t sys_komut_gecerli(const regmap_ayarlar_t *a, uint16_t komut,
+                                     uint16_t arg1, uint16_t arg2)
+{
+    reg_sonuc_t sonuc = REG_TAMAM;
+
+    if (komut == SYS_KOMUT_MOD)
+    {
+        if ((arg1 >= HNG_DEPO_SAYISI) || (arg2 > HNG_MOD_BAKIM))
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
+    else if (komut == SYS_KOMUT_CAPS)
+    {
+        if (arg1 >= HNG_AZAMI_ROBOT)
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
+    else if (komut == SYS_KOMUT_ENJEKSIYON)
+    {
+        if ((a->enjeksiyon_izinli == 0U) || (arg1 == ENJ_YOK) || (arg1 >= ENJ_SAYISI))
+        {
+            sonuc = REG_HATA_DEGER;
+        }
+    }
+    else
+    {
+        /* YOK, KARA_KUTU, ESTOP_KALDIR: arguman yok */
+    }
+    (void)arg2;
     return sonuc;
 }
 
@@ -493,14 +554,40 @@ reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t ade
     {
         uint16_t i;
 
+        uint16_t komut = SYS_KOMUT_YOK;
+        uint16_t arg1 = a->sys_arg1;
+        uint16_t arg2 = a->sys_arg2;
+
         sonuc = REG_TAMAM;
         for (i = 0U; i < adet; i++)
         {
-            if (holding_degeri_gecerli((uint16_t)(adres + i), giris[i]) != REG_TAMAM)
+            uint16_t const r = (uint16_t)(adres + i);
+
+            if (holding_degeri_gecerli(r, giris[i]) != REG_TAMAM)
             {
                 sonuc = REG_HATA_DEGER;
                 break;
             }
+            if (r == REG_HR_SYS_KOMUT)
+            {
+                komut = giris[i];
+            }
+            else if (r == REG_HR_SYS_ARG1)
+            {
+                arg1 = giris[i];
+            }
+            else if (r == REG_HR_SYS_ARG2)
+            {
+                arg2 = giris[i];
+            }
+            else
+            {
+                /* diger ayar */
+            }
+        }
+        if ((sonuc == REG_TAMAM) && (sys_komut_gecerli(a, komut, arg1, arg2) != REG_TAMAM))
+        {
+            sonuc = REG_HATA_DEGER;
         }
 
         if (sonuc == REG_TAMAM)
@@ -528,6 +615,15 @@ reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t ade
                     break;
                 case REG_HR_ORDER_KM:
                     a->siparis_km = d;
+                    break;
+                case REG_HR_SYS_KOMUT:
+                    a->sys_komut = (uint8_t)d;
+                    break;
+                case REG_HR_SYS_ARG1:
+                    a->sys_arg1 = d;
+                    break;
+                case REG_HR_SYS_ARG2:
+                    a->sys_arg2 = d;
                     break;
                 default:    /* COMMAND */
                     a->komut = (uint8_t)d;

@@ -122,6 +122,18 @@ uint32_t kilit_al(kilit_id_t id)
     return alindi;
 }
 
+#if defined(HNG_FAULT_INJECT) && (HNG_FAULT_INJECT != 0)
+void kilit_ham_al(kilit_id_t id)
+{
+    uint32_t const k = (uint32_t)id;
+
+    if ((k >= 1U) && (k < KILIT_SAYISI))
+    {
+        (void)xSemaphoreTake(mutexler[k], portMAX_DELAY);   /* bilerek sonsuz */
+    }
+}
+#endif
+
 void kilit_birak(kilit_id_t id)
 {
     uint32_t const k = (uint32_t)id;

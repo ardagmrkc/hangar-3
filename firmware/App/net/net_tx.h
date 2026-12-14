@@ -33,7 +33,8 @@
 
 /* Kuyruk ogesinin hedefi */
 #define NET_TX_HEDEF_BUS        0U      /* 192.168.10.255:5002 */
-#define NET_TX_HEDEF_LOG        1U      /* 192.168.10.1:5003 (F5) */
+#define NET_TX_HEDEF_LOG        1U      /* 192.168.10.1:5003 (F5): veri[0] =
+                                         * Logger havuz indeksi (logger.h) */
 
 typedef struct
 {
@@ -53,6 +54,7 @@ typedef struct
     uint32_t gonderme_hatasi;   /* sendto basarisiz (ag tamponu yok, ARP...) */
     uint32_t tur_siniri;        /* turda 8 cerceve siniri doldu             */
     uint32_t gelen_atilan;      /* 5001'e gelip atilan paket                */
+    uint32_t log;               /* 5003'e gonderilen LOG_RECORD (F5)        */
     uint32_t en_az_yigin;       /* kelime                                   */
     uint16_t telemetri_sira;    /* bir sonraki TELEMETRY SEQ                */
 } net_tx_durumu_t;

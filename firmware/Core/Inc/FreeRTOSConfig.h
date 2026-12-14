@@ -92,7 +92,13 @@
 #define configCHECK_FOR_STACK_OVERFLOW             2
 
 /* ---- Istatistik / iz -------------------------------------------------------- */
-#define configGENERATE_RUN_TIME_STATS              0
+/* F5: calisma suresi istatistigi (Monitor: CPU yuku = 1 - IDLE payi). Sayac
+ * TIM2 (1 MHz, App/diag/zaman.c, main zamanlayicidan once baslatir); adres
+ * dogrudan yazildi (bu dosyada C bildirimi olmaz). TIM2_BASE 0x40000000,
+ * CNT ofseti 0x24. */
+#define configGENERATE_RUN_TIME_STATS              1
+#define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS()
+#define portGET_RUN_TIME_COUNTER_VALUE()           ( *( ( volatile uint32_t * ) 0x40000024UL ) )
 #define configUSE_TRACE_FACILITY                   1         /* C-SPY RTOS eklentisi icin */
 #define configUSE_STATS_FORMATTING_FUNCTIONS       0
 
@@ -100,14 +106,17 @@
 #define configUSE_CO_ROUTINES                      0
 #define configMAX_CO_ROUTINE_PRIORITIES            1
 
-/* ---- Hata ayiklama: hata aninda kesmeleri kapat ve dur (debugger'da satir gorulur) */
-#define configASSERT( x )         \
-    if( ( x ) == 0 )              \
-    {                             \
-        taskDISABLE_INTERRUPTS(); \
-        for( ; ; )                \
-        {                         \
-        }                         \
+/* ---- Assert (F5): kesmeleri kapatir, fault kaydina ASSERT tipi, dosya,
+ * satir ve donus adresini yazar, resetler (App/diag/fault.c). Acilista kayit
+ * Modbus 400-431'e kopyalanir; GUI addr2line ile satiri gosterir.
+ * Bildirim C derleyicisine ozgu: bu dosyayi IAR assembler'i da okur. */
+#ifndef __IAR_SYSTEMS_ASM__
+void fault_assert( const char * file, int line );
+#endif
+#define configASSERT( x )                     \
+    if( ( x ) == 0 )                          \
+    {                                         \
+        fault_assert( __FILE__, __LINE__ );   \
     }
 
 /* ---- ARMv7-M ----------------------------------------------------------------
@@ -124,7 +133,7 @@
 #define configUSE_MUTEXES                          1
 #define configUSE_RECURSIVE_MUTEXES                1
 #define configUSE_COUNTING_SEMAPHORES              1
-#define configUSE_QUEUE_SETS                       0
+#define configUSE_QUEUE_SETS                       1         /* F5: Safety (buton + SafetyQueue) */
 #define configUSE_APPLICATION_TASK_TAG             0
 #define configUSE_POSIX_ERRNO                      0
 
@@ -137,7 +146,7 @@
 #define INCLUDE_xTaskGetSchedulerState             1
 #define INCLUDE_xTaskGetCurrentTaskHandle          1
 #define INCLUDE_uxTaskGetStackHighWaterMark        1
-#define INCLUDE_xTaskGetIdleTaskHandle             0
+#define INCLUDE_xTaskGetIdleTaskHandle             1         /* F5: ulTaskGetIdleRunTimeCounter */
 #define INCLUDE_eTaskGetState                      1
 #define INCLUDE_xTimerPendFunctionCall             1
 #define INCLUDE_xTaskAbortDelay                    0

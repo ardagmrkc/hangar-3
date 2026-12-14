@@ -72,6 +72,9 @@ void setUp(void)
 
 void tearDown(void)
 {
+    uint8_t const normal[HNG_DEPO_SAYISI] = { HNG_MOD_NORMAL, HNG_MOD_NORMAL, HNG_MOD_NORMAL };
+
+    dispatcher_depo_modlari(normal);
     dispatcher_otomatik_stok(1U);
 }
 
@@ -677,6 +680,126 @@ static void test_hazmat_bekleme_olcumu(void)
     TEST_ASSERT_EQUAL_UINT16(3U, o.bekleyen_is);
 }
 
+/* ---- Depo modlari (F5, dokuman "Modlar") --------------------------------- */
+
+static void modlari_ver(uint8_t d0, uint8_t d1, uint8_t d2)
+{
+    uint8_t const m[HNG_DEPO_SAYISI] = { d0, d1, d2 };
+
+    dispatcher_depo_modlari(m);
+}
+
+static void mod_kur(uint8_t depo, uint8_t mod)
+{
+    uint8_t m[HNG_DEPO_SAYISI] = { HNG_MOD_NORMAL, HNG_MOD_NORMAL, HNG_MOD_NORMAL };
+
+    m[depo] = mod;
+    dispatcher_depo_modlari(m);
+}
+
+/* Isin hedef deposu (kontrol istasyonu) BAKIM/YANGIN/SIZINTI iken, kurala
+ * uymayan robota atama yapilmaz; mod kalkinca atanir. */
+static void test_mod_atama_kurallari(void)
+{
+    uint8_t const hd = harita_depo(harita_kontrol());
+    uint16_t j;
+    robot_t *t;
+
+    TEST_ASSERT_LESS_THAN_UINT8(HNG_DEPO_SAYISI, hd);
+
+    /* BAKIM: o depoya hic atama yok (HAZMAT robot dahil) */
+    t = robot_ekle(HNG_ROBOT_HAZMAT, C_HAZMAT, YER_YAKIN);
+    (void)t;
+    j = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    mod_kur(hd, HNG_MOD_BAKIM);
+    tur();
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_PENDING, is_oku(j).durum);
+    modlari_ver(HNG_MOD_NORMAL, HNG_MOD_NORMAL, HNG_MOD_NORMAL);
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, is_oku(j).durum);
+
+    /* YANGIN: CARRY gerektiren is atanmaz (yalnizca MOVE/SCAN/DETECT) */
+    sifirla();
+    (void)robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_YAKIN);
+    j = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    mod_kur(hd, HNG_MOD_YANGIN);
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_PENDING, is_oku(j).durum);
+
+    /* SIZINTI: HAZMAT olmayan robot durur; HAZMAT robot ayni isi alir */
+    mod_kur(hd, HNG_MOD_SIZINTI);
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_PENDING, is_oku(j).durum);
+    t = robot_ekle(HNG_ROBOT_HAZMAT, C_HAZMAT, YER_UZAK);
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, is_oku(j).durum);
+    TEST_ASSERT_EQUAL_UINT8(t->id, is_oku(j).sahip);
+
+    /* Ilgisiz depodaki mod atamayi etkilemez */
+    sifirla();
+    (void)robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_YAKIN);
+    j = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+    {
+        uint8_t d;
+        uint8_t const kd = harita_depo(harita_giris());
+
+        for (d = 0U; d < HNG_DEPO_SAYISI; d++)
+        {
+            if ((d != hd) && (d != kd))
+            {
+                mod_kur(d, HNG_MOD_BAKIM);
+            }
+        }
+    }
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, is_oku(j).durum);
+    modlari_ver(HNG_MOD_NORMAL, HNG_MOD_NORMAL, HNG_MOD_NORMAL);
+}
+
+/* Robotun efektif yetenegi CAPS_OVERRIDE ile duserse is atanmaz. */
+static void test_caps_override_atama(void)
+{
+    robot_t *const r = robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_YAKIN);
+    uint16_t const j = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
+
+    r->caps_override = HNG_CAP_MOVE;
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_PENDING, is_oku(j).durum);
+    r->caps_override = HNG_CAP_HEPSI;
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, is_oku(j).durum);
+}
+
+/* Mod isi kesti (IS_SONUC_MOD): yeniden kuyruga girer, deneme sayilmaz,
+ * robot reddedenler listesine eklenmez. */
+static void test_mod_kesintisi_yeniden_kuyruk(void)
+{
+    robot_t *const r = robot_ekle(HNG_ROBOT_TASIYICI, C_NORMAL, YER_YAKIN);
+    uint16_t const j = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);   /* siparissiz: bagimsiz_isler isler */
+    uint16_t epoch;
+    is_t k;
+
+    suruyor_yap(j, r);
+    epoch = is_oku(j).epoch;
+    mod_kur(harita_depo(harita_kontrol()), HNG_MOD_YANGIN);
+    TEST_ASSERT_TRUE(is_bitir(j, epoch, r->id, IS_SONUC_MOD));
+    r->job_id = 0U;
+    r->state = HNG_RDURUM_IDLE;
+    tur();
+    k = is_oku(j);
+    TEST_ASSERT_EQUAL_UINT8(IS_PENDING, k.durum);
+    TEST_ASSERT_EQUAL_UINT8(0U, k.deneme);
+    TEST_ASSERT_EQUAL_HEX16(0U, k.red_maskesi);
+    TEST_ASSERT_TRUE(k.epoch > epoch);
+    TEST_ASSERT_EQUAL_UINT32(1U, ozet().mod_kesti);
+
+    modlari_ver(HNG_MOD_NORMAL, HNG_MOD_NORMAL, HNG_MOD_NORMAL);
+    tur();
+    TEST_ASSERT_EQUAL_UINT8(IS_ASSIGNED, is_oku(j).durum);
+    TEST_ASSERT_EQUAL_UINT8(r->id, is_oku(j).sahip);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -688,5 +811,8 @@ int main(void)
     RUN_TEST(test_preemption_kosullari);
     RUN_TEST(test_istek_geri_alinir);
     RUN_TEST(test_hazmat_bekleme_olcumu);
+    RUN_TEST(test_mod_atama_kurallari);
+    RUN_TEST(test_caps_override_atama);
+    RUN_TEST(test_mod_kesintisi_yeniden_kuyruk);
     return UNITY_END();
 }

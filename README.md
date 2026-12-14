@@ -1,8 +1,8 @@
-# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" + F4 "Sipariş ve paylaşılan kaynaklar" (NUCLEO-H753ZI, IAR EWARM)
+# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" + F4 "Sipariş ve paylaşılan kaynaklar" + F5 "Arıza yönetimi, log ve güvenlik" (NUCLEO-H753ZI, IAR EWARM)
 
 [![CI](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml)
 
-HANGAR-3 sistem tasarım dokümanının ilk beş fazı:
+HANGAR-3 sistem tasarım dokümanının ilk altı fazı:
 
 - **F0 Ağ temeli:** bellek haritası, MPU ve önbellek, Ethernet DMA tampon yerleşimi, **statik IP**,
   **ping** cevabı ve **UDP echo**.
@@ -19,6 +19,11 @@ HANGAR-3 sistem tasarım dokümanının ilk beş fazı:
   (JobTable → Reservation → Inventory) ve sayan semaforlar (ChargeSem, DockSem); Modbus'tan sipariş
   verme ve sipariş / ürün / iş tabloları; GUI'de **Siparişler** sekmesi; 50 siparişlik kabul betiği;
   bekleyen işin önceliğinin zamanla yükselmesi (yaşlanma) ve SUSPENDED ile **preemption**.
+- **F5 Arıza yönetimi, log ve güvenlik:** resetten sağ çıkan fault kaydı (Modbus 400–431, GUI'de
+  addr2line ile dosya:satır, BUILD_HASH), 32 baytlık ikili log + DTCM kara kutu + UDP 5003 + PC'de
+  SQLite, 24 slotlu görev watchdog'u + IWDG + açlık denetçisi, boot döngüsü koruması (3 fault → SAFE),
+  Safety görevi (PC13 butonu, depo modları, CAPS_OVERRIDE), debug'da 11 türlü hata enjeksiyonu;
+  GUI'de **Mod ve güvenlik**, **Fault ve kara kutu**, **Log** sekmeleri.
 
 F0 donanımı:
 
@@ -33,8 +38,9 @@ F0 donanımı:
 | F0 | 1000 ping kayıpsız, UDP echo çalışıyor | **Geçti** (11.12.2026, kartta): `ping_test.py` 1000/1000; `udp_echo_test.py -n 1000 -s 1472` 1000/1000, RTT 0,5–1,0 ms |
 | F1 | CI yeşil, CRC test vektörü geçiyor | **Geçti** (11.12.2026): GitHub Actions'taki ilk çalışmada üç iş de başarılı (host testleri ASan + UBSan ile, kapsama, cppcheck); `0x29B1` vektörü ve dokümandaki E-STOP çerçevesi testlerde |
 | F2 | FC03, FC04, FC16 çalışıyor, Wireshark ile doğrulandı | **Geçti** (11.12.2026, kartta): `modbus_test.py` 36/36, `--hiz` 39/39; Wireshark'ta FC03/04/16 doğru ayrıştı, 12 bilinçli hatalı isteğin 12'si doğru exception koduyla döndü, hatalı paket yok; GUI v0 27 dakikada 43.359 isteği exception'sız okudu (ayrıntılar: "Kartta alınan sonuçlar") |
-| F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 154 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 38/38, IAR Debug/Release 0 hata / 0 uyarı. **Kartta 50 siparişlik koşu henüz yapılmadı** (adımlar: "Kart testi (F4)") |
 | F3 | 16 robot 10 Hz konum yayınlıyor, harita canlı | **Geçti** (11.12.2026, kartta): 3 Wireshark yakalamasında 16 / 15 / 13 robotluk filolar (tohuma göre), telemetri 100,000 ms (Modbus'tan 250 / 500 ms'ye geçti), robot başına 10 Hz heartbeat, SEQ kaybı ve CRC/LEN hatası 0, Modbus'ta 0 exception; E-STOP 3–8 ms'de otobüste, bütün robotlar bir sonraki heartbeat'te STOPPED. Testte bulunan saat hatası (+%0,84, ST-LINK MCO) giderildi: −%0,001 (ayrıntılar: "Kartta alınan sonuçlar (F3)"). PC'de: simülatörde `telemetri_test.py` 27/27, NUnit 44/44, host 99 test, IAR Debug/Release 0 hata / 0 uyarı |
+| F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 154 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 38/38, IAR Debug/Release 0 hata / 0 uyarı. **Kartta 50 siparişlik koşu henüz yapılmadı** (adımlar: "Kart testi (F4)") |
+| F5 | 6 fault tipi doğru tip + dosya:satır; HANG / döngü / meşgul / deadlock ≤ 500 ms'de doğru görev adıyla reset; 3 fault → SAFE; buton E-STOP ≤ 5 ms; mod matrisi; kara kutu fault'tan sonra görünüyor | **PC'de geçti** (14.12.2026): host 188 test (watchdog zaman hesabı, mod matrisi, kara kutu koruma / döküm, `caps_valid`), NUnit 83 geçti + 6 HIL atlandı, simülatöre karşı uçtan uca (fault kaydı, 51 kayıtlık döküm, MODE_SET, NACK), `modbus_test.py` 65/65 (`--estop` ile 69/69), `telemetri_test.py` 22/22, dissector 63/63, IAR Debug/Release 0 hata / 0 uyarı (`HNG_IWDG_ENABLE=1`). **Kart testleri henüz yapılmadı** (adımlar: "Kart testi (F5)") |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -965,6 +971,244 @@ Live Watch'a ekleyin:
 | `g_is.fencing_red` | çoğunlukla 0; iş devredildiğinde artabilir |
 | `g_env.gelen` | `aktif + sevk_arda + sevk_baska + iade` ile eşit |
 
+## F5: Arıza yönetimi, log ve güvenlik
+
+Kabul ölçütü (yol haritası): **6 fault tipi doğru tip + dosya:satır ile görünüyor; HANG / döngü /
+meşgul / deadlock ≤ 500 ms'de doğru görev adıyla resetliyor; 3 fault → SAFE; buton E-STOP gecikmesi
+≤ 5 ms (PE13/PE14); mod matrisi dokümandaki gibi; fault'tan sonra kara kutu kayıtları görünüyor.**
+Register'lar, olay kataloğu ve çerçeveler: [docs/icd.md](docs/icd.md#fault-kaydı-400431-f5-fault_record).
+
+```
+fault isleyicisi / configASSERT / yigin tasmasi / WdgMgr ──► .noinit_dtcm: fault_record_t (magic + CRC)
+                                                                 │ NVIC_SystemReset ya da IWDG
+acilis: fault_acilis() ── kayit gecerli ──► Modbus 400-431, LAST_BOOT_WAS_FAULT, BOOT + FAULT_RECORD logu
+                          ardisik >= 3 ──► SAFE: robotlar ve Dispatcher baslatilmaz
+
+log_olay() (timeout 0) ─► LogQueue 128 ─► Logger (2, 100 ms) ─► kara kutu halkasi (DTCM, 256) ─► UDP 5003
+                              dolu: LOG_DROPS++                    onceki calismanin halkasi KORUNAN
+                                                                   └─ BLACKBOX_DUMP ─► REPLAY cerceveleri
+
+PC13 EXTI ─► sem ─┐
+SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable, SysEvents, BusQueue E-STOP / MODE_SET, log
+     ▲ ModbusSrv: HR 20-22 (MODE_SET, CAPS_OVERRIDE, ESTOP_RELEASE, BLACKBOX_DUMP, FAULT_INJECT)
+```
+
+### F5: fault kaydı
+
+- `SHCSR`'de MemManage, BusFault ve UsageFault ayrı açılır, `CCR.DIV_0_TRP` ile sıfıra bölme
+  UsageFault olur (`main.c`, saatten hemen sonra). Dört işleyici (`fault_isleyiciler.s`, IAR
+  assembler) EXC_RETURN bit 2'ye bakıp MSP ya da PSP'yi seçer ve `fault_capture(sp, exc_return, tip)`'i
+  çağırır. Kayıt: istisna çerçevesi (R0–R3, R12, LR, PC, xPSR), CFSR, HFSR, MMFAR, BFAR, tick, görev
+  adı, ardışık sayaç, CRC; ardından `NVIC_SystemReset`.
+- `configASSERT(x)` → `fault_assert(__FILE__, __LINE__)` (ASSERT, satır kayıtta);
+  `vApplicationStackOverflowHook` → STACK_OVF (`configCHECK_FOR_STACK_OVERFLOW = 2`, görev adı).
+  IWDG kaydını WdgMgr ya da açlık denetçisi reset gelmeden **önce** yazar.
+- Kayıt DTCM'in son 64 KB'ının sonundaki `.noinit_dtcm` bölümündedir (boot sayacı ve kara kutu ile
+  birlikte). Açılışta geçerliyse 400–431'e kopyalanır ve magic silinir; aynı kayıt ikinci kez görünmez.
+  `LAST_RESET_CAUSE` bu durumda SW değil **FAULT** olur.
+- **Dosya:satır:** register'larda yalnızca adresler var. GUI, seçilen ELF üzerinde
+  `arm-none-eabi-addr2line -e nefes_led.out -f -C <adres>` çalıştırır (STM32CubeCLT'deki araç IAR'ın
+  ELF/DWARF çıktısını okuyor; ayrıca araç kurulmadı). ASSERT'te PC dönüş adresidir, bir eksiği sorulur;
+  NULL fonksiyon çağrısında PC 0'dır, çağıran satır LR'den bulunur. Yanlış ELF ile yanlış satır
+  çıkmasın diye **BUILD_HASH**: IAR'ın derleme öncesi adımı (`firmware/EWARM/build_info.bat`)
+  `git rev-parse --short=8 HEAD`'i `firmware/Core/Inc/build_info.h`'ye yazar (repoda yok, `.gitignore`);
+  değer input 20–21'de ve flash'taki `hng_build_hash` sembolünde. GUI ikisini karşılaştırır.
+- **Boot döngüsü:** ardışık fault / IWDG reseti `.noinit`'teki sayacı artırır; 3'te kart **SAFE**
+  modda açılır (`SYSTEM_STATE` 3, `SAFE_MODE` logu): robotlar ve Dispatcher başlatılmaz, Modbus,
+  telemetri, log ve E-STOP çalışır. 60 s başarılı çalışma (Monitor) ya da POR / RESET düğmesi sayacı
+  sıfırlar.
+
+### F5: log ve kara kutu
+
+- `log_rec_t` 32 bayt (dokümandaki yapı; little-endian kablo düzeni). `log_olay()` kaydı doldurur ve
+  LogQueue'ya **timeout 0** ile yazar; kuyruk doluysa `LOG_DROPS` artar, çağıran hiç beklemez (görev ve
+  kesme bağlamında çağrılabilir). seq her olayda artar: PC'deki boşluk kaybın kendisidir.
+- Logger (öncelik 2) 100 ms'de bir en çok 128 kaydı alır, kara kutuya yazar, 40 kayıtta bir (ya da en
+  geç 1 s'de) LOG_RECORD (0x90) çerçevesini NetTx ile 5003'e yollar. Çerçeve 1300 bayta kadar olduğu
+  için TxQueue'ya (128 B) sığmaz: Logger'ın iki çerçevelik havuzu var, kuyruğa yalnızca indeks gider.
+- **Kara kutu** iki halka × 256 kayıt (`.noinit_dtcm`, başlıkta magic + CRC). Açılışta önceki
+  çalışmanın halkası geçerliyse KORUNAN olur ve yeni kayıtlar öteki halkaya yazılır; böylece fault'tan
+  önceki son saniyeler açılıştan sonraki POS kayıtları arasında kaybolmaz. GUI `BLACKBOX_DUMP` gönderince
+  REPLAY bayraklı çerçevelerle gelir, son çerçevede SON; ardından halka bırakılır.
+- Kaynaklar: Safety (E-STOP, mod, CAPS), sistem (BOOT, FAULT_RECORD, SAFE_MODE, LINK_UP/DOWN,
+  FAULT_INJECT), WDG (WDG_STUCK), Logger (BLACKBOX_DUMP), Dispatcher (ORDER_NEW/DONE, JOB_ASSIGN/
+  DONE/FAIL, PREEMPT, STALE_EPOCH) ve robotlar (**POS, robot başına 1 Hz**: kara kutuda fault'tan
+  önceki ~15 s'lik konumlar kalır). `LOG_LEVEL` (HR 1) altındakiler hiç kuyruğa girmez.
+
+### F5: watchdog
+
+- 24 check-in slotu: 8 görev (Safety, TmrSvc, ModbusSrv, BusRouter, NetTx, Dispatcher, Logger,
+  Monitor) + 16 robot. Her görev döngüsünün her turunda `wdg_checkin()`; olay güdümlü görevler kuyruğu
+  sonlu süreyle bekler, böylece "boşta" ile "takıldı" ayrılır. Zaman aşımları periyodun 2–3 katı
+  (50 ms'lik görevlerde 150 ms). Slot ilk check-in'den sonra izlenir (SAFE'te başlatılmayan robotlar
+  izlenmez).
+- **WdgMgr** (öncelik 3) 100 ms'de bir tarar; takılan yoksa IWDG1'i besler. Takılan varsa beslemeyi
+  **kalıcı olarak** bırakır (görev kendine gelse de reset gelir), fault kaydına IWDG tipi, maske ve ilk
+  takılanın adını yazar, `WDG_STUCK` loglar. Önceliği bilerek düşük: CPU'yu yiyen bir görev WdgMgr'ı
+  çalıştırmazsa IWDG de beslenmez.
+- **Açlık denetçisi:** meşgul döngüde suçlu WdgMgr değil, o an çalışan görevdir. TIM2 CC1 kesmesi
+  (25 ms, NVIC 4: FreeRTOS kritik bölümleri maskelemez, API çağırmaz) WdgMgr 150 ms'dir çalışmadıysa
+  kayda o an çalışan görevin adını (`xTaskGetCurrentTaskHandle`) yazar. WdgMgr sonra yine çalışırsa kayıt iptal edilir.
+- **IWDG1: LSI / 32, reload 249 → nominal 250 ms.** En kötü durum: 50 ms'lik görev son check-in'inden
+  sonra takılır; tarama değişimi en geç 100 ms'de görür, takılma 200 ms'de tespit edilir, IWDG son kez
+  ≤ 200 ms'de beslenmiştir; LSI 28 kHz'de 286 ms sonra reset: **≤ 486 ms** (kabul ≤ 500 ms). Dokümandaki
+  IWDG süresi bu hesapta 500 ms'yi aşırdığı için 250 ms seçildi. Reset nedeni RCC_RSR'den okunur ve
+  bayraklar RMVF ile temizlenir. Debugger çekirdeği durdurunca IWDG de durur (`DBGMCU APB4FZ1`).
+- **`HNG_IWDG_ENABLE`** (IAR proje tanımı): 0 iken IWDG hiç başlatılmaz (adım adım hata ayıklama);
+  takılma yine tespit edilir, loglanır ve kayda yazılır ama reset olmaz. F5 sonunda Debug ve Release'te
+  **1** yapıldı.
+
+### F5: Safety, E-STOP butonu ve modlar
+
+- **Safety** (öncelik 12, 256 kelime) `configUSE_QUEUE_SETS = 1` ile buton semaforunu ve SafetyQueue'yu
+  (8 öğe) birlikte, en çok 50 ms bekler. PC13 (mavi B1) EXTI kesmesi semaforu verir ve kendini kapatır;
+  50 ms'lik tek atımlık zamanlayıcı geri açar (sekme bastırma).
+- `estop_engage` sırası: `g_motion_enable = 0` (tek bayt) → SysEvents ESTOP biti → otobüse FF hedefli
+  E-STOP (timeout 0) → `ESTOP` logu (kaynak: buton / Modbus). **Gecikme ölçümü:** PE13 (D3) EXTI
+  kesmesinin başında, PE14 (D4) `motion_enable = 0` yazılınca tersine döner.
+- **E-STOP kaldırma** F5'te düz bir sistem komutudur (`ESTOP_RELEASE`, HR 20 = 2). `TODO(F7)`:
+  kimliği doğrulanmış güvenli posta kutusu. Coil 0'a 0 yazmak hâlâ exception 03.
+- **Modlar:** `MODE_SET` Modbus → ModbusSrv → SafetyQueue → Safety → SysEvents (9 mod biti) + otobüste
+  MODE_SET. Robotlar her 50 ms'de `eff_caps = caps & caps_override & mode_mask[depo modu]` hesaplar;
+  Dispatcher atamada aynı maskeyi kullanır. Mod matrisi ICD'de; `test_modlar.c` dokümandaki tabloyu
+  satır satır, `test_davranis.c` ve `test_dispatcher.c` davranışı denetler:
+  - **YANGIN:** taşıyıcı ürünü bulunduğu hücreye bırakır (ürün durumu YERDE), işi MOD sonucuyla keser ve
+    çıkışa gider. Çıkış olarak GİRİŞ kapısı kullanılır (haritada ayrı çıkış yok). Kapı tek hücre olduğu
+    için **sadeleştirme:** 10 s tıkalı kalan robot olduğu yerde bekler. YANGIN kalkınca yerdeki ürün
+    YERLEŞTİR işiyle rafa döner.
+  - **SIZINTI:** HAZMAT olmayanlar MOVE'u kaybeder. Parça ortasındaki robot a_max ile yavaşlayıp durur
+    (anlık durma yok), işini güvenli noktada bırakır; Dispatcher işi uygun robota yeniden atar.
+  - **BAKIM:** depoya iş atanmaz, depodaki robotlar durur ve başka depoya geçemez.
+- **CAPS_OVERRIDE** (HR 20 = 4): `caps_valid(uint16_t)` (CARRY → MOVE, HEAVY → CARRY, HAZMAT → CARRY,
+  PC'de test edilir) **maskeye** uygulanır. Bozuksa RED (NACK), `CAPS_RED` artar, `CAPS_NACK` loglanır,
+  otobüse ACK(NACK) çıkar. Fabrika yetenekleri tablodaki gibi kalır: YÜKLEYİCİ (CARRY | LOAD, MOVE'suz)
+  rampadaki sabit istasyondur; F2'den beri açık olan doküman tutarsızlığı böyle kapandı.
+
+### F5: FAULT_INJECT (yalnızca Debug)
+
+`HNG_FAULT_INJECT=1` yalnızca IAR Debug yapılandırmasında tanımlı; Release'te ve simülatörde komut
+exception 03 ile reddedilir (`ENJEKSIYON`, 455 = 0). Türler ve beklenen sonuçlar ICD'de; hata hedef
+görevin kendi bağlamında üretilir (fault'lar ve sonsuz döngü Dispatcher'da, HANG Robot10'da, meşgul döngü
+öncelik 10'daki ayrı `Mesgul10` görevinde, deadlock Dispatcher ile Robot10 arasında sıra denetimi
+atlanarak). Takılma türlerinde (6, 7, 8, 10) enjeksiyon anında PE13 (D3) 1 olur: PE13'ün yükselen
+kenarı ile NRST'nin düşen kenarı arası takılmadan resete geçen süredir.
+
+### Firmware (F5)
+
+- Yeni modüller: `App/diag/` fault, fault_kayit, log_kayit, logger, wdg, wdg_mgr, monitor, zaman (TIM2
+  1 MHz serbest sayaç: log zaman damgası ve FreeRTOS çalışma süresi istatistiği), enjeksiyon, surum;
+  `App/safety/` modlar, safety. Saf C olanlar (fault_kayit, log_kayit, wdg, modlar, reset_nedeni)
+  PC'de test edilir; donanıma dokunanlar (fault, logger, wdg_mgr, safety) ince sarmalayıcıdır.
+- **IAR uyarlamaları:** dokümandaki `__attribute__((section(".noinit_dtcm")))` + GNU ld `NOLOAD` yerine
+  `__no_init ... @ ".noinit_dtcm"` ve ICF'de `do not initialize { section .noinit_dtcm }`. DTCM ICF'de
+  iki aralıklı bir bölge (`DTCMR1 | DTCMR2`); `place at end of` tek aralık istediği için kayıt bloğu
+  `DTCMR2_region`'ın (DTCM'in ikinci 64 KB'ı) sonuna konur. Fault işleyicileri GCC'nin `naked`
+  fonksiyonu yerine IAR assembler dosyasıdır (`fault_isleyiciler.s`). Derleme öncesi adım `.ewp`'de
+  (Build Actions, pre-build) iki yapılandırmada da `build_info.bat`'ı çağırır.
+- `FreeRTOSConfig.h`: `configUSE_QUEUE_SETS 1`, `configCHECK_FOR_STACK_OVERFLOW 2`,
+  `configGENERATE_RUN_TIME_STATS 1` (TIM2), `configASSERT` → `fault_assert`.
+- Monitor (öncelik 1, 1 s): CPU yükü (IDLE payından, `CPU_LOAD_PERMILLE`), en az yığın, 60 s'de boot
+  sayacı sıfırlama. Plus-TCP ağ olayı `LINK_UP` / `LINK_DOWN` olarak loglanır.
+- Ölçüm pinleri: PE13 (D3), PE14 (D4), Arduino başlığında.
+
+### PC simülatörü (F5)
+
+`modbus_sim` firmware'in modlar, log_kayit ve regmap kodunu kullanır: sistem komutları (MODE_SET,
+CAPS_OVERRIDE, ESTOP_RELEASE, BLACKBOX_DUMP) kartla aynı sonuç kodlarını verir, FAULT_INJECT exception 03
+(simülatörde fault üretilmez). Log UDP 5003'e gider (`--log PORT`, 0: kapalı; zaman damgası çalışma
+süresi). Kartsız GUI denemesi için `--fault TIP` (1–7): açılışta o tipte örnek bir kayıt ve 51 kayıtlık
+korunan kara kutu (iş atamaları, POS, sonda FAULT_RECORD).
+
+```powershell
+.\build\host\modbus_sim.exe 1502 12345 --fault 5
+```
+
+### Wireshark (F5 eklemeleri)
+
+`hangar.lua` MODE_SET (0x40), CAPS_OVERRIDE (0x41), ACK/NACK (0x80) ve LOG_RECORD'u (0x90) çözer.
+LOG_RECORD'da her kayıt ayrı bir alt ağaçtır: zaman, seq, kaynak, seviye, olay ve katalogdaki biçimle
+açıklama (ör. `#102 ROBOT_1A INFO POS (42000, -4000, 1500) mm MOVING %87 is 233`); her kaydın kendi CRC'si
+denetlenir (`hangar.log.crc.bad`). Örnek filtreler: `hangar.log.event == 0x0012` (iş atamaları),
+`hangar.log.replay == 1` (kara kutu dökümü), `hangar.mod.yeni == 1` (YANGIN), `hangar.ack.kabul == 0`
+(NACK). `test_dissector.py` **63/63**.
+
+### GUI (F5 eklemeleri)
+
+- **Mod ve güvenlik:** büyük E-STOP düğmesi, durum, E-STOP kaynağı / sayısı, `ESTOP_RELEASE` (yalnızca
+  ESTOP'ta açık, TODO(F7) notuyla), SAFE uyarısı; depo başına mod seçimi + "Uygula (MODE_SET)";
+  CAPS_OVERRIDE (robot seçimi, 9 yetenek kutusu, uygula / kaldır, fabrika / kısıtlama / etkin
+  yetenekler); son sistem komutunun sonucu. NACK bir uyarı penceresiyle gösterilir.
+- **Fault ve kara kutu:** kaydın bütün alanları çözülmüş olarak (CFSR bitleri adlarıyla, MMFAR/BFAR
+  geçerliliği, EXC_RETURN, WDG maskesi görev adlarıyla, reset nedeni, SAFE, kart / ELF BUILD_HASH
+  karşılaştırması); ELF ve addr2line yolu + "Satırları çöz" (arka planda, sonuç önbellekte); kara kutu
+  tablosu ve "Kara kutuyu dök"; FAULT_INJECT (onay penceresiyle, yalnızca kart izin veriyorsa açık).
+- **Log:** UDP 5003 canlı tablo (son 5000 kayıt, sanal liste), seviye filtresi, "POS kayıtlarını gizle",
+  "Sona kaydır"; **SEQ boşluk göstergesi** (kayıp kayıt sayısı, son boşluk, kartın LOG_DROPS'u; boşluktan
+  sonraki satır renkli), kart yeniden başlaması (seq geri gider) ayrı sayılır. **SQLite:** her kayıt
+  `%LOCALAPPDATA%\HANGAR-3\hangar_log.db`'ye (`log` tablosu: alınma zamanı, ts, seq, kaynak, seviye,
+  olay, args, replay, önceki kayıp, metin; WAL). Ayarlar `%LOCALAPPDATA%\HANGAR-3\gui.json`'da.
+- Yeni paket: **Microsoft.Data.Sqlite 10.0.16** (+ SQLitePCLRaw 2.1.14), nuget.org, kilit dosyalarında.
+- Eski "Güvenlik" sekmesi **Ayarlar** oldu (telemetri / log seviyesi, filo tohumu, coil'ler).
+
+### Host testleri (F5 eklemeleri)
+
+| Dosya | Test | Ne denetler |
+|---|---|---|
+| `test_fault_kayit.c` | 6 | CRC-32, mühür ve geçerlilik, görev adı, 400–431 kodlaması (2 karakter / register), boş kayıt ve doyma, SW → FAULT kesinleştirme |
+| `test_log_kayit.c` | 7 | kayıt düzeni ve CRC (0x29B1), argüman paketleme, ilk açılış, fault sonrası koruma ve döküm (REPLAY / SON), bozuk başlık, LOG_RECORD yükü, sel: kayıp ve seq |
+| `test_modlar.c` | 6 | `caps_valid`, dokümandaki mod matrisi, override ve sınırlar, SysEvents mod bitleri, Safety E-STOP ve MODE_SET / CAPS akışı |
+| `test_wdg.c` | 8 | zaman aşımları, sayaç 0'a dönmez, hiç gelmeyen izlenmez, düzenli check-in takılmaz, **takılma ≤ 500 ms'de reset** (hesap), maske okuma durumu değiştirmez, slot adları, boot döngüsü (3 → SAFE, 60 s, POR) |
+| `test_davranis.c` (+2) | 13 | YANGIN: ürünü bırakır, tahliye; SIZINTI: HAZMAT dışı durur |
+| `test_dispatcher.c` (+3) | 11 | modlara göre atama kuralları, CAPS_OVERRIDE ile atama, mod kesintisinde işin yeniden kuyruğa girmesi |
+| `test_regmap.c` (+2) | 17 | fault ve güvenlik blokları, sistem komutu doğrulaması |
+
+Toplam **22 dosya, 188 test**, hepsi geçiyor. NUnit **83 geçti, 6 atlandı** (kart gerektiren HIL
+testleri); F5 için ICD uyumu (`FREG_*`, `REG_GV_*`, olay ve kaynak kodları, WDG slot adları `wdg.c` ile),
+fault / CFSR çözümü, addr2line çıktısı, gerçek IAR ELF'inde BUILD_HASH, log kaydı / SEQ boşluğu / SQLite
+ve simülatöre karşı uçtan uca (fault kaydı, döküm, MODE_SET, NACK). `tools/modbus_test.py` F5 bloklarını
+ve sistem komutlarını deniyor (**65/65**; `--estop` ile E-STOP kurma ve `ESTOP_RELEASE` dahil **69/69**).
+
+### Kart testi (F5)
+
+1. **Derle ve yükle (Debug).** `HNG_IWDG_ENABLE=1`, `HNG_FAULT_INJECT=1`. Yükledikten sonra debug
+   oturumunu kapatın (**Stop Debugging**, Ctrl+Shift+D): IWDG çekirdek durunca durduğu ve fault reseti
+   debugger'ı kopardığı için testler serbest çalışan kartla yapılır.
+2. GUI'yi bağlayın. **Fault ve kara kutu** sekmesinde BUILD_HASH (kart) ile ELF aynı olmalı ("kartla
+   aynı"). `python tools/modbus_test.py` → 65/65.
+3. **6 fault tipi:** FAULT_INJECT ile 1 NULL yazma, 2 sıfıra bölme, 3 NULL fonksiyon, 4 yığın taşması,
+   5 assert, 9 ters kilit. Her birinde kart resetlenir; GUI yeniden bağlanınca "Satırları çöz": tip ve
+   satır ICD'deki tabloyla aynı olmalı (1–3 `enjeksiyon.c`, 5 `enjeksiyon.c` satırı kayıtta, 9 `kilit.c`;
+   4'te görev adı Dispatcher). Her resette "Ardışık fault" artar: **üçüncüden sonra kart SAFE açılır**
+   (Sistem durumu SAFE, robot ve Dispatcher yok) — kabulün bir maddesi. SAFE'te Dispatcher çalışmadığı
+   için enjeksiyon da çalışmaz: kartın **RESET** düğmesine basın (sayaç sıfırlanır), kalan üç türle
+   devam edin.
+4. **Takılmalar (≤ 500 ms):** lojik analizörü PE13 (D3) ve NRST'ye (Arduino güç başlığındaki RESET)
+   bağlayın, NRST düşen kenarında tetikleyin. 6 HANG robot, 7 sonsuz döngü, 8 meşgul döngü, 10 deadlock:
+   PE13 ↑ → NRST ↓ ≤ 500 ms (beklenen 300–490 ms), kayıtta tip IWDG ve görev adı sırasıyla Robot10,
+   Dispatcher, Mesgul10, "Dispatcher, Robot10" (WDG maskesi). Her ikisinden sonra RESET düğmesi (SAFE'e
+   düşmesin).
+5. **Buton E-STOP gecikmesi (≤ 5 ms):** PE13 (D3) ve PE14 (D4); mavi B1 düğmesine basın: iki kenar arası
+   beklenen ~0,1 ms. GUI'de E-STOP kaynağı "buton"; Wireshark'ta `hangar.type == 0x7f`. Kaldırmak için
+   **Mod ve güvenlik → E-STOP'u kaldır**.
+6. **Mod matrisi:** her depo için YANGIN, SIZINTI, BAKIM'ı uygulayın; Robotlar sekmesinde etkin
+   yetenekler ICD'deki tabloyla aynı, Harita'da YANGIN'daki taşıyıcılar ürünü bırakıp GİRİŞ'e gider,
+   SIZINTI'da HAZMAT dışı robotlar yavaşlayıp durur, BAKIM deposuna iş atanmaz. Geçersiz CAPS maskesi
+   (ör. yalnızca CARRY) → NACK penceresi, Log'da `CAPS_NACK`.
+7. **Kara kutu:** bir fault'tan sonra "Kara kutuyu dök": fault'tan önceki son kayıtlar (POS, iş
+   atamaları) REPLAY ile gelir, sonuncuları FAULT_INJECT; Log'da `BOOT` ve `FAULT_RECORD`. Wireshark'ta
+   `hangar.log.replay == 1`.
+8. **Log seli (11):** LOG_DROPS artar (Log sekmesindeki gösterge kırmızı, SEQ boşluğu), kart resetlenmez,
+   WDG_STUCK yok.
+
+Live Watch'a ekleyin:
+
+| Değişken | Beklenen |
+|---|---|
+| `g_wdg_mgr.besleme` | saniyede 10 artar; `takilan`, `aclik` 0 |
+| `g_logger.yazilan`, `g_logger.kayip` | yazılan artar, kayıp 0 (log seli hariç) |
+| `g_monitor.cpu_binde`, `en_az_yigin` | yük birkaç yüz binde; yığın payı 0'a yaklaşmamalı |
+| `g_motion_enable` | 1; E-STOP'ta 0 |
+
 ## Bellek haritası ve MPU
 
 Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kullanır.
@@ -973,7 +1217,7 @@ Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kul
 |---|---|---|---|---|
 | 0x0000'0000 | 64 KB | ITCM | ilk 1 KB **NULL koruması** (boş), sonrası `.textrw` | yok (TCM) |
 | 0x0800'0000 | 2 MB | Flash | kod, sabitler, vektör tablosu | I + D |
-| 0x2000'0000 | 128 KB | DTCM | değişkenler, **statik görev yığınları**, CSTACK | yok (TCM) |
+| 0x2000'0000 | 128 KB | DTCM | değişkenler, **statik görev yığınları**, CSTACK; sonunda `.noinit_dtcm` (F5: fault kaydı, boot sayacı, kara kutu; resette silinmez) | yok (TCM) |
 | 0x2400'0000 | 512 KB | AXI SRAM | FreeRTOS heap (64 KB), F3 kuyrukları ve robot bağlamları, ileride tablolar | WB-WA |
 | 0x3000'0000 | 128 KB | SRAM1 (D2) | **DMA bölgesi**: ETH tanımlayıcıları + tamponları, `.dma_buffer` | **kapalı (MPU)** |
 | 0x3002'0000 | 160 KB | SRAM2 + SRAM3 | genel (`.sram`) | WB-WA |
@@ -1017,12 +1261,15 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 ## Görevler ve kesmeler
 
 Öncelikler ve yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
-(`configMAX_PRIORITIES = 13`). F0, F2, F3 ve F4'te bulunanlar:
+(`configMAX_PRIORITIES = 13`). F0–F5'te bulunanlar:
 
 | Ad | Tür | Öncelik | Yığın (kelime) | Görevi |
 |---|---|---|---|---|
 | `TIM3_IRQHandler` | kesme | NVIC 1 | — | LED PWM periyodu; FreeRTOS API'si çağırmaz |
 | `ETH_IRQHandler` | kesme | NVIC 5 | — | Ethernet DMA, `EMAC_STM32`'yi uyandırır |
+| `TIM2_IRQHandler` | kesme | NVIC 4 | — | açlık denetçisi, 25 ms (TIM2 CC1); FreeRTOS API'si çağırmaz (F5) |
+| `EXTI15_10_IRQHandler` | kesme | NVIC 6 | — | PC13 E-STOP butonu → Safety semaforu, PE13 ölçüm kenarı (F5) |
+| `Safety` | görev | 12 | 256 | E-STOP, depo modları, CAPS_OVERRIDE; queue set (buton + SafetyQueue), 50 ms (F5) |
 | `EMAC_STM32` | görev | 11 | 1024 | Ethernet sürücüsü, PHY bağlantısını izler |
 | `IP-task` | görev | 10 | 768 | Plus-TCP: ARP, IPv4, ICMP, UDP |
 | `Tmr Svc` | görev | 9 | 384 | FreeRTOS yazılım zamanlayıcıları |
@@ -1032,6 +1279,10 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 | `UdpEcho` | görev | 6 | 512 | UDP 5000 echo (yalnızca Debug) |
 | `Dispatcher` | görev | 5 | 768 | siparişler, karar ağacı, iş atama; 50 ms tur + CmdQueue (16 × 64 B) (F4) |
 | `Robot10` .. `Robot1F` | görev × 16 | 4 | 384 | robot: 50 ms adım, 100 ms heartbeat (F3); F4'te iş yürütme, şarj, park |
+| `WdgMgr` | görev | 3 | 256 | 24 slotu 100 ms'de tarar, IWDG1'i besler (F5) |
+| `Logger` | görev | 2 | 512 | LogQueue → kara kutu → UDP 5003, 100 ms (F5) |
+| `Monitor` | görev | 1 | 256 | CPU yükü, en az yığın, boot sayacı sıfırlama, 1 s (F5) |
+| `Mesgul10` | görev | 10 | 128 | yalnızca Debug: askıda; FAULT_INJECT 8 ile CPU'yu yer (F5) |
 | `Nefes` | görev | 1 | 256 | LED nefes eğrisi, 1 ms |
 | `IDLE` | görev | 0 | 256 | FreeRTOS |
 
@@ -1043,7 +1294,8 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 - Soketlerde sonsuz bekleme yok (HNG-R-01): alma 1 s, gönderme 10 ms (`FreeRTOSIPConfig.h`).
   `UdpEcho` ağ hazır bildirimini de sonlu (1 s) beklemelerle bekler.
 - **Kesme öncelik kuralı** (`configMAX_SYSCALL_INTERRUPT_PRIORITY = 5`, yani 0x50): NVIC 0–4
-  FreeRTOS API'si çağıramaz (TIM3 burada), NVIC 5–15 `...FromISR` çağırabilir (ETH burada).
+  FreeRTOS API'si çağıramaz (TIM3 ve açlık denetçisi TIM2 burada), NVIC 5–15 `...FromISR` çağırabilir
+  (ETH ve E-STOP butonu burada).
 
 ## Ağ ayarları (`firmware/Core/Inc/ag.h`, `firmware/Core/Inc/FreeRTOSIPConfig.h`)
 
@@ -1053,7 +1305,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
   kart bağlanırsa son baytı değiştirin.
 - 24 ağ tamponu × 1568 bayt (4'ü sürekli RX tanımlayıcılarında), bir UDP soketi en fazla 8 paket biriktirir.
 - Ağ olay hook'u açık; `ipconfigSUPPORT_NETWORK_DOWN_EVENT = 1` (varsayılanı kapalı): böylece kablo
-  çıkınca sürücü "ağ koptu" bildirir, `g_ag_durumu.dusme_sayisi` artar (F5'te Logger'a LINK_DOWN olur).
+  çıkınca sürücü "ağ koptu" bildirir, `g_ag_durumu.dusme_sayisi` artar ve `LINK_DOWN` loglanır (F5).
 - Sıfır-kopya TX/RX (sürücü zorunlu kılar), IP/UDP/ICMP sağlama toplamı donanımda, zincirli RX mesajları.
   Wireshark'ta PC'nin gönderdiği paketlerde "checksum incorrect" görülmesi PC'nin kendi offload'udur.
 - `ipconfigETHERNET_DRIVER_FILTERS_FRAME_TYPES` bilerek kapalı: açık olsaydı sürücü MAC'in L3
@@ -1079,8 +1331,10 @@ firmware/
                                           F3: kinematik, yol (BFS), davranis, robot_gorevi (16 görev)
                                           F4: harita (üç bitişik depo), rezervasyon (hücre rezervasyonu)
   App/dispatch/                           F4: dispatcher (+ görev), siparis_agaci, is_tablosu, envanter
-  App/safety/                             sys_olaylar (SysEvents olay grubu: ESTOP)
+  App/safety/                             sys_olaylar (SysEvents olay grubu: ESTOP); F5: modlar (eff_caps, caps_valid), safety (görev, buton)
   App/diag/                               reset_nedeni (RCC_RSR -> LAST_RESET_CAUSE); F4: kilit (sıra denetimli mutex, semafor)
+                                          F5: fault + fault_kayit + fault_isleyiciler.s, log_kayit + logger (kara kutu),
+                                          wdg + wdg_mgr (IWDG, açlık), monitor, zaman (TIM2), enjeksiyon, surum (BUILD_HASH)
   Core/Inc/gorev_tablosu.h                görev öncelikleri ve yığınları (tek kaynak, doküman tablosu)
   Core/Inc/mpu_config.h                   bellek haritası, MPU bölge numaraları, DMA bölgesi adresleri
   Core/Inc/FreeRTOSConfig.h               FreeRTOS yapılandırması
@@ -1102,11 +1356,12 @@ firmware/
   Drivers/STM32H7xx_HAL_Driver/           ST stm32h7xx-hal-driver v1.11.7 (gereken alt küme)
   Middlewares/FreeRTOS-Kernel/            FreeRTOS-Kernel V11.3.3
   Middlewares/FreeRTOS-Plus-TCP/          FreeRTOS-Plus-TCP V4.4.2 (gereken alt küme)
-  EWARM/                                  IAR projesi + linker dosyası
+  EWARM/                                  IAR projesi + linker dosyası; build_info.bat (F5: BUILD_HASH, derleme öncesi adım)
 tests/host/                               Unity testleri + CMakeLists.txt
 tests/host/unity/                         Unity v2.7.0 (unity.c/.h, unity_internals.h, LICENSE.txt)
 tests/host/sim/modbus_sim.c               kartsız simülatör: firmware'in Modbus, filo ve Dispatcher kodu + TCP / UDP soketleri (--hiz N)
 tests/host/dunya_host.c, bus_host.c       F4: host dünyası (robotlar + Dispatcher + otobüs, 50 ms adım); kilit_host.c: PC'de kilitler
+tests/host/log_host.c                     F5: log_olay()'in PC uygulaması (testler ve simülatör)
 gui/Hangar.slnx                           GUI çözümü (.NET 10): Hangar.Core, Hangar.Gui, Hangar.Tests
 gui/nuget.config, Directory.Build.props   yalnızca nuget.org; uyarılar hata; packages.lock.json kilitleri
 tools/ping_test.py                        F0 kabul: N ping, kayıp sayımı
@@ -1129,7 +1384,7 @@ docs/icd.md                               Modbus register haritası ve UDP akı�
 | ST HAL | `STMicroelectronics/stm32h7xx-hal-driver` v1.11.7 (SHA-256 `df3184bb…efb360`): `hal.c`, `hal_rcc.c`, `hal_cortex.c` + gereken başlıklar |
 | ARM CMSIS-Core | CMSIS 6.4.0 (Core(M) 6.4), GitHub `ARM-software/CMSIS_6` sürüm dosyası `ARM.CMSIS.6.4.0.pack` (8.052.954 bayt, SHA-256 `b43f0dc2…a4bfdb9`, GitHub'ın yayınladığı özetle doğrulandı; pack içindeki SHA-1 listesiyle 64 dosyanın hepsi doğrulandı). `CMSIS/Core/Include` klasörünün tamamı → `firmware/Drivers/CMSIS/Include`, `LICENSE` (Apache-2.0) → `firmware/Drivers/CMSIS/LICENSE` |
 | Unity | v2.7.0 (16.07.2026), GitHub `ThrowTheSwitch/Unity` kaynak arşivi `Unity-2.7.0.zip` (410.879 bayt, SHA-256 `aa43b05e…f0cf3275`; GitHub kaynak arşivleri için özet yayınlamadığından `unity.c`, `unity.h`, `unity_internals.h` ve `LICENSE.txt`, etiketin işaret ettiği commit `b6763fb`'deki git nesne özetleriyle karşılaştırıldı). MIT lisansı → `tests/host/unity/LICENSE.txt` |
-| NuGet paketleri (GUI) | nuget.org'dan; depoya kopyalanmaz. Sürümler ve içerik özetleri `gui/*/packages.lock.json`'da sabit, CI kilitli modda geri yükler: EasyModbusTCP 5.6.0 (Stefan Roßmann, MIT), System.IO.Ports 10.0.16 (Microsoft, MIT), NUnit 5.0.0, NUnit3TestAdapter 6.4.0, Microsoft.NET.Test.Sdk 18.13.0 (hepsi MIT) |
+| NuGet paketleri (GUI) | nuget.org'dan; depoya kopyalanmaz. Sürümler ve içerik özetleri `gui/*/packages.lock.json`'da sabit, CI kilitli modda geri yükler: EasyModbusTCP 5.6.0 (Stefan Roßmann, MIT), System.IO.Ports 10.0.16 (Microsoft, MIT), NUnit 5.0.0, NUnit3TestAdapter 6.4.0, Microsoft.NET.Test.Sdk 18.13.0 (hepsi MIT); F5: Microsoft.Data.Sqlite 10.0.16 (Microsoft, MIT) ve bağımlılığı SQLitePCLRaw 2.1.14 (bundle_e_sqlite3, core, lib.e_sqlite3, provider.e_sqlite3; Eric Sink, Apache-2.0; içindeki SQLite kamu malı) |
 | ST CMSIS Device | `STMicroelectronics/cmsis-device-h7` v1.10.8 (SHA-256 `7e5a6385…d5b50`): başlıklar, `system_stm32h7xx.c`, `iar/startup_stm32h753xx.s` |
 
 ETH sürücüsü olarak Plus-TCP'nin kendi H7 kopyası (`.../STM32/Drivers/H7/stm32h7xx_hal_eth*.c/.h`)
@@ -1190,8 +1445,8 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
 - **F4, dokümandan farklar:** dünya modeli üç bitişik depolu tek haritaya çevrildi ("F4: dünya
   modeli"); F4 haritasında tek rampa (C) olduğu için `DockSem` tektir (doküman depo başına düşünüyor).
   YÜKLEYİCİ'ler TESLİM yuvalarında sabit durur (MOVE yok); böylece "CARRY, MOVE gerektirir" kuralıyla
-  tablodaki YÜKLEYİCİ yetenekleri arasındaki çelişki bu fazda sorun olmuyor (F5'te yetenek kurallarıyla
-  karara bağlanacak). Dokümanda olmayan ama eklenenler: ürün girişi (GİRİŞ kapısı, `AUTO_RESTOCK`),
+  tablodaki YÜKLEYİCİ yetenekleri arasındaki çelişki bu fazda sorun olmuyor (F5'te karara bağlandı:
+  kural yalnızca CAPS_OVERRIDE maskesine uygulanır). Dokümanda olmayan ama eklenenler: ürün girişi (GİRİŞ kapısı, `AUTO_RESTOCK`),
   yerleştirme ve iade işleri, gezen robotların bozuk ürün taraması.
 - **Doküman ile farklar / tutarsızlıklar:**
   - "FreeRTOSIPConfig kritik ayarlar" listesi `ipconfigIP_TASK_PRIORITY 9` diyor, görev tablosu ve
@@ -1201,8 +1456,8 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
     önbelleksiz DMA bölgesi yapıldı, SRAM2/3 önbellekli genel bellek olarak kaldı (Ethernet ~38 KB kullanıyor).
   - Dokümandaki kod örnekleri GCC sözdizimiyle (`__attribute__((section))`, `.ld` + `NOLOAD`). IAR
     karşılıkları: `@ "bolum"` / `#pragma location`, `__no_init`, ICF'de `do not initialize`.
-- Fault işleyicileri şimdilik startup dosyasındaki boş döngüler: hangi fault olduğu debugger'da
-  görülür; fault kaydı, `.noinit` kara kutu ve reset F5'te.
+- Fault işleyicileri F4'e kadar startup dosyasındaki boş döngülerdi; F5'te kayıt + reset ("F5: fault
+  kaydı").
 - 480 MHz (VOS0) yalnızca **rev V** STM32H753'te desteklenir; güncel NUCLEO-H753ZI kartları rev V'dir.
 - **Kartta test (11.12.2026):** F0 kabulü geçti (yukarıdaki tablo). Wireshark gözlemleri:
   - Kart ping ve ARP cevaplarında isteğin 4 baytlık Ethernet CRC'sini (FCS) sona ekli geri
@@ -1217,7 +1472,8 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
   `Hangar.Tests`'e arayüzden bağımsız `Hangar.Core` eklendi (worker ve çözücüler Linux CI'da test
   edilebilsin diye). Kartsız simülatör (`tests/host/sim`) dokümanda yok. Dokümanda yalnızca adı geçen
   kodların sayısal değerleri `docs/icd.md`'de sabitlendi. YUKLEYICI'nin yetenekleri (CARRY | LOAD,
-  MOVE yok) dokümandaki "CARRY, MOVE gerektirir" kuralıyla çelişiyor; tablo dokümandaki gibi bırakıldı.
+  MOVE yok) dokümandaki "CARRY, MOVE gerektirir" kuralıyla çelişiyor; tablo dokümandaki gibi bırakıldı
+  (F5 kararı: "F5: Safety, E-STOP butonu ve modlar").
 - **Depo yapısı, dokümandan farklar:** yapılandırma başlıkları henüz `firmware/App/config/` yerine
   `firmware/Core/Inc/`'te; linker dosyası GCC `.ld` yerine IAR `.icf`; `Core/` CubeMX üretimi değil, elle
   yazıldı. IAR projesindeki yollar `$PROJ_DIR$`'e göreli olduğu için `firmware/` altına taşımada

@@ -72,6 +72,9 @@
 #define IS_SONUC_MESGUL         5U      /* robot isi kabul edemedi         */
 #define IS_SONUC_YETENEK        6U      /* yetenek / konum uygun degil     */
 #define IS_SONUC_ASKIYA         7U      /* is askiya alindi (preemption)   */
+#define IS_SONUC_MOD            8U      /* F5: depo modu / CAPS_OVERRIDE isi
+                                         * kesti (YANGIN'da urun yere
+                                         * birakildi); deneme sayilmaz     */
 
 #define IS_YOK_ROBOT            0U
 

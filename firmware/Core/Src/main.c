@@ -22,6 +22,12 @@
  *   kaynaklar (JobTable -> Reservation -> Inventory kilit sirasi, ChargeSem,
  *   DockSem), Modbus siparis arayuzu. bkz. App/dispatch/dispatcher.c,
  *   App/diag/kilit.c, App/fleet/harita.c
+ * - F5: fault kaydi (.noinit_dtcm, Modbus 400-431, BUILD_HASH), Logger ve
+ *   kara kutu (UDP 5003), gorev watchdog'u (WdgMgr, IWDG1, aclik denetcisi),
+ *   boot dongusu korumasi (3 ardisik fault -> SAFE), Safety gorevi (PC13
+ *   butonu, SafetyQueue, depo modlari, CAPS_OVERRIDE), Monitor (CPU yuku),
+ *   FAULT_INJECT (debug). bkz. App/diag/fault.c, logger.c, wdg_mgr.c,
+ *   App/safety/safety.c
  *
  * F0 kabul kapisi: "ping -n 1000 192.168.10.2" kayipsiz ve
  * tools/udp_echo_test.py basarili (bkz. README).
@@ -45,6 +51,17 @@
 #include "net_tx.h"
 #include "sys_olaylar.h"
 #include "reset_nedeni.h"
+#include "fault.h"
+#include "logger.h"
+#include "wdg_mgr.h"
+#include "monitor.h"
+#include "zaman.h"
+#include "safety.h"
+#include "enjeksiyon.h"
+#include "surum.h"
+#include "log_kayit.h"
+
+#include <string.h>
 
 /* 1: PC9 pininden SYSCLK / 15 = 32 MHz cikar (480 MHz'i osiloskopla dogrulamak icin).
  * 0: PC9'a dokunulmaz. */
@@ -56,9 +73,8 @@ volatile saat_kaynagi_t g_saat_kaynagi;
 
 /* Yapilandirilabilir fault'lari ayir: MPU ihlali -> MemManage, gecersiz adres
  * -> BusFault, tanimsiz komut / sifira bolme -> UsageFault. Kapali olsalar
- * hepsi HardFault'a yukselir ve neden kaybolur. Isleyiciler simdilik startup
- * dosyasindaki bos dongulerdir (debugger'da hangisinde durdugu gorulur);
- * fault kaydi ve reset F5'te (dokuman "Fault yakalama"). */
+ * hepsi HardFault'a yukselir ve neden kaybolur. Isleyiciler
+ * App/diag/fault_isleyiciler.s: kayit + reset (dokuman "Fault yakalama"). */
 static void fault_ayrimini_ac(void)
 {
     SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk |
@@ -77,17 +93,52 @@ static void fault_ayrimini_ac(void)
 #error "reset_nedeni.h bit konumlari RCC_RSR ile uyusmuyor"
 #endif
 
-static uint16_t reset_nedenini_al(void)
+/* Acilis olayi: reset nedeni, fault tipi, ardisik sayac, SAFE, BUILD_HASH. */
+static void acilis_logu(const acilis_bilgisi_t *a)
 {
-    uint32_t const rsr = RCC->RSR;
+    uint8_t arg[LOG_ARG_BOYU];
 
-    RCC->RSR |= RCC_RSR_RMVF;
-    return reset_nedeni_coz(rsr);
+    (void)memset(arg, 0, sizeof(arg));
+    arg[0] = (uint8_t)a->reset_nedeni;
+    arg[1] = (uint8_t)a->fault_tipi;
+    arg[2] = (a->ardisik > 0xFFU) ? 0xFFU : (uint8_t)a->ardisik;
+    arg[3] = a->guvenli_mod;
+    log_arg32(arg, 4U, HNG_BUILD_HASH);
+    log_olay(LOG_SRC_SISTEM, HNG_LOG_INFO, EVT_BOOT, arg, 8U);
+
+    if (a->fault_vardi != 0U)
+    {
+        const fault_record_t *const f = fault_son_kayit();
+
+        (void)memset(arg, 0, sizeof(arg));
+        arg[0] = (uint8_t)f->type;
+        log_arg32(arg, 4U, f->pc);
+        log_arg32(arg, 8U, f->lr);
+        log_arg32(arg, 12U, f->cfsr);
+        log_arg32(arg, 16U, f->line);
+        log_olay(LOG_SRC_SISTEM, HNG_LOG_ERROR, EVT_FAULT_RECORD, arg, 20U);
+    }
+    if (a->guvenli_mod != 0U)
+    {
+        (void)memset(arg, 0, sizeof(arg));
+        arg[0] = (a->ardisik > 0xFFU) ? 0xFFU : (uint8_t)a->ardisik;
+        log_olay(LOG_SRC_SISTEM, HNG_LOG_ERROR, EVT_SAFE_MODE, arg, 1U);
+    }
 }
 
 int main(void)
 {
-    uint16_t const son_reset = reset_nedenini_al();
+    acilis_bilgisi_t acilis;
+
+    /* RCC_RSR bayraklari resetler boyunca birikir: once okunur, sonra
+     * temizlenir. fault_acilis kaydi alir, magic'i siler, boot sayacini
+     * gunceller (3 ardisik fault / IWDG -> SAFE). */
+    {
+        uint32_t const rsr = RCC->RSR;
+
+        RCC->RSR |= RCC_RSR_RMVF;
+        fault_acilis(rsr, &acilis);
+    }
 
     g_saat_kaynagi = system_clock_config();
 
@@ -109,17 +160,29 @@ int main(void)
 
     /* Butun gorevler zamanlayicidan once, statik olusturulur (HNG-R-02).
      * IP ve EMAC gorevlerini Plus-TCP olusturur. */
+    zaman_baslat();                 /* TIM2 1 MHz: log ts, CPU yuku, aclik denetcisi */
     nefes_led_init();
     ag_init();                      /* donanim RNG de burada acilir */
     sys_olaylar_init();
     kilit_baslat();                 /* mutex'ler ve semaforlar: dunyadan once */
+    logger_init(acilis.acilis_sayisi);  /* LogQueue: olay yazan herkesten once */
+    acilis_logu(&acilis);
+    wdg_mgr_init();                 /* slotlar: gorevler check-in'den once */
+    safety_init(acilis.guvenli_mod);
     filo_baslat(0U);                /* tohum: donanim RNG (HNG-F-01); dunya da kurulur */
     udp_echo_init();
     net_tx_init();                  /* TxQueue: BusRouter'dan once */
     bus_router_init();              /* BusQueue: robotlardan ve ModbusSrv'den once */
-    robot_gorevleri_init();
-    dispatcher_gorevi_init();       /* CmdQueue: ModbusSrv'den once */
-    modbus_srv_init(son_reset);
+    if (acilis.guvenli_mod == 0U)
+    {
+        robot_gorevleri_init();
+        dispatcher_gorevi_init();   /* CmdQueue: ModbusSrv'den once */
+        enjeksiyon_init();          /* debug: Mesgul10 (askida) */
+    }
+    /* SAFE: robotlar ve Dispatcher baslatilmaz; Modbus, telemetri, log ve
+     * Safety calisir (dokuman "Reset sonrasi", boot dongusu korumasi). */
+    monitor_init();
+    modbus_srv_init(&acilis);
 
     /* Zamanlayiciyi baslat: SysTick 1 kHz, SVC/PendSV FreeRTOS'a gecer.
      * Basarili olursa buraya hic donulmez. */

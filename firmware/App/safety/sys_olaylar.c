@@ -17,6 +17,11 @@ void sys_olay_kur(EventBits_t bitler)
     (void)xEventGroupSetBits(olay_grubu, bitler);
 }
 
+void sys_olay_temizle(EventBits_t bitler)
+{
+    (void)xEventGroupClearBits(olay_grubu, bitler);
+}
+
 EventBits_t sys_olaylar_oku(void)
 {
     return xEventGroupGetBits(olay_grubu);

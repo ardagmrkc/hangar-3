@@ -4,6 +4,10 @@
  * HNG-R-01: sonsuz bekleme yok (CmdQueue en fazla bir sonraki 50 ms
  * sinirina kadar beklenir; BusQueue'ya yazma beklemez). HNG-R-02: gorev ve
  * kuyruk statik.
+ *
+ * F5: her turun basinda wdg_checkin(WDG_DISPATCHER); depo modlari
+ * SysEvents'ten dispatcher_depo_modlari ile verilir; FAULT_INJECT (debug)
+ * enjeksiyonlari kilit tutulmadan, turdan once uygulanir.
  */
 #include "FreeRTOS.h"
 #include "task.h"
@@ -14,6 +18,9 @@
 #include "filo.h"
 #include "bus.h"
 #include "kilit.h"
+#include "safety.h"
+#include "wdg.h"
+#include "enjeksiyon.h"
 
 #define KOMUT_YUK_BOYU      4U      /* komut, sku, km (16 bit) */
 #define YIGIN_OLCUM_TURU    20U     /* her 1 s'de bir yigin dip olcumu */
@@ -48,8 +55,12 @@ static void tur_at(void)
 {
     TickType_t const bas = xTaskGetTickCount();
     uint8_t const adet = filo_kopyala(robotlar);
+    uint8_t modlar[HNG_DEPO_SAYISI];
     uint32_t sure;
 
+    enjeksiyon_denetle(ENJ_HEDEF_DISPATCHER, dsp_yigini);
+    safety_depo_modlari(modlar);
+    dispatcher_depo_modlari(modlar);
     dispatcher_adim(robotlar, adet, simdi_ms());
     sure = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - bas);
     if (sure > g_dsp_gorev.en_uzun_tur_ms)
@@ -75,6 +86,7 @@ static void dispatcher_gorevi(void *parametre)
         TickType_t const bekleme = (kalan > 0) ? (TickType_t)kalan : 0U;
         uint32_t alindi;
 
+        wdg_checkin(WDG_DISPATCHER);
         kilit_bekleme_denetimi();
         alindi = (xQueueReceive(komut_kuyrugu, &m, bekleme) == pdPASS) ? 1U : 0U;
 

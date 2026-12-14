@@ -142,6 +142,39 @@ uint32_t kin_adim(kin_parca_t *p, uint32_t v_max, uint32_t a_max, uint32_t dt_ms
     return varildi;
 }
 
+uint32_t kin_frenle(kin_parca_t *p, uint32_t a_max, uint32_t dt_ms)
+{
+    uint32_t varildi = 0U;
+
+    if (p == NULL)
+    {
+        varildi = 1U;
+    }
+    else
+    {
+        uint32_t const boy_um = p->boy_mm * UM_MM;
+        uint32_t const kalan_um = (p->yol_um < boy_um) ? (boy_um - p->yol_um) : 0U;
+        uint64_t const dv_ham = ((uint64_t)a_max * (uint64_t)dt_ms) / 1000U;
+        uint32_t const dv = (dv_ham > 0U) ? (uint32_t)dv_ham : 1U;
+        uint32_t const yeni = (p->hiz > dv) ? (p->hiz - dv) : 0U;
+        uint64_t const adim_um = (uint64_t)yeni * (uint64_t)dt_ms;
+
+        if ((kalan_um == 0U) || (p->boy_mm == 0U) || (adim_um >= (uint64_t)kalan_um))
+        {
+            /* Egri uzerinde olmayan (olmamali) durumda da sonu asma. */
+            p->yol_um = boy_um;
+            p->hiz = 0U;
+            varildi = 1U;
+        }
+        else
+        {
+            p->yol_um += (uint32_t)adim_um;
+            p->hiz = yeni;
+        }
+    }
+    return varildi;
+}
+
 static int32_t ara_deger(int32_t bas, int32_t son, uint32_t yol_um, uint32_t boy_mm)
 {
     int32_t sonuc = son;

@@ -17,6 +17,8 @@
 #include "davranis.h"
 #include "bus.h"
 #include "bus_router.h"
+#include "modlar.h"
+#include "log_kayit.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -35,6 +37,9 @@ _Static_assert(DSP_DEVRIYE_BATARYA <= DV_SARJ_ESIGI,
 static dsp_ozet_t   ozet;
 static uint32_t     rng = XORSHIFT_SIFIR_YERINE;
 static volatile uint8_t otomatik = 1U;  /* ModbusSrv yazar (tek bayt) */
+/* F5: depo modlari; dispatcher_depo_modlari ile (Dispatcher gorevi, turdan
+ * once) yazilir, turda okunur. */
+static uint8_t depo_modu[HNG_DEPO_SAYISI];
 static uint16_t     sira;
 static bus_mesaj_t  giden[GIDEN_AZAMI];
 static uint8_t      giden_adet;
@@ -248,10 +253,26 @@ static void giden_ekle(const bus_mesaj_t *m)
     }
 }
 
+/* F5 olay katalogu: siparis u16, durum u8, neden u8, sure_s u16. */
+static void siparis_bitti_logu(const siparis_t *s, uint32_t simdi)
+{
+    uint8_t a[LOG_ARG_BOYU];
+    uint32_t const sure_s = (simdi - s->t_alindi_ms) / 1000U;
+
+    (void)memset(a, 0, sizeof(a));
+    log_arg16(a, 0U, s->id);
+    a[2] = s->durum;
+    a[3] = s->neden;
+    log_arg16(a, 4U, (sure_s > 0xFFFFU) ? 0xFFFFU : (uint16_t)sure_s);
+    log_olay(LOG_SRC_DISPATCHER, (s->durum == SIP_BASARISIZ) ? HNG_LOG_WARN : HNG_LOG_INFO,
+             EVT_ORDER_DONE, a, 6U);
+}
+
 static void atama_mesaji(const is_t *j, uint16_t km)
 {
     bus_mesaj_t m;
     bus_gorev_t g;
+    uint8_t a[LOG_ARG_BOYU];
 
     g.is_id = j->id;
     g.epoch = j->epoch;
@@ -268,6 +289,15 @@ static void atama_mesaji(const is_t *j, uint16_t km)
     bus_gorev_kodla(&m, j->sahip, sira, &g);
     sira++;
     giden_ekle(&m);
+
+    /* is u16, epoch u16, robot u8, tur u8, oncelik u8 */
+    (void)memset(a, 0, sizeof(a));
+    log_arg16(a, 0U, j->id);
+    log_arg16(a, 2U, j->epoch);
+    a[4] = j->sahip;
+    a[5] = j->tur;
+    a[6] = j->oncelik;
+    log_olay(LOG_SRC_DISPATCHER, HNG_LOG_INFO, EVT_JOB_ASSIGN, a, 7U);
 }
 
 static void durum_mesaji(const siparis_t *s)
@@ -302,6 +332,36 @@ static uint16_t siparis_km(const is_tablosu_t *t, uint16_t siparis)
     return km;
 }
 
+/* ---- Modlar (F5) --------------------------------------------------------- */
+
+/* Robotun efektif yetenegi: caps & caps_override & bulundugu deponun mod
+ * maskesi. */
+static uint16_t robot_eff(const robot_t *r)
+{
+    return etkin_yetenek_hesapla(r, depo_modu);
+}
+
+/* Isin dokundugu depolar (kaynak, hedef) bu robota isin yeteneklerini
+ * veriyor mu. Depo disi hucre (dis halka) kisitlanmaz. */
+static uint32_t depolar_izinli(const is_t *j, const robot_t *r)
+{
+    dugum_t const yer[2] = { j->kaynak, j->hedef };
+    uint32_t izin = 1U;
+    uint32_t i;
+
+    for (i = 0U; i < 2U; i++)
+    {
+        uint8_t const d = (yer[i] != (dugum_t)HRT_YOK) ? harita_depo(yer[i]) : HNG_DEPO_SAYISI;
+
+        if ((d < HNG_DEPO_SAYISI) &&
+            ((mod_maskesi(depo_modu[d], r->caps) & j->req_caps) != j->req_caps))
+        {
+            izin = 0U;
+        }
+    }
+    return izin;
+}
+
 /* ---- Siparisler --------------------------------------------------------- */
 
 static void siparis_basarisiz(siparis_t *s, uint8_t neden, uint32_t simdi)
@@ -316,6 +376,7 @@ static void siparis_basarisiz(siparis_t *s, uint8_t neden, uint32_t simdi)
     s->is_id = 0U;
     s->t_bitti_ms = simdi;
     ozet.siparis_basarisiz++;
+    siparis_bitti_logu(s, simdi);
     durum_mesaji(s);
 }
 
@@ -323,7 +384,26 @@ static void siparis_basarisiz(siparis_t *s, uint8_t neden, uint32_t simdi)
  * DSP_DENEME_AZAMI'dan sonra vazgecilir. */
 static void is_basarisiz(is_t *j, siparis_t *s, uint32_t simdi)
 {
-    if ((j->tur == IS_TUR_LOAD) || (j->deneme < DSP_DENEME_AZAMI))
+    urun_t u;
+
+    if (j->sonuc == IS_SONUC_MOD)
+    {
+        /* F5: mod / CAPS_OVERRIDE kesti; robotun sucu degil, deneme sayilmaz.
+         * Urun yere birakildiysa is o hucreden yeniden baslar. */
+        if ((j->urun_id != 0U) && (env_urun(j->urun_id, &u) != 0U) && (u.durum == URUN_YERDE))
+        {
+            j->kaynak = u.dugum;
+            j->kaynak_z = 0;
+        }
+        j->durum = IS_PENDING;
+        j->sahip = IS_YOK_ROBOT;
+        j->epoch++;
+        j->gonderim = 0U;
+        j->sonuc = IS_SONUC_TAMAM;
+        j->t_gonderim_ms = simdi;
+        ozet.mod_kesti++;
+    }
+    else if ((j->tur == IS_TUR_LOAD) || (j->deneme < DSP_DENEME_AZAMI))
     {
         j->deneme++;
         j->red_maskesi |= robot_biti(j->sahip);
@@ -386,7 +466,7 @@ static uint32_t k_yeri_verilebilir(uint8_t sku)
     for (i = 0U; i < tur_adet; i++)
     {
         robot_t const *r = &tur_robot[i];
-        uint16_t const eff = (uint16_t)(r->caps & r->caps_override);
+        uint16_t const eff = robot_eff(r);
 
         if ((r->id != 0U) && ((eff & caps) == caps) && (r->state != HNG_RDURUM_FAULT))
         {
@@ -625,6 +705,7 @@ static void siparis_isle(is_tablosu_t *t, siparis_t *s, uint32_t simdi)
             s->is_id = 0U;
             s->t_bitti_ms = simdi;
             ozet.siparis_teslim++;
+            siparis_bitti_logu(s, simdi);
             if (k.kargo == KARGO_ARDA)
             {
                 ozet.teslim_arda++;
@@ -665,9 +746,11 @@ static void envanter_isleri(is_tablosu_t *t, uint32_t simdi)
         {
             continue;
         }
-        if ((u.durum == URUN_GIRISTE) || ((u.durum == URUN_KONTROLDE) && (bozuk == 0U)))
+        if ((u.durum == URUN_GIRISTE) || ((u.durum == URUN_KONTROLDE) && (bozuk == 0U)) ||
+            ((u.durum == URUN_YERDE) && (bozuk == 0U)))
         {
-            /* Rafa yerlestir (kapidan gelen ya da siparisi biten urun) */
+            /* Rafa yerlestir (kapidan gelen, siparisi biten ya da YANGIN'da
+             * yere birakilip isi kalmamis urun) */
             dugum_t const raf = (u.hedef_raf != (dugum_t)HRT_YOK) ? u.hedef_raf : env_raf_ayir(u.id);
 
             if (raf != (dugum_t)HRT_YOK)
@@ -676,7 +759,8 @@ static void envanter_isleri(is_tablosu_t *t, uint32_t simdi)
                                  (int16_t)harita_raf_z(raf), simdi);
             }
         }
-        else if (((u.durum == URUN_KONTROLDE) || (u.durum == URUN_RAFTA)) && (bozuk != 0U))
+        else if (((u.durum == URUN_KONTROLDE) || (u.durum == URUN_RAFTA) ||
+                  (u.durum == URUN_YERDE)) && (bozuk != 0U))
         {
             /* Bozuk urun teslim edilemez: iade rafina */
             (void)is_olustur(t, IS_TUR_IADE, 0U, u.id, u.sku, u.dugum, harita_iade(),
@@ -748,7 +832,7 @@ static void otomatik_giris(const is_tablosu_t *t, uint32_t simdi)
 
 static uint32_t devriyeci(const robot_t *r)
 {
-    uint16_t const eff = (uint16_t)(r->caps & r->caps_override);
+    uint16_t const eff = robot_eff(r);
 
     return ((r->id != 0U) && ((eff & (HNG_CAP_MOVE | HNG_CAP_SCAN)) == (HNG_CAP_MOVE | HNG_CAP_SCAN)) &&
             ((eff & (HNG_CAP_COUNT | HNG_CAP_DETECT)) != 0U) && ((eff & HNG_CAP_CARRY) == 0U)) ? 1U : 0U;
@@ -820,7 +904,7 @@ static void devriye_isleri(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROB
  * (dokuman: kucuk olan kazanir), degilse -1. */
 static int32_t robot_puani(const is_t *j, const robot_t *r)
 {
-    uint16_t const eff = (uint16_t)(r->caps & r->caps_override);
+    uint16_t const eff = robot_eff(r);
     dugum_t const konum = harita_konumdan(r->pos);
     int32_t const z_gerek = (j->kaynak_z > j->hedef_z) ? j->kaynak_z : j->hedef_z;
     dugum_t const ikinci = (j->hedef != (dugum_t)HRT_YOK) ? j->hedef : harita_rampa(0U);
@@ -830,9 +914,9 @@ static int32_t robot_puani(const is_t *j, const robot_t *r)
 
     if ((r->id == 0U) || ((eff & j->req_caps) != j->req_caps) ||
         (r->state == HNG_RDURUM_FAULT) || (r->state == HNG_RDURUM_STOPPED) ||
-        (davranis_tip(r->type).z_azami < z_gerek))
+        (davranis_tip(r->type).z_azami < z_gerek) || (depolar_izinli(j, r) == 0U))
     {
-        uygun = 0U;
+        uygun = 0U;     /* F5: BAKIM / YANGIN / SIZINTI deposu isin yetenegini vermiyor */
     }
     else if ((j->tur == IS_TUR_COUNT) && (devriyeci(r) == 0U))
     {
@@ -1085,6 +1169,16 @@ static void askiya_iste(is_tablosu_t *t, const is_t *j, const robot_t robotlar[H
         uyarilacak[uyari_adet] = kurban->sahip;
         uyari_adet++;
         ozet.askiya_istek++;
+        {
+            /* is u16, lehine u16, robot u8 */
+            uint8_t a[LOG_ARG_BOYU];
+
+            (void)memset(a, 0, sizeof(a));
+            log_arg16(a, 0U, kurban->id);
+            log_arg16(a, 2U, j->id);
+            a[4] = kurban->sahip;
+            log_olay(LOG_SRC_DISPATCHER, HNG_LOG_INFO, EVT_PREEMPT, a, 5U);
+        }
     }
 }
 
@@ -1329,6 +1423,16 @@ void dispatcher_baslat(uint32_t tohum)
     }
 }
 
+void dispatcher_depo_modlari(const uint8_t modlar[HNG_DEPO_SAYISI])
+{
+    uint32_t d;
+
+    for (d = 0U; (d < HNG_DEPO_SAYISI) && (modlar != NULL); d++)
+    {
+        depo_modu[d] = (modlar[d] <= HNG_MOD_BAKIM) ? modlar[d] : HNG_MOD_BAKIM;
+    }
+}
+
 void dispatcher_otomatik_stok(uint8_t acik)
 {
     /* Yalnizca bayt yazilir (ModbusSrv); ozet kilit altinda turda guncellenir. */
@@ -1385,6 +1489,16 @@ uint8_t dispatcher_komut(uint8_t komut, uint8_t sku, uint16_t km, uint32_t simdi
                 ozet.siparis_alinan++;
                 ozet.son_siparis_id = s->id;
                 durum_mesaji(s);
+                {
+                    /* siparis u16, sku u8, rsv, km u16 */
+                    uint8_t a[LOG_ARG_BOYU];
+
+                    (void)memset(a, 0, sizeof(a));
+                    log_arg16(a, 0U, s->id);
+                    a[2] = sku;
+                    log_arg16(a, 4U, km);
+                    log_olay(LOG_SRC_DISPATCHER, HNG_LOG_INFO, EVT_ORDER_NEW, a, 6U);
+                }
                 sonuc = DSP_SONUC_TAMAM;
             }
             else

@@ -8,6 +8,9 @@
  *   2. otobus: robota giden mesaj davranis_mesaj'a, digerleri aynaya,
  *   3. dispatcher_adim (ayni anlik robot kopyasiyla),
  *   4. otobus tekrar.
+ * F5: depo modlari (kartta Safety -> SysEvents) dunya_t.depo_modu'dadir;
+ * robotun efektif yetenegi kartta oldugu gibi caps & caps_override &
+ * mode_mask ile hesaplanir, modlar davranisa ve Dispatcher'a verilir.
  * Dispatcher'in robot uyarisi (dsp_robot_uyar; kartta task notification)
  * burada robotun davranisina hemen yazilir; robot bir sonraki adiminda
  * gorur (kartta da bir sonraki 50 ms adiminda).
@@ -31,6 +34,7 @@ typedef struct
     uint32_t   simdi_ms;
     uint32_t   yonlenen;        /* robota dagitilan mesaj */
     uint32_t   aynalanan;       /* aynaya giden mesaj     */
+    uint8_t    depo_modu[HNG_DEPO_SAYISI];  /* HNG_MOD_* (F5)      */
 } dunya_t;
 
 /* Paylasilan tablolar, filo ve davranislar bastan (ayni tohum, ayni dunya). */

@@ -4,6 +4,7 @@
 #include "is_tablosu.h"
 #include "kilit.h"
 #include "hangar_types.h"
+#include "log_kayit.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -62,6 +63,21 @@ uint32_t is_tablosu_kopyala(is_tablosu_t *hedef)
     return tamam;
 }
 
+/* Is olayi (F5 olay katalogu): is u16, epoch u16, robot u8, sonuc u8.
+ * log_olay bloklamaz (kuyruk doluysa LOG_DROPS), kilit altinda cagrilabilir. */
+static void is_logu(uint8_t seviye, uint16_t olay, uint16_t id, uint16_t epoch, uint8_t robot,
+                    uint8_t sonuc)
+{
+    uint8_t a[LOG_ARG_BOYU];
+
+    (void)memset(a, 0, sizeof(a));
+    log_arg16(a, 0U, id);
+    log_arg16(a, 2U, epoch);
+    a[4] = robot;
+    a[5] = sonuc;
+    log_olay(LOG_SRC_DISPATCHER, seviye, olay, a, 6U);
+}
+
 /* Kilit tutulurken: id'li is, robotun ve epoch'u ayniysa. */
 static is_t *sahipli_is(uint16_t id, uint16_t epoch, uint8_t robot)
 {
@@ -82,6 +98,7 @@ static is_t *sahipli_is(uint16_t id, uint16_t epoch, uint8_t robot)
             else
             {
                 g_is.fencing_red++;
+                is_logu(HNG_LOG_WARN, EVT_STALE_EPOCH, id, epoch, robot, 0U);
             }
             break;
         }
@@ -138,6 +155,14 @@ uint32_t is_bitir(uint16_t id, uint16_t epoch, uint8_t robot, uint8_t sonuc)
             j->sonuc = sonuc;
             j->durum = ((sonuc == IS_SONUC_TAMAM) || (sonuc == IS_SONUC_HASARLI)) ? IS_DONE : IS_FAILED;
             tamam = 1U;
+            if (j->durum == IS_DONE)
+            {
+                is_logu(HNG_LOG_INFO, EVT_JOB_DONE, id, epoch, robot, sonuc);
+            }
+            else
+            {
+                is_logu(HNG_LOG_WARN, EVT_JOB_FAIL, id, epoch, robot, sonuc);
+            }
         }
         kilit_birak(KILIT_IS_TABLOSU);
     }

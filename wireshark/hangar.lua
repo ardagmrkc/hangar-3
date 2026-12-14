@@ -11,6 +11,10 @@
 -- F4 is ve siparis mesajlari (TASK_ASSIGN/ACK/DONE, PROGRESS, MOVE_PKG,
 -- INVENTORY, ORDER_STATUS; firmware/App/net/bus.h) alanlarina ayrilir;
 -- hucre dugumleri (sutun, satir) olarak da gosterilir (harita.h).
+-- F5: MODE_SET, CAPS_OVERRIDE, ACK/NACK ve LOG_RECORD (UDP 5003). LOG_RECORD
+-- kayitlari 32 baytlik little-endian log_rec_t'dir (firmware/App/diag/
+-- log_kayit.h); her kaydin kendi CRC'si denetlenir, olay argumanlari
+-- katalogdaki bicimle aciklanir.
 --
 -- Kurulum: Wireshark > Help > About > Folders > "Personal Lua Plugins"
 -- klasorune kopyalayin ve Analyze > Reload Lua Plugins (Ctrl+Shift+L).
@@ -27,6 +31,12 @@
 --   hangar.is.sonuc != 0         basarisiz biten / reddedilen isler
 --   hangar.env.olay == 1         robotun bozuk urun bildirimleri
 --   hangar.sip.durum == 4        teslim edilen siparisler
+--   hangar.mod.yeni == 1         YANGIN'a gecis
+--   hangar.ack.kabul == 0        NACK'ler (gecersiz CAPS_OVERRIDE)
+--   hangar.log.event == 0x0012   JOB_ASSIGN log kayitlari
+--   hangar.log.src == 0x1a       robot 0x1A'nin log kayitlari (POS)
+--   hangar.log.replay == 1       kara kutu dokumu
+--   hangar.log.crc.bad           CRC'si bozuk log kayitlari
 --
 -- Lua 5.2 (Wireshark 4.2 ve oncesi) ve 5.4 (Wireshark 4.4+) ile calisir:
 -- bit islemleri icin varsa "bit" / "bit32" kutuphanesi, yoksa 5.3+'in kendi
@@ -101,7 +111,8 @@ local IS_TUR = { [1] = "PICK", [2] = "INSPECT", [3] = "TRANSFER", [4] = "LOAD", 
                  [6] = "RESCUE", [7] = "CHARGE", [8] = "EVAC", [9] = "IADE", [10] = "YERLESTIR" }
 local ONCELIK = { [0] = "TAHLIYE", [1] = "HAZMAT", [2] = "NORMAL", [3] = "SAYIM" }
 local IS_SONUC = { [0] = "TAMAM", [1] = "HASARLI", [2] = "YOL_YOK", [3] = "URUN_YOK",
-                   [4] = "KAYNAK_YOK", [5] = "MESGUL", [6] = "YETENEK", [7] = "ASKIYA" }
+                   [4] = "KAYNAK_YOK", [5] = "MESGUL", [6] = "YETENEK", [7] = "ASKIYA",
+                   [8] = "MOD" }
 local KABUL = { [0] = "RED", [1] = "KABUL" }
 local ISLEM = { [1] = "GIT", [2] = "Z", [3] = "BEKLE", [4] = "AL", [5] = "BIRAK", [6] = "KONTROL",
                 [7] = "SEVK", [8] = "SARJ", [9] = "KALK", [10] = "IN" }
@@ -116,6 +127,50 @@ local SIP_NEDEN = { [0] = "YOK", [1] = "STOK_YOK", [2] = "ZAMAN_ASIMI", [3] = "D
 local KARGO = { [0] = "YOK", [1] = "ARDA", [2] = "BASKA" }
 local SKU = { [0] = "Elektronik", [1] = "Gida", [2] = "Kimyasal", [3] = "Makine parcasi",
               [4] = "Tekstil", [5] = "Yedek parca" }
+
+-- F5 (safety/modlar.h, diag/log_kayit.h, diag/fault_kayit.h)
+local DEPO = { [0] = "A", [1] = "B", [2] = "C" }
+local MOD = { [0] = "NORMAL", [1] = "YANGIN", [2] = "SIZINTI", [3] = "BAKIM" }
+local ACK_KABUL = { [0] = "NACK", [1] = "ACK" }
+local ACK_NEDEN = { [0] = "-", [1] = "yetenek bagimliligi (caps_valid)" }
+local YETENEK = { "MOVE", "SCAN", "DETECT", "CARRY", "HEAVY", "HAZMAT", "COUNT", "INSPECT", "LOAD" }
+local LOG_SEVIYE = { [0] = "ERROR", [1] = "WARN", [2] = "INFO", [3] = "DEBUG" }
+local LOG_KAYNAK = { [0x01] = "SISTEM", [0x02] = "SAFETY", [0x03] = "MODBUS", [0x04] = "BUS",
+                     [0x05] = "NETTX", [0x06] = "DISPATCHER", [0x07] = "WDG", [0x08] = "LOGGER",
+                     [0x09] = "MONITOR", [0x0A] = "ISR" }
+for k = 0x10, 0x1F do
+    LOG_KAYNAK[k] = string.format("ROBOT_%02X", k)
+end
+local OLAY = { [0x0001] = "BOOT", [0x0002] = "LINK_UP", [0x0003] = "LINK_DOWN",
+               [0x0004] = "MODE_CHANGE", [0x0005] = "ESTOP", [0x0006] = "ESTOP_RELEASE",
+               [0x0007] = "SAFE_MODE", [0x0008] = "CAPS_OVERRIDE", [0x0009] = "CAPS_NACK",
+               [0x000A] = "FAULT_RECORD", [0x000B] = "WDG_STUCK", [0x000C] = "FAULT_INJECT",
+               [0x000D] = "BLACKBOX_DUMP", [0x0010] = "ORDER_NEW", [0x0011] = "ORDER_DONE",
+               [0x0012] = "JOB_ASSIGN", [0x0013] = "JOB_DONE", [0x0014] = "JOB_FAIL",
+               [0x0015] = "PREEMPT", [0x0020] = "ROBOT_FAULT", [0x0021] = "FAILOVER",
+               [0x0022] = "STALE_EPOCH", [0x0023] = "POS", [0x0030] = "BUDGET_OVERRUN",
+               [0x0031] = "LOCK_TIMEOUT", [0x0032] = "QUEUE_FULL", [0x0040] = "SEC_TAG_FAIL",
+               [0x0041] = "SEC_REPLAY", [0x0042] = "NET_POLICED" }
+local FAULT_TIP = { [0] = "YOK", [1] = "HARD", [2] = "MEM", [3] = "BUS", [4] = "USAGE",
+                    [5] = "ASSERT", [6] = "STACK_OVF", [7] = "IWDG" }
+local RESET = { [0] = "POR", [1] = "PIN", [2] = "IWDG", [3] = "SW", [4] = "FAULT" }
+local ESTOP_KAYNAK = { [0] = "YOK", [1] = "BUTON", [2] = "MODBUS" }
+local ENJEKSIYON = { [1] = "NULL_YAZ", [2] = "SIFIRA_BOL", [3] = "NULL_FONK", [4] = "YIGIN",
+                     [5] = "ASSERT", [6] = "HANG_ROBOT", [7] = "SONSUZ_DONGU", [8] = "MESGUL_DONGU",
+                     [9] = "TERS_KILIT", [10] = "DEADLOCK", [11] = "LOG_SELI" }
+
+local function yetenekler(m)
+    if m == 0xFFFF then
+        return "kisitlama yok"
+    end
+    local t = {}
+    for i, a in ipairs(YETENEK) do
+        if band(m, lshift(1, i - 1)) ~= 0 then
+            t[#t + 1] = a
+        end
+    end
+    return #t > 0 and table.concat(t, "|") or "-"
+end
 
 -- Hucre dugumu (harita.h): dugum = (satir + 1) * 32 + (sutun + 1)
 local function hucre(d)
@@ -202,6 +257,29 @@ f.sip_urun   = ProtoField.uint16("hangar.sip.urun", "urun", base.DEC)
 f.sip_is     = ProtoField.uint16("hangar.sip.is", "is", base.DEC)
 f.sip_sku    = ProtoField.uint8("hangar.sip.sku", "sku", base.DEC, SKU)
 
+-- F5 otobus mesajlari
+f.mod_depo   = ProtoField.uint8("hangar.mod.depo", "depo", base.DEC, DEPO)
+f.mod_yeni   = ProtoField.uint8("hangar.mod.yeni", "yeni mod", base.DEC, MOD)
+f.caps_maske = ProtoField.uint16("hangar.caps.maske", "caps_override maskesi", base.HEX)
+f.ack_tip    = ProtoField.uint8("hangar.ack.tip", "istek tipi", base.HEX, TIP)
+f.ack_kabul  = ProtoField.uint8("hangar.ack.kabul", "kabul", base.DEC, ACK_KABUL)
+f.ack_robot  = ProtoField.uint8("hangar.ack.robot", "robot", base.HEX, DUGUM)
+f.ack_neden  = ProtoField.uint8("hangar.ack.neden", "neden", base.DEC, ACK_NEDEN)
+f.ack_maske  = ProtoField.uint16("hangar.ack.maske", "maske", base.HEX)
+
+-- F5 LOG_RECORD: [bayrak][N][N x 32 bayt log_rec_t, little-endian]
+f.log_bayrak = ProtoField.uint8("hangar.log.bayrak", "bayrak", base.HEX)
+f.log_replay = ProtoField.bool("hangar.log.replay", "REPLAY (kara kutu dokumu)", 8, nil, 0x01)
+f.log_son    = ProtoField.bool("hangar.log.son", "SON (dokumun son cercevesi)", 8, nil, 0x02)
+f.log_n      = ProtoField.uint8("hangar.log.n", "kayit sayisi", base.DEC)
+f.log_ts     = ProtoField.uint32("hangar.log.ts_us", "ts (us)", base.DEC)
+f.log_seq    = ProtoField.uint16("hangar.log.seq", "seq", base.DEC)
+f.log_src    = ProtoField.uint8("hangar.log.src", "kaynak", base.HEX, LOG_KAYNAK)
+f.log_level  = ProtoField.uint8("hangar.log.level", "seviye", base.DEC, LOG_SEVIYE)
+f.log_event  = ProtoField.uint16("hangar.log.event", "olay", base.HEX, OLAY)
+f.log_args   = ProtoField.bytes("hangar.log.args", "args")
+f.log_crc    = ProtoField.uint16("hangar.log.crc", "kayit CRC", base.HEX)
+
 local e_crc = ProtoExpert.new("hangar.crc.bad", "CRC hatali",
                               expert.group.CHECKSUM, expert.severity.ERROR)
 local e_boy = ProtoExpert.new("hangar.len.bad", "LEN paket boyuyla uyusmuyor",
@@ -212,7 +290,11 @@ local e_tlm = ProtoExpert.new("hangar.telemetry.bad", "TELEMETRY yuku 26'nin kat
                               expert.group.MALFORMED, expert.severity.ERROR)
 local e_yuk = ProtoExpert.new("hangar.payload.short", "Yuk bu mesaj tipi icin kisa",
                               expert.group.MALFORMED, expert.severity.ERROR)
-hangar.experts = { e_crc, e_boy, e_ver, e_tlm, e_yuk }
+local e_log_crc = ProtoExpert.new("hangar.log.crc.bad", "Log kaydinin CRC'si hatali",
+                                  expert.group.CHECKSUM, expert.severity.ERROR)
+local e_log_n = ProtoExpert.new("hangar.log.n.bad", "LOG_RECORD: N, yuk boyuyla uyusmuyor",
+                                expert.group.MALFORMED, expert.severity.ERROR)
+hangar.experts = { e_crc, e_boy, e_ver, e_tlm, e_yuk, e_log_crc, e_log_n }
 
 local BASLIK, CRC_BOYU, ETIKET, KAYIT = 12, 2, 16, 26
 
@@ -360,9 +442,144 @@ local function siparis_coz(yuk, agac)
     return s
 end
 
+-- ---- F5
+
+local function mod_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.mod_depo, 0, 1 }, { f.mod_yeni, 1, 1 } }, 2) then
+        return ""
+    end
+    return string.format(", depo %s %s", ad(DEPO, yuk(0, 1):uint()), ad(MOD, yuk(1, 1):uint()))
+end
+
+local function caps_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.caps_maske, 0, 2 } }, 2) then
+        return ""
+    end
+    local m = yuk(0, 2):uint()
+    return string.format(", maske 0x%04X %s", m, yetenekler(m))
+end
+
+local function genel_ack_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, { { f.ack_tip, 0, 1 }, { f.ack_kabul, 1, 1 }, { f.ack_robot, 2, 1 },
+                                      { f.ack_neden, 3, 1 }, { f.ack_maske, 4, 2 } }, 6) then
+        return ""
+    end
+    local m = yuk(4, 2):uint()
+    return string.format(", %s %s robot %02X maske 0x%04X %s", ad(TIP, yuk(0, 1):uint()),
+                         ad(ACK_KABUL, yuk(1, 1):uint()), yuk(2, 1):uint(), m, yetenekler(m))
+end
+
+-- Olay argumanlari (docs/icd.md "Olay katalogu"), little-endian
+local function olay_aciklama(ev, a)
+    local function u8(i) return a(i, 1):uint() end
+    local function u16(i) return a(i, 2):le_uint() end
+    local function u32(i) return a(i, 4):le_uint() end
+    local function i32(i) return a(i, 4):le_int() end
+    if ev == 0x0001 then
+        return string.format("reset %s, fault %s, ardisik %d%s, hash %08X", ad(RESET, u8(0)),
+                             ad(FAULT_TIP, u8(1)), u8(2), u8(3) ~= 0 and ", SAFE" or "", u32(4))
+    elseif ev == 0x0004 then
+        return string.format("depo %s: %s -> %s", ad(DEPO, u8(0)), ad(MOD, u8(1)), ad(MOD, u8(2)))
+    elseif ev == 0x0005 then
+        return "kaynak " .. ad(ESTOP_KAYNAK, u8(0))
+    elseif ev == 0x0007 then
+        return string.format("art arda %d fault", u8(0))
+    elseif ev == 0x0008 or ev == 0x0009 then
+        return string.format("robot %02X maske 0x%04X %s", u8(0), u16(2), yetenekler(u16(2)))
+    elseif ev == 0x000A then
+        return string.format("%s PC %08X LR %08X CFSR %08X satir %d", ad(FAULT_TIP, u8(0)), u32(4),
+                             u32(8), u32(12), u32(16))
+    elseif ev == 0x000B then
+        return string.format("maske %08X", u32(0))
+    elseif ev == 0x000C then
+        return ad(ENJEKSIYON, u8(0))
+    elseif ev == 0x000D then
+        return string.format("%d kayit", u16(0))
+    elseif ev == 0x0010 then
+        return string.format("siparis %d %s %d km", u16(0), ad(SKU, u8(2)), u16(4))
+    elseif ev == 0x0011 then
+        return string.format("siparis %d %s (%s) %d s", u16(0), ad(SIP_DURUM, u8(2)), ad(SIP_NEDEN, u8(3)),
+                             u16(4))
+    elseif ev == 0x0012 then
+        return string.format("is %d/%d -> robot %02X %s %s", u16(0), u16(2), u8(4), ad(IS_TUR, u8(5)),
+                             ad(ONCELIK, u8(6)))
+    elseif ev == 0x0013 or ev == 0x0014 then
+        return string.format("is %d/%d robot %02X %s", u16(0), u16(2), u8(4), ad(IS_SONUC, u8(5)))
+    elseif ev == 0x0015 then
+        return string.format("is %d askiya, lehine %d, robot %02X", u16(0), u16(2), u8(4))
+    elseif ev == 0x0022 then
+        return string.format("is %d epoch %d robot %02X", u16(0), u16(2), u8(4))
+    elseif ev == 0x0023 then
+        return string.format("(%d, %d, %d) mm %s %%%d is %d", i32(0), i32(4), i32(8), ad(DURUM, u8(12)),
+                             u8(13), u16(14))
+    end
+    return ""
+end
+
+local LOG_KAYIT = 32
+
+local function log_coz(yuk, agac)
+    if not alanlari_ekle(yuk, agac, {}, 2) then
+        return ""
+    end
+    local ba = agac:add(f.log_bayrak, yuk(0, 1))
+    ba:add(f.log_replay, yuk(0, 1))
+    ba:add(f.log_son, yuk(0, 1))
+    local na = agac:add(f.log_n, yuk(1, 1))
+    local n = yuk(1, 1):uint()
+    local sigan = math.floor((yuk:len() - 2) / LOG_KAYIT)
+    if yuk:len() ~= 2 + n * LOG_KAYIT then
+        na:add_proto_expert_info(e_log_n, string.format("N %d: yuk %d bayt olmali, %d bayt", n,
+                                                         2 + n * LOG_KAYIT, yuk:len()))
+        n = math.min(n, sigan)
+    end
+    local ilk, son, bozuk = nil, nil, 0
+    for i = 0, n - 1 do
+        local k = yuk(2 + i * LOG_KAYIT, LOG_KAYIT)
+        local seq = k(4, 2):le_uint()
+        local src = k(6, 1):uint()
+        local ev = k(8, 2):le_uint()
+        local alt = agac:add(k, string.format("#%d %s %-5s %s %s", seq, ad(LOG_KAYNAK, src),
+                                              ad(LOG_SEVIYE, k(7, 1):uint()),
+                                              OLAY[ev] or string.format("0x%04X", ev),
+                                              olay_aciklama(ev, k(10, 20))))
+        alt:add_le(f.log_ts, k(0, 4))
+        alt:add_le(f.log_seq, k(4, 2))
+        alt:add(f.log_src, k(6, 1))
+        alt:add(f.log_level, k(7, 1))
+        alt:add_le(f.log_event, k(8, 2))
+        alt:add(f.log_args, k(10, 20))
+        local ca = alt:add_le(f.log_crc, k(30, 2))
+        local hesap = crc16(k(0, 30):bytes())
+        if hesap ~= k(30, 2):le_uint() then
+            ca:add_proto_expert_info(e_log_crc, string.format("kayitta 0x%04X, hesaplanan 0x%04X",
+                                                               k(30, 2):le_uint(), hesap))
+            bozuk = bozuk + 1
+        end
+        ilk = ilk or seq
+        son = seq
+    end
+    local bayrak = yuk(0, 1):uint()
+    local s = string.format(", %d kayit", n)
+    if ilk then
+        s = s .. string.format(" seq %d..%d", ilk, son)
+    end
+    if band(bayrak, 0x01) ~= 0 then
+        s = s .. " REPLAY"
+    end
+    if band(bayrak, 0x02) ~= 0 then
+        s = s .. " SON"
+    end
+    if bozuk > 0 then
+        s = s .. string.format(" [%d kayit CRC hatali]", bozuk)
+    end
+    return s
+end
+
 local YUK_COZUCU = { [0x01] = heartbeat_coz, [0x02] = telemetri_coz, [0x7F] = estop_coz,
                      [0x20] = gorev_coz, [0x21] = ack_coz, [0x22] = done_coz, [0x23] = ilerleme_coz,
-                     [0x30] = move_coz, [0x60] = envanter_coz, [0x11] = siparis_coz }
+                     [0x30] = move_coz, [0x60] = envanter_coz, [0x11] = siparis_coz,
+                     [0x40] = mod_coz, [0x41] = caps_coz, [0x80] = genel_ack_coz, [0x90] = log_coz }
 
 ---------------------------------------------------------------------------
 -- Ana cozucu

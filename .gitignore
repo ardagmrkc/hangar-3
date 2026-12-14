@@ -8,6 +8,10 @@ firmware/EWARM/Release/
 firmware/EWARM/settings/
 *.dep
 
+# F5: IAR derleme oncesi adiminin (firmware/EWARM/build_info.bat) urettigi
+# BUILD_HASH; her derlemede git'ten yeniden yazilir.
+firmware/Core/Inc/build_info.h
+
 # Gizli anahtarlar (F7). Repoda yalnizca secrets.example.h bulunur.
 secrets.h
 
