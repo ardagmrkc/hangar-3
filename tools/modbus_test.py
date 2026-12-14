@@ -40,7 +40,7 @@ HR_SYS = 20                         # SYS_COMMAND, ARG1, ARG2
 SYS_KARA_KUTU, SYS_ESTOP_KALDIR, SYS_MOD, SYS_CAPS = 1, 2, 3, 4
 SONUC = {0: "YOK", 1: "TAMAM", 2: "RED", 3: "DEGISMEDI", 4: "DOLU"}
 GV_SON_KOMUT, GV_SON_SONUC, GV_SAYAC, GV_CAPS_RED = 0, 1, 2, 3
-GV_LOG_DROPS, GV_CAPS_OVERRIDE = 12, 16
+GV_LOG_DROPS, GV_ENJEKSIYON, GV_CAPS_OVERRIDE = 12, 15, 16
 HR_TELEM, HR_LOG, HR_SEED = 0, 1, 2
 HR_ORDER_SKU, HR_ORDER_KM, HR_COMMAND = 10, 11, 12
 COIL_ESTOP, COIL_TELEM, COIL_LOG, COIL_AUTO_RESTOCK = 0, 1, 2, 3
@@ -484,8 +484,17 @@ def f5_testi(m, r):
     sys_komut(m, SYS_CAPS, 0, eski)
     r.hata_bekle("gecersiz depo (MODE_SET depo 3) -> 03", 3,
                  lambda: m.registerler_yaz(HR_SYS, [SYS_MOD, 3, 0]))
-    r.hata_bekle("FAULT_INJECT (release / simulator) -> 03", 3,
-                 lambda: m.registerler_yaz(HR_SYS, [5, 1, 0]))
+    if m.input_oku(IN_GUVENLIK + GV_ENJEKSIYON, 1)[0] != 0:
+        # IAR Debug: gecerli tur karti gercekten fault ile resetler (ve
+        # ardisik fault sayacini artirir); yalnizca gecersiz turler denenir.
+        print("    Debug derleme (ENJEKSIYON = 1): gercek enjeksiyon denenmedi")
+        r.hata_bekle("FAULT_INJECT tur 0 -> 03", 3,
+                     lambda: m.registerler_yaz(HR_SYS, [5, 0, 0]))
+        r.hata_bekle("FAULT_INJECT tur 12 -> 03", 3,
+                     lambda: m.registerler_yaz(HR_SYS, [5, 12, 0]))
+    else:
+        r.hata_bekle("FAULT_INJECT (release / simulator) -> 03", 3,
+                     lambda: m.registerler_yaz(HR_SYS, [5, 1, 0]))
 
 
 def estop_testi(m, r):

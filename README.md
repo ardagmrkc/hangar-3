@@ -1006,6 +1006,13 @@ SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable
 - Kayıt DTCM'in son 64 KB'ının sonundaki `.noinit_dtcm` bölümündedir (boot sayacı ve kara kutu ile
   birlikte). Açılışta geçerliyse 400–431'e kopyalanır ve magic silinir; aynı kayıt ikinci kez görünmez.
   `LAST_RESET_CAUSE` bu durumda SW değil **FAULT** olur.
+- **Kayıt yalnızca 32 bit yazmalarla:** kayıt önce normal RAM'de hazırlanıp mühürlenir, `.noinit`'e
+  kelime kelime kopyalanır ve geri okunur. Kartta (14.12.2026) ilk sürümde kayıt reset sonrası hep
+  geçersizdi: ST-LINK ile hot-plug okumada görev adının bayt bayt yazılan iki karakteri (`Dispatcher` →
+  `Dispatc\0e\0`) yoktu, 32 bit yazılan alanların hepsi duruyordu ve CRC tutmuyordu. DTCM ECC'lidir;
+  tam kelime olmayan yazma oku-değiştir-yaz ile tamponlanır ve `DSB`'ye rağmen resette kaybolabildi.
+  Düzeltmeden sonra kartta ASSERT (tip 5, `Dispatcher`, satır 170, reset nedeni FAULT) ve NULL yazma
+  (tip 2, CFSR `0x82` DACCVIOL + MMARVALID) doğru geldi.
 - **Dosya:satır:** register'larda yalnızca adresler var. GUI, seçilen ELF üzerinde
   `arm-none-eabi-addr2line -e nefes_led.out -f -C <adres>` çalıştırır (STM32CubeCLT'deki araç IAR'ın
   ELF/DWARF çıktısını okuyor; ayrıca araç kurulmadı). ASSERT'te PC dönüş adresidir, bir eksiği sorulur;
@@ -1013,6 +1020,10 @@ SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable
   çıkmasın diye **BUILD_HASH**: IAR'ın derleme öncesi adımı (`firmware/EWARM/build_info.bat`)
   `git rev-parse --short=8 HEAD`'i `firmware/Core/Inc/build_info.h`'ye yazar (repoda yok, `.gitignore`);
   değer input 20–21'de ve flash'taki `hng_build_hash` sembolünde. GUI ikisini karşılaştırır.
+  IAR hangi dosyaları derleyeceğine bu adımdan **önce** karar verdiği için, commit'ten sonraki ilk
+  derleme bir önceki özeti gömüyordu (kartta 14.12.2026'da görüldü). Bu yüzden özet değişince
+  `build_info.bat` derlemeyi "bir kez daha derleyin" mesajıyla **durdurur**; ikinci derleme doğru
+  özetle yapılır. Temiz klonda (dosya yokken) durdurmaz.
 - **Boot döngüsü:** ardışık fault / IWDG reseti `.noinit`'teki sayacı artırır; 3'te kart **SAFE**
   modda açılır (`SYSTEM_STATE` 3, `SAFE_MODE` logu): robotlar ve Dispatcher başlatılmaz, Modbus,
   telemetri, log ve E-STOP çalışır. 60 s başarılı çalışma (Monitor) ya da POR / RESET düğmesi sayacı
@@ -1167,6 +1178,9 @@ testleri); F5 için ICD uyumu (`FREG_*`, `REG_GV_*`, olay ve kaynak kodları, WD
 fault / CFSR çözümü, addr2line çıktısı, gerçek IAR ELF'inde BUILD_HASH, log kaydı / SEQ boşluğu / SQLite
 ve simülatöre karşı uçtan uca (fault kaydı, döküm, MODE_SET, NACK). `tools/modbus_test.py` F5 bloklarını
 ve sistem komutlarını deniyor (**65/65**; `--estop` ile E-STOP kurma ve `ESTOP_RELEASE` dahil **69/69**).
+Betik güvenlik bloğundaki `ENJEKSIYON` (455) değerine bakar: Debug derlemeli kartta geçerli bir
+FAULT_INJECT göndermez (kartı resetler, ardışık fault sayacını artırır), yalnızca tür 0 ve 12'nin
+reddini dener; kartta Debug ile 66 denetim çıkar.
 
 ### Kart testi (F5)
 
@@ -1174,7 +1188,7 @@ ve sistem komutlarını deniyor (**65/65**; `--estop` ile E-STOP kurma ve `ESTOP
    oturumunu kapatın (**Stop Debugging**, Ctrl+Shift+D): IWDG çekirdek durunca durduğu ve fault reseti
    debugger'ı kopardığı için testler serbest çalışan kartla yapılır.
 2. GUI'yi bağlayın. **Fault ve kara kutu** sekmesinde BUILD_HASH (kart) ile ELF aynı olmalı ("kartla
-   aynı"). `python tools/modbus_test.py` → 65/65.
+   aynı"). `python tools/modbus_test.py` → 66/66 (Debug kart).
 3. **6 fault tipi:** FAULT_INJECT ile 1 NULL yazma, 2 sıfıra bölme, 3 NULL fonksiyon, 4 yığın taşması,
    5 assert, 9 ters kilit. Her birinde kart resetlenir; GUI yeniden bağlanınca "Satırları çöz": tip ve
    satır ICD'deki tabloyla aynı olmalı (1–3 `enjeksiyon.c`, 5 `enjeksiyon.c` satırı kayıtta, 9 `kilit.c`;

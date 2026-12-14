@@ -943,9 +943,15 @@ internal sealed partial class AnaForm
         {
             metin = l.Hata + " (başka bir GUI açık olabilir)   |   " + metin;
         }
+        string? uyari = LogGelmiyorUyarisi(l, g);
+        if (uyari is not null)
+        {
+            metin = uyari + "\n" + metin;
+        }
         if (logDurumu.Text != metin)
         {
             logDurumu.Text = metin;
+            logDurumu.ForeColor = uyari is null ? SystemColors.ControlText : KirmiziRenk;
         }
 
         string dokum = l.DokumSuruyor ? $"Döküm sürüyor: {l.KaraKutu.Count} kayıt"
@@ -955,6 +961,34 @@ internal sealed partial class AnaForm
         {
             dokumDurumu.Text = dokum;
         }
+    }
+
+    /// <summary>
+    /// Hic log cercevesi gelmediyse nedenini soyler (kart sessizken cerceve
+    /// gondermez; bu yuzden yalnizca 'hic gelmedi' durumuna bakilir): kartin kendi sayaci
+    /// (LOG_CERCEVE, 454) artiyor ama PC'ye ulasmiyorsa neredeyse her zaman
+    /// Windows guvenlik duvaridir (ag profili Ortak, ya da uygulamaya ilk
+    /// acilista "Iptal" denip olusan engelleme kurali).
+    /// </summary>
+    private string? LogGelmiyorUyarisi(LogAnlik l, GuvenlikOzeti? g)
+    {
+        if ((son?.Durum != BaglantiDurumu.Bagli) || (l.CerceveSayisi > 0))
+        {
+            return null;
+        }
+        if (son.Coiller is { } c && !c[Icd.CoilLogStreamEnable])
+        {
+            return "Log gelmiyor: LOG_STREAM_ENABLE (coil 2) kapalı.";
+        }
+        if (g is null || g.LogCerceve == 0)
+        {
+            return null;
+        }
+        return string.Format(Kultur,
+            "Log gelmiyor: kart {0:N0} çerçeve gönderdi ama UDP {1}'e hiçbiri ulaşmadı. Büyük olasılıkla Windows " +
+            "güvenlik duvarı: ağ profili Ortak olabilir (yönetici PowerShell: Set-NetConnectionProfile -InterfaceAlias " +
+            "\"Ethernet 2\" -NetworkCategory Private) ya da Hangar.Gui için bir engelleme kuralı var (README, \"PC kurulumu\").",
+            g.LogCerceve, Icd.UdpLogPortu);
     }
 
     private void F5Kapat()

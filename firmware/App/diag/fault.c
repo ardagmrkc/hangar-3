@@ -6,6 +6,13 @@
  *
  * Fault yolunda kutuphane cagrisi ve FreeRTOS API'si en aza indirildi:
  * yalnizca gorev adini ve tick'i okuyan iki fonksiyon (assert icermez).
+ *
+ * Kayit once normal RAM'deki taslakta hazirlanir, muhurlenir ve kalici
+ * kayda yalnizca 32 bit yazmalarla kopyalanir. Kartta gorulen: gorev adinin
+ * bayt bayt yazilan karakterlerinden bazilari NVIC_SystemReset'ten sonra
+ * DTCM'de yoktu (DSB'ye ragmen), 32 bit yazilan alanlarin hepsi duruyordu;
+ * CRC tutmadigi icin kayit gecersiz sayiliyordu. DTCM ECC'lidir: tam kelime
+ * olmayan yazma oku-degistir-yaz ile tamponlanir ve resette kaybolabilir.
  */
 #include "stm32h7xx.h"
 #include "FreeRTOS.h"
@@ -20,6 +27,12 @@
 
 __no_init static fault_record_t g_fault @ ".noinit_dtcm";
 __no_init static acilis_kaydi_t g_acilis @ ".noinit_dtcm";
+
+/* Kaydin hazirlandigi taslak (normal .bss; resetten sag cikmasi gerekmez). */
+static fault_record_t taslak;
+
+_Static_assert((sizeof(fault_record_t) % sizeof(uint32_t)) == 0U,
+               "fault kaydi 32 bit kelimelerle kopyalanir");
 
 /* Acilista alinan kaydin kopyasi (normal .bss). */
 static fault_record_t son_kayit;
@@ -81,16 +94,38 @@ static void ortak_alanlar(fault_record_t *f, uint32_t tip)
     f->boot_fail_count = g_acilis.ardisik;
 }
 
+/* Muhurlu taslagi kalici kayda yalnizca 32 bit yazmalarla kopyalar, sonra
+ * geri okur: her kelime ECC'siyle birlikte RAM'e yazilmis olur. */
+static void kalici_kayda_yaz(const fault_record_t *f)
+{
+    volatile uint32_t *const hedef = (volatile uint32_t *)(uintptr_t)&g_fault;
+    const uint32_t *const kaynak = (const uint32_t *)(const void *)f;
+    uint32_t i;
+    uint32_t toplam = 0U;
+
+    for (i = 0U; i < (sizeof(fault_record_t) / sizeof(uint32_t)); i++)
+    {
+        hedef[i] = kaynak[i];
+    }
+    __DSB();
+    for (i = 0U; i < (sizeof(fault_record_t) / sizeof(uint32_t)); i++)
+    {
+        toplam += hedef[i];
+    }
+    (void)toplam;
+    __DSB();
+}
+
 static void muhurle_ve_resetle(fault_record_t *f)
 {
     fault_muhurle(f);
-    __DSB();
+    kalici_kayda_yaz(f);
     NVIC_SystemReset();     /* __NO_RETURN */
 }
 
 void fault_capture(const uint32_t *sp, uint32_t exc_return, uint32_t tip)
 {
-    fault_record_t *const f = &g_fault;
+    fault_record_t *const f = &taslak;
 
     __disable_irq();
     ortak_alanlar(f, tip);
@@ -115,7 +150,7 @@ void fault_assert_kaydet(const char *file, int line, uint32_t donus);
 
 void fault_assert_kaydet(const char *file, int line, uint32_t donus)
 {
-    fault_record_t *const f = &g_fault;
+    fault_record_t *const f = &taslak;
     uint32_t const ipsr = __get_IPSR();
 
     __disable_irq();
@@ -132,7 +167,7 @@ void fault_assert_kaydet(const char *file, int line, uint32_t donus)
 
 void fault_yigin_tasmasi(const char *gorev_adi)
 {
-    fault_record_t *const f = &g_fault;
+    fault_record_t *const f = &taslak;
 
     __disable_irq();
     ortak_alanlar(f, FAULT_STACK_OVF);
@@ -142,17 +177,17 @@ void fault_yigin_tasmasi(const char *gorev_adi)
 
 void fault_iwdg_kaydet(uint32_t wdg_maske, const char *ad)
 {
-    fault_record_t *const f = &g_fault;
+    fault_record_t *const f = &taslak;
     uint32_t const primask = __get_PRIMASK();
 
     __disable_irq();
-    if (fault_gecerli(f) == 0U)
+    if (fault_gecerli(&g_fault) == 0U)
     {
         ortak_alanlar(f, FAULT_IWDG);
         f->wdg_maske = wdg_maske;
         fault_gorev_adi_yaz(f, (ad != NULL) ? ad : wdg_ilk_ad(wdg_maske));
         fault_muhurle(f);
-        __DSB();
+        kalici_kayda_yaz(f);
     }
     __set_PRIMASK(primask);
 }
