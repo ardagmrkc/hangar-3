@@ -723,10 +723,13 @@ void modbus_srv_init(const acilis_bilgisi_t *a)
             id[4U + i] = (uint8_t)(alt >> (24U - (8U * i)));
         }
         oturum_id_reg(id, goruntu.oturum);
+        /* Ilk cagri CRYP oz testini ve iki arka ucun olcumunu de yapar
+         * (kripto.h); oturum anahtari ondan sonra yazilir. */
         if (kripto_baslat() == KRIPTO_TAMAM)
         {
             (void)posta_baslat(&posta, id, psk);
         }
+        kripto_olcum_kodla(goruntu.kripto_olcum);
         goruntu.guvenli_oturum_hazir = posta.oturum.hazir;
     }
 

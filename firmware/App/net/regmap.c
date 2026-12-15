@@ -31,7 +31,8 @@ static const blok_t input_bloklari[] =
     { REG_IN_IS_TABAN,      REG_IN_IS_BOYU },
     { REG_IN_DEVIR_TABAN,   REG_IN_DEVIR_BOYU },
     { REG_IN_SECURE_RESP,   REG_IN_SECURE_RESP_BOYU },
-    { REG_IN_SECURE_STAT,   REG_IN_SECURE_STAT_BOYU }
+    { REG_IN_SECURE_STAT,   REG_IN_SECURE_STAT_BOYU },
+    { REG_IN_KRIPTO_OLCUM,  REG_IN_KRIPTO_OLCUM_BOYU }
 };
 
 #define INPUT_BLOK_SAYISI   (sizeof(input_bloklari) / sizeof(input_bloklari[0]))
@@ -372,6 +373,10 @@ static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
     else if ((a >= REG_IN_SECURE_STAT) && (a < (REG_IN_SECURE_STAT + REG_IN_SECURE_STAT_BOYU)))
     {
         d = g->guvenli_sayac[a - REG_IN_SECURE_STAT];
+    }
+    else if ((a >= REG_IN_KRIPTO_OLCUM) && (a < (REG_IN_KRIPTO_OLCUM + REG_IN_KRIPTO_OLCUM_BOYU)))
+    {
+        d = g->kripto_olcum[a - REG_IN_KRIPTO_OLCUM];
     }
     else
     {

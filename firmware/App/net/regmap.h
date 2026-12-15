@@ -30,6 +30,7 @@
 #include "is_tablosu.h"
 #include "fault_kayit.h"
 #include "enjeksiyon.h"
+#include "kripto.h"
 
 #define REG_FW_SURUMU               0x0200U
 
@@ -112,6 +113,11 @@
 #define REG_GS_TLM_SAYAC            11U /* 11-12: sonraki telemetri sayaci     */
 #define REG_GS_ARKA_UC              13U /* 0 yazilim GCM, 1 CRYP               */
                                         /* 14-15 yedek                         */
+/* F7 kripto arka ucu ve acilis olcumu 2096-2127: CRYP oz testi ve iki arka
+ * ucun is basina dongu sureleri. Ofsetler KO_* (kripto.h); acilista bir
+ * kez dolar. */
+#define REG_IN_KRIPTO_OLCUM         2096U
+#define REG_IN_KRIPTO_OLCUM_BOYU    KRIPTO_OLCUM_BOYU
 
 /* ---- F4: siparisler ------------------------------------------------------ */
 /* Ozet blogu 600-647. Sayaclar 16 bit, 0xFFFF'te doyar. */
@@ -325,6 +331,7 @@ typedef struct
     /* F7: posta_kodla doldurur */
     uint16_t guvenli_yanit[REG_IN_SECURE_RESP_BOYU];
     uint16_t guvenli_sayac[REG_IN_SECURE_STAT_BOYU];
+    uint16_t kripto_olcum[REG_IN_KRIPTO_OLCUM_BOYU];  /* kripto_olcum_kodla */
 } regmap_goruntu_t;
 
 /* F4 ozetinin dispatcher / envanter disindaki kaynaklari. */

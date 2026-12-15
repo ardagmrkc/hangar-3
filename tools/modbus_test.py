@@ -276,8 +276,9 @@ def robot_testi(m, r, robot_sayisi):
     r.denetle("fault tipi 0-7 (0: kayit yok)", 0 <= f[0] <= 7, f"({f[0]})")
     r.denetle("fault yoksa blok 0", f[0] != 0 or not any(f))
     r.denetle("500-559 okunabiliyor ve 0", all(v == 0 for v in m.input_oku(IN_TIMING, 60)))
-    r.denetle("2000-2071 (F7 yanit) ve 2080-2095 okunabiliyor",
-              len(m.input_oku(IN_SECURE, 72)) == 72 and len(m.input_oku(hg.IN_SECURE_STAT, 16)) == 16)
+    r.denetle("2000-2071 (F7 yanit), 2080-2095 ve 2096-2127 okunabiliyor",
+              len(m.input_oku(IN_SECURE, 72)) == 72 and len(m.input_oku(hg.IN_SECURE_STAT, 16)) == 16 and
+              len(m.input_oku(hg.IN_KRIPTO_OLCUM, hg.KRIPTO_OLCUM_BOYU)) == hg.KRIPTO_OLCUM_BOYU)
 
 
 def yazma_testi(m, gv, r):
@@ -599,6 +600,30 @@ def f7_testi(m, gv, r):
     r.denetle("yanit hala son kabul edilen isteginki", gv.yanit_oku(sayac) == (hg.TIP_MODE_SET, hg.TAMAM))
     p = gv.mod(0, eski_mod)
     r.denetle("reddedilenlerden sonra gecerli komut kabul edilir", p == hg.TAMAM and gv.sayac == sayac + 1)
+    kripto_testi(m, gv, r)
+
+
+def kripto_testi(m, gv, r):
+    """Arka uc: kartta CRYP oz testi gecmis ve etkin olmali; simulatorde
+    birim yoktur (yazilim, olcum yok). Iki arka ucun acilis olcumu."""
+    print("F7: kripto arka ucu (IN 2096-2127): CRYP oz testi ve acilis olcumu")
+    o = hg.kripto_olcum(m)
+    for satir in hg.olcum_tablosu(o):
+        print("    " + satir)
+    arka_uc = gv.sayaclar()["arka_uc"]
+    r.denetle("CRYP oz testi kalmadi", o["durum"] != hg.CRYP_TEST_KALDI, f"(denetim {o['oz_test']})")
+    r.denetle("arka uc (2093) CRYP durumuyla tutarli",
+              arka_uc == (1 if o["durum"] == hg.CRYP_ETKIN else 0), f"({arka_uc}, {hg.CRYP_DURUM.get(o['durum'])})")
+    if o["durum"] == hg.CRYP_YOK:
+        r.denetle("CRYP yok (simulator): olcum yok", o["tekrar"] == 0 and o["oz_test"] == 0xFFFF)
+        return
+    r.denetle("oz test gecti, olcum yapildi", o["oz_test"] == 0 and o["tekrar"] > 0 and o["mhz"] > 0,
+              f"({o['oz_test']}, {o['tekrar']}, {o['mhz']} MHz)")
+    hepsi = all(0 < o["sure"][(i, a)][1] <= o["sure"][(i, a)][0]
+                for i in range(len(hg.OLCUM_ISLERI)) for a in range(len(hg.ARKA_UCLAR)))
+    r.denetle("her is ve arka uc icin 0 < sicak_min <= soguk_max", hepsi)
+    r.denetle("CRYP her iste yazilimdan hizli (soguk_max)",
+              all(o["sure"][(i, 1)][0] < o["sure"][(i, 0)][0] for i in range(len(hg.OLCUM_ISLERI))))
 
 
 def estop_testi(m, gv, r):

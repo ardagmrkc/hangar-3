@@ -18,7 +18,12 @@
            gostermez (harita kurcalanmis konumu hic gostermez). Betik
            Modbus'tan oturumu okuyup her cerceveyi kendisi de dogrular.
 
+  olcum    Kripto arka ucu: CRYP oz testinin sonucu ve acilista olculen iki
+           arka ucun is basina sureleri (IN 2096-2127; dokuman "Uygulama
+           sirasi" madde 4, zamanlama raporu).
+
 Ornekler:
+  python tools/guvenlik_deneyi.py olcum
   python tools/guvenlik_deneyi.py replay --kaydet yakalanan.json
   (karti resetle)
   python tools/guvenlik_deneyi.py oynat yakalanan.json
@@ -41,8 +46,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hangar_guvenli as hg  # noqa: E402
 from modbus_test import Istemci, ModbusHatasi, Rapor  # noqa: E402
-from telemetri_test import (BASLIK, BAYRAK_AUTH, CRC_BOYU, ETIKET, KAYIT, TIP_TLM,  # noqa: E402
-                            cerceve_coz, crc16)
+from telemetri_test import BASLIK, BAYRAK_AUTH, KAYIT, TIP_TLM, cerceve_coz, crc16  # noqa: E402
 
 LOG_PORTU = 5003
 TIP_LOG = 0x90
@@ -316,17 +320,28 @@ def kurcala(arg):
             sim.wait()
 
 
+def olcum(arg):
+    m = Istemci(arg.ip, arg.port)
+    try:
+        o = hg.kripto_olcum(m)
+        for satir in hg.olcum_tablosu(o):
+            print(satir)
+        return 0 if o["durum"] != hg.CRYP_TEST_KALDI else 1
+    finally:
+        m.kapat()
+
+
 def main():
     ap = argparse.ArgumentParser(description="HANGAR-3 F7 guvenlik deneyleri (11 replay, 12 kurcalama)")
     alt = ap.add_subparsers(dest="komut", required=True)
-    for ad in ("replay", "oynat"):
+    for ad in ("replay", "oynat", "olcum"):
         p = alt.add_parser(ad)
         p.add_argument("--ip", default="192.168.10.2")
         p.add_argument("--port", type=int, default=502)
         if ad == "replay":
             p.add_argument("--depo", type=int, choices=(0, 1, 2), default=0, help="MODE_SET'in deposu")
             p.add_argument("--kaydet", help="yakalanan istegi bu JSON dosyasina yaz (oynat icin)")
-        else:
+        elif ad == "oynat":
             p.add_argument("dosya", help="replay --kaydet ile yazilan dosya")
     p = alt.add_parser("kurcala")
     p.add_argument("--sim", action="store_true", help="modbus_sim'i betik baslatir (telemetri -> --dinle)")
@@ -338,7 +353,7 @@ def main():
     p.add_argument("--sure", type=float, default=0, help="saniye (0: Ctrl+C'ye kadar)")
     arg = ap.parse_args()
     try:
-        return {"replay": replay, "oynat": oynat, "kurcala": kurcala}[arg.komut](arg)
+        return {"replay": replay, "oynat": oynat, "kurcala": kurcala, "olcum": olcum}[arg.komut](arg)
     except (OSError, ValueError, ModbusHatasi, hg.GuvenliHata) as h:
         print(f"Hata: {type(h).__name__}: {h}")
         return 1

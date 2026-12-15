@@ -19,6 +19,19 @@
  * Bellek: PSA cekirdeginin calloc'u kripto_calloc'a baglidir ve hic bellek
  * vermez (dokuman: scheduler'dan sonra malloc yok); her deneme
  * g_kripto.calloc_red'de sayilir, sifir kalmalidir.
+ *
+ * Arka uc (madde 3-4): kripto_baslat ilk cagrida, zamanlayicidan once,
+ *   1. CRYP birimini hazirlar ve kripto_oz_test'i donanimda kosar (NIST
+ *      GCM test durumlari 2 ve 4, posta kutusu ve telemetri bicimindeki
+ *      iki vektor; her biri sifreleme, cozme ve bozuk etiket). Gecerse ve
+ *      HNG_KRIPTO_CRYP != 0 ise seal / open CRYP'e gecer; gecmezse yazilimda
+ *      kalinir (dokuman: test vektorleri gecmeden degistirme).
+ *   2. Dongu sayaci varsa iki arka ucun suresini uc is icin olcer
+ *      (kripto_olcum_t): onbellek her denemeden once bosaltilarak en kotu
+ *      (soguk) ve onbellek sicakken en iyi. Zamanlayicidan once kesmesiz
+ *      kosar: olculen C'dir, R degil.
+ * Oz test ve olcum kendi test anahtarlarini yazar ve sonunda siler; oturum
+ * anahtari (oturum.c) bunlardan sonra yazilir.
  */
 #ifndef KRIPTO_H
 #define KRIPTO_H
@@ -44,6 +57,52 @@ typedef enum
     KRIPTO_YAZILIM = 0,     /* TF-PSA-Crypto                     */
     KRIPTO_DONANIM = 1      /* H753 CRYP (kripto_cryp.c, F7 sonu) */
 } kripto_arka_uc_t;
+
+#define KRIPTO_ARKA_UC_SAYISI   2U
+
+typedef enum
+{
+    KRIPTO_CRYP_YOK        = 0,     /* birim yok (PC, simulator)              */
+    KRIPTO_CRYP_ETKIN      = 1,     /* oz test gecti, seal / open CRYP'te     */
+    KRIPTO_CRYP_TEST_KALDI = 2,     /* oz test kaldi: yazilim arka ucu        */
+    KRIPTO_CRYP_KAPALI     = 3      /* oz test gecti, HNG_KRIPTO_CRYP 0       */
+} kripto_cryp_durum_t;
+
+/* Acilis olcumunun isleri (dokuman: en uzun yolu zorlayan girdiler) */
+#define KRIPTO_IS_POSTA_COZ     0U  /* 118 bayt cozme, AAD 15 (en uzun istek)    */
+#define KRIPTO_IS_POSTA_SIFRELE 1U  /* 3 bayt sifreleme, AAD 15 (MODE_SET yaniti) */
+#define KRIPTO_IS_TLM_GMAC      2U  /* 446 baytlik 16 robotluk cerceve: AAD 430  */
+#define KRIPTO_OLCUM_IS         3U
+#define KRIPTO_OLCUM_TEKRAR     16U /* her is, arka uc ve onbellek durumu icin  */
+#define KRIPTO_OZ_TEST_YOK      0xFFFFU
+
+typedef struct
+{
+    uint32_t soguk_max;     /* onbellek bosaltilarak, en kotu (dongu)  */
+    uint32_t sicak_min;     /* onbellek sicak, en iyi (dongu)          */
+} kripto_sure_t;
+
+typedef struct
+{
+    uint16_t cryp_durum;    /* kripto_cryp_durum_t                              */
+    uint16_t oz_test;       /* donanim oz testi: 0 gecti, k: k. denetim kaldi    */
+    uint16_t revizyon;      /* DBGMCU REV_ID (0x2003 rev V)                      */
+    uint16_t tekrar;        /* KRIPTO_OLCUM_TEKRAR; 0: olcum yapilmadi           */
+    uint16_t mhz;           /* dongu sayacinin frekansi                          */
+    kripto_sure_t sure[KRIPTO_OLCUM_IS][KRIPTO_ARKA_UC_SAYISI];
+} kripto_olcum_t;
+
+/* Register blogu (regmap.h REG_IN_KRIPTO_OLCUM), 32 bit ust kelime once.
+ * Sure kaydi i (is) ve a (arka uc) icin KO_SURE + 4 * (2i + a):
+ * soguk_max (2 kelime), sicak_min (2 kelime). Yazilim arka ucu 0. */
+#define KRIPTO_OLCUM_BOYU       32U
+#define KO_CRYP_DURUM           0U
+#define KO_OZ_TEST              1U
+#define KO_REVIZYON             2U
+#define KO_TEKRAR               3U
+#define KO_MHZ                  4U
+                                    /* 5-7 yedek */
+#define KO_SURE                 8U  /* 8-31 */
 
 typedef struct
 {
@@ -91,7 +150,16 @@ kripto_sonuc_t kripto_hkdf(const uint8_t *ikm, uint32_t ikm_n,
 /* Iki tamponu sabit surede karsilastirir: esitse 1. */
 uint32_t kripto_esit(const uint8_t *a, const uint8_t *b, uint32_t n);
 
-/* Etkin arka uc (F7 sonu: CRYP; olcum icin degistirilebilir). */
+/* Etkin arka uc: oz test gecerse KRIPTO_DONANIM. */
 kripto_arka_uc_t kripto_arka_uc(void);
+
+/* Oz test vektorlerini secilen arka ucta kosar: 0 hepsi gecti, k > 0 ilk
+ * kalan denetim (vektor v icin 3v+1 sifreleme, 3v+2 cozme, 3v+3 bozuk
+ * etiket). Yuklu anahtari siler: yalnizca oturumdan once ya da testte. */
+uint32_t kripto_oz_test(kripto_arka_uc_t arka_uc);
+
+/* Acilis olcumu ve oz test sonucu (kripto_baslat doldurur). */
+const kripto_olcum_t *kripto_olcum(void);
+void kripto_olcum_kodla(uint16_t r[KRIPTO_OLCUM_BOYU]);
 
 #endif /* KRIPTO_H */

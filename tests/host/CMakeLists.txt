@@ -90,8 +90,9 @@ target_compile_options(tfpsa PRIVATE ${HNG_EK_DERLEME})
 #           fault_kayit, log_kayit, wdg      (F5; fault.c, logger.c, wdg_mgr.c,
 #           enjeksiyon.c firmware'e ozgu)
 #   safety/ modlar                           (F5; safety.c firmware'e ozgu)
-#   sec/    kripto                           (F7; kripto_entropi.c firmware'e ozgu,
-#           PC'de kripto_host.c)
+#   sec/    kripto                           (F7; kripto_rng.c firmware'e ozgu,
+#           PC'de kripto_host.c; kripto_cryp.c (CRYP, DWT) firmware'e
+#           ozgu, PC'de kripto_cryp_host.c)
 # Firmware'e ozgu kilit ve otobus yerine PC uygulamalari baglanir:
 #   kilit_host.c (kilit.h), bus_host.c (bus_router.h: bus_gonder),
 #   log_host.c (log_kayit.h: log_olay)
@@ -122,6 +123,7 @@ add_library(hng_app STATIC
     ${HNG_APP_DIR}/sec/kripto.c
     ${HNG_APP_DIR}/sec/oturum.c
     ${HNG_APP_DIR}/sec/posta_kutusu.c
+    kripto_cryp_host.c
     kilit_host.c
     log_host.c
     bus_host.c

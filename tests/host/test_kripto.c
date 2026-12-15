@@ -318,6 +318,50 @@ static void test_esit_sabit_sure(void)
     TEST_ASSERT_EQUAL(KRIPTO_YAZILIM, kripto_arka_uc());
 }
 
+/* Acilis oz testinin vektorleri (kartta CRYP'i acan denetim) yazilim arka
+ * ucuyla gecmeli: vektorlerin kendisi boylece host'ta dogrulanir. PC'de
+ * CRYP yok; donanim oz testi 1 doner ve arka uc yazilimda kalir. Oz test
+ * arayuz sayaclarini artirmaz. */
+static void test_oz_test(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kripto_oz_test(KRIPTO_YAZILIM));
+    TEST_ASSERT_EQUAL_UINT32(1U, kripto_oz_test(KRIPTO_DONANIM));
+    TEST_ASSERT_EQUAL(KRIPTO_YAZILIM, kripto_arka_uc());
+    TEST_ASSERT_EQUAL_UINT32(0U, g_kripto.seal);
+    TEST_ASSERT_EQUAL_UINT32(0U, g_kripto.open);
+    TEST_ASSERT_EQUAL_UINT32(0U, g_kripto.etiket_hatasi);
+    TEST_ASSERT_EQUAL_UINT32(0U, g_kripto.hata);
+}
+
+/* Oz test anahtari siler: sonraki seal anahtar yok hatasi verir. */
+static void test_oz_test_anahtari_siler(void)
+{
+    static const uint8_t anahtar[KRIPTO_ANAHTAR_BOYU] = { 0 };
+    static const uint8_t nonce[KRIPTO_NONCE_BOYU] = { 0 };
+    uint8_t etiket[KRIPTO_ETIKET_BOYU];
+
+    TEST_ASSERT_EQUAL(KRIPTO_TAMAM, kripto_anahtar_yaz(anahtar));
+    TEST_ASSERT_EQUAL_UINT32(0U, kripto_oz_test(KRIPTO_YAZILIM));
+    TEST_ASSERT_EQUAL(KRIPTO_HATA, crypto_gcm_seal(nonce, NULL, 0U, NULL, 0U, NULL, etiket));
+}
+
+/* PC'de olcum blogu: CRYP yok, oz test denenmedi, olcum yok. */
+static void test_olcum_blogu(void)
+{
+    uint16_t r[KRIPTO_OLCUM_BOYU];
+    uint32_t i;
+
+    kripto_olcum_kodla(r);
+    TEST_ASSERT_EQUAL_UINT16(KRIPTO_CRYP_YOK, r[KO_CRYP_DURUM]);
+    TEST_ASSERT_EQUAL_UINT16(KRIPTO_OZ_TEST_YOK, r[KO_OZ_TEST]);
+    TEST_ASSERT_EQUAL_UINT16(0U, r[KO_TEKRAR]);
+    for (i = KO_SURE; i < KRIPTO_OLCUM_BOYU; i++)
+    {
+        TEST_ASSERT_EQUAL_UINT16(0U, r[i]);
+    }
+    TEST_ASSERT_EQUAL_UINT32(KRIPTO_OLCUM_BOYU, KO_SURE + (4U * 2U * KRIPTO_OLCUM_IS));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -329,5 +373,8 @@ int main(void)
     RUN_TEST(test_anahtar_degisimi);
     RUN_TEST(test_hkdf_rfc5869);
     RUN_TEST(test_esit_sabit_sure);
+    RUN_TEST(test_oz_test);
+    RUN_TEST(test_oz_test_anahtari_siler);
+    RUN_TEST(test_olcum_blogu);
     return UNITY_END();
 }

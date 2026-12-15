@@ -39,6 +39,13 @@ HR_SECURE_REQ, IN_SECURE_RESP, IN_SECURE_STAT = 1000, 2000, 2080
 SECURE_RESP_BOYU, SECURE_STAT_BOYU = 72, 16
 GS_SON_SAYAC, GS_KABUL, GS_ETIKET, GS_REPLAY, GS_BICIM = 0, 2, 4, 6, 8
 GS_SON_SONUC, GS_SON_TIP, GS_TLM_SAYAC, GS_ARKA_UC = 9, 10, 11, 13
+# Kripto arka ucu ve acilis olcumu (kripto.h KO_*): IN 2096-2127
+IN_KRIPTO_OLCUM, KRIPTO_OLCUM_BOYU = 2096, 32
+KO_CRYP_DURUM, KO_OZ_TEST, KO_REVIZYON, KO_TEKRAR, KO_MHZ, KO_SURE = 0, 1, 2, 3, 4, 8
+CRYP_DURUM = {0: "YOK", 1: "ETKIN", 2: "TEST_KALDI", 3: "KAPALI"}
+CRYP_YOK, CRYP_ETKIN, CRYP_TEST_KALDI, CRYP_KAPALI = 0, 1, 2, 3
+OLCUM_ISLERI = ("posta cozme 118 B", "posta sifreleme 3 B", "telemetri GMAC 446 B")
+ARKA_UCLAR = ("yazilim", "CRYP")
 
 VER = 0x01
 YON_ISTEK, YON_YANIT, YON_TELEMETRI = 0x01, 0x02, 0x03
@@ -103,6 +110,36 @@ def tlm_dogrula(anahtar, sid, cerceve, sayac):
         return True
     except InvalidTag:
         return False
+
+
+def kripto_olcum(m):
+    """IN 2096-2127: CRYP oz testi ve iki arka ucun is basina dongu sureleri.
+    sure[(is, arka_uc)] = (soguk_max, sicak_min) dongu; arka uc 0 yazilim."""
+    r = m.input_oku(IN_KRIPTO_OLCUM, KRIPTO_OLCUM_BOYU)
+    u = lambda i: (r[i] << 16) | r[i + 1]  # noqa: E731
+    sure = {}
+    for i in range(len(OLCUM_ISLERI)):
+        for a in range(len(ARKA_UCLAR)):
+            b = KO_SURE + 4 * (2 * i + a)
+            sure[(i, a)] = (u(b), u(b + 2))
+    return {"durum": r[KO_CRYP_DURUM], "oz_test": r[KO_OZ_TEST], "revizyon": r[KO_REVIZYON],
+            "tekrar": r[KO_TEKRAR], "mhz": r[KO_MHZ], "sure": sure}
+
+
+def olcum_tablosu(o):
+    """kripto_olcum() sonucunu rapor satirlarina cevirir (mikrosaniye)."""
+    mhz = o["mhz"] or 1
+    satirlar = [f"CRYP {CRYP_DURUM.get(o['durum'], o['durum'])}, oz test "
+                f"{'gecti' if o['oz_test'] == 0 else ('denenmedi' if o['oz_test'] == 0xFFFF else 'kaldi: denetim %d' % o['oz_test'])}, "
+                f"REV_ID {o['revizyon']:#06x}, {o['tekrar']} tekrar, {o['mhz']} MHz",
+                f"{'is':22s} {'yazilim soguk':>14s} {'sicak':>9s} {'CRYP soguk':>12s} {'sicak':>9s} {'hizlanma':>9s}"]
+    for i, ad in enumerate(OLCUM_ISLERI):
+        ys, yc = o["sure"][(i, 0)]
+        ds, dc = o["sure"][(i, 1)]
+        oran = f"{ys / ds:8.1f}x" if ds else "-"
+        satirlar.append(f"{ad:22s} {ys / mhz:11.1f} us {yc / mhz:6.1f} us {ds / mhz:9.1f} us "
+                        f"{dc / mhz:6.1f} us {oran:>9s}")
+    return satirlar
 
 
 def paketle(cerceve):

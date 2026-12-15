@@ -2590,6 +2590,12 @@
                 <name>$PROJ_DIR$\..\App\sec\kripto.h</name>
             </file>
             <file>
+                <name>$PROJ_DIR$\..\App\sec\kripto_cryp.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\kripto_cryp.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\..\App\sec\kripto_rng.c</name>
             </file>
             <file>
