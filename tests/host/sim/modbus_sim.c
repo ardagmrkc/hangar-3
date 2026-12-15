@@ -939,7 +939,8 @@ int main(int argc, char **argv)
         kripto_olcum_kodla(goruntu.kripto_olcum);   /* PC: CRYP yok, olcum yok */
         goruntu.guvenli_oturum_hazir = posta.oturum.hazir;
 #if defined(HNG_ORNEK_ANAHTAR)
-        printf("modbus_sim: UYARI: secrets.h yok, herkese acik ornek anahtar kullaniliyor\n");
+        /* stderr: stdout'un ilk satiri "hazir" satiridir (testler onu bekler) */
+        fprintf(stderr, "modbus_sim: UYARI: secrets.h yok, herkese acik ornek anahtar kullaniliyor\n");
 #endif
     }
     goruntu.surum_ozeti = 0x51A10000U;

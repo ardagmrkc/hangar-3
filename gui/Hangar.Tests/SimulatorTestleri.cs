@@ -60,14 +60,27 @@ internal sealed class SimSureci : IDisposable
             },
         };
         p.Start();
-        Task<string?> satir = p.StandardOutput.ReadLineAsync();
-        if (!satir.Wait(TimeSpan.FromSeconds(5)) || (satir.Result?.Contains("hazir", StringComparison.Ordinal) != true))
+        // "hazir" satiri gelene kadar okunur (oncesinde baska satir olabilir)
+        DateTime son = DateTime.UtcNow.AddSeconds(5);
+        string? okunan = null;
+        while (DateTime.UtcNow < son)
         {
-            p.Kill();
-            p.Dispose();
-            Assert.Fail($"modbus_sim baslamadi: {(satir.IsCompleted ? satir.Result : "zaman asimi")}");
+            Task<string?> satir = p.StandardOutput.ReadLineAsync();
+            TimeSpan kalan = son - DateTime.UtcNow;
+            if ((kalan <= TimeSpan.Zero) || !satir.Wait(kalan) || (satir.Result is null))
+            {
+                break;
+            }
+            okunan = satir.Result;
+            if (okunan.Contains("hazir", StringComparison.Ordinal))
+            {
+                return new SimSureci(p, port);
+            }
         }
-        return new SimSureci(p, port);
+        p.Kill();
+        p.Dispose();
+        Assert.Fail($"modbus_sim baslamadi: {okunan ?? "zaman asimi"}");
+        return null!;
     }
 
     public void Dispose()
