@@ -18,12 +18,12 @@
 
 #include <stdint.h>
 
-#define RSR_BORRSTF         (1UL << 21)
-#define RSR_PINRSTF         (1UL << 22)
-#define RSR_PORRSTF         (1UL << 23)
-#define RSR_SFTRSTF         (1UL << 24)
-#define RSR_IWDG1RSTF       (1UL << 26)
-#define RSR_WWDG1RSTF       (1UL << 28)
+#define RSR_BORRSTF         (1U << 21)
+#define RSR_PINRSTF         (1U << 22)
+#define RSR_PORRSTF         (1U << 23)
+#define RSR_SFTRSTF         (1U << 24)
+#define RSR_IWDG1RSTF       (1U << 26)
+#define RSR_WWDG1RSTF       (1U << 28)
 
 /* HNG_RESET_* degerlerinden birini dondurur. */
 uint16_t reset_nedeni_coz(uint32_t rsr);

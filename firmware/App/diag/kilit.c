@@ -110,7 +110,7 @@ uint32_t kilit_al(kilit_id_t id)
         }
         else if (xSemaphoreTake(mutexler[k], pdMS_TO_TICKS(KILIT_BEKLEME_MS)) == pdPASS)
         {
-            tutulan_yaz(tutulan | (1UL << k));
+            tutulan_yaz(tutulan | (1U << k));
             g_kilit.alinan[k]++;
             alindi = 1U;
         }
@@ -142,9 +142,9 @@ void kilit_birak(kilit_id_t id)
     {
         uint32_t const tutulan = tutulan_oku();
 
-        if ((tutulan & (1UL << k)) != 0U)
+        if ((tutulan & (1U << k)) != 0U)
         {
-            tutulan_yaz(tutulan & ~(1UL << k));
+            tutulan_yaz(tutulan & ~(1U << k));
             (void)xSemaphoreGive(mutexler[k]);
         }
     }

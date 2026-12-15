@@ -80,7 +80,7 @@ uint32_t wdg_tara(uint32_t simdi_ms)
         }
         else if ((simdi_ms - s->last_change_ms) > (uint32_t)s->timeout_ms)
         {
-            takilan |= (1UL << i);
+            takilan |= (1U << i);
         }
         else
         {
@@ -103,7 +103,7 @@ uint32_t wdg_takilan_maske(uint32_t simdi_ms)
         if ((alive != 0U) && (alive == s->last_alive) &&
             ((simdi_ms - s->last_change_ms) > (uint32_t)s->timeout_ms))
         {
-            takilan |= (1UL << i);
+            takilan |= (1U << i);
         }
     }
     return takilan;

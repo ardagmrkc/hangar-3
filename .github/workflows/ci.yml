@@ -82,21 +82,29 @@ jobs:
       # FreeRTOS / Plus-TCP'ye bagli dosyalar (basliklari burada yok; IAR'a
       # ozgu __no_init ... @ ".axi_sram" yerlesimi de var) disarida birakilir,
       # onlari IAR derlemesi denetler: modbus_srv, filo, robot_gorevi,
-      # bus_router, net_tx, sys_olaylar, F4: dispatcher_gorevi, kilit. Saf C
-      # moduller (kinematik, yol, davranis, telemetri, bus; F4: harita,
-      # rezervasyon, dispatcher, envanter, is_tablosu, siparis_agaci) burada
-      # denetlenir.
+      # bus_router, net_tx, sys_olaylar, F4: dispatcher_gorevi, kilit; F5:
+      # enjeksiyon, fault, logger, monitor, wdg_mgr, zaman, safety (CMSIS,
+      # FreeRTOS, IAR yerlesimi); F7: kripto_cryp, kripto_rng (CRYP, RNG,
+      # DWT register'lari). Saf C moduller (kinematik, yol, davranis,
+      # telemetri, bus; F4: harita, rezervasyon, dispatcher, envanter,
+      # is_tablosu, siparis_agaci; F5: fault_kayit, log_kayit, wdg, modlar;
+      # F7: kripto, oturum, posta_kutusu) burada denetlenir.
       - name: cppcheck (engelleyici)
         run: |
           cppcheck --version
           cppcheck --std=c11 --enable=warning,portability --error-exitcode=1 \
                    --inline-suppr --suppress=missingIncludeSystem \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
-                   -I firmware/App/safety -I firmware/App/dispatch \
+                   -I firmware/App/safety -I firmware/App/dispatch -I firmware/App/sec \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
                    -i firmware/App/fleet/robot_gorevi.c -i firmware/App/net/bus_router.c \
                    -i firmware/App/net/net_tx.c -i firmware/App/safety/sys_olaylar.c \
                    -i firmware/App/dispatch/dispatcher_gorevi.c -i firmware/App/diag/kilit.c \
+                   -i firmware/App/diag/enjeksiyon.c -i firmware/App/diag/fault.c \
+                   -i firmware/App/diag/logger.c -i firmware/App/diag/monitor.c \
+                   -i firmware/App/diag/wdg_mgr.c -i firmware/App/diag/zaman.c \
+                   -i firmware/App/safety/safety.c -i firmware/App/sec/kripto_cryp.c \
+                   -i firmware/App/sec/kripto_rng.c \
                    firmware/App
 
       # MISRA C:2012 eklentisi su an yalnizca rapor uretir. Sapmalar
@@ -108,11 +116,16 @@ jobs:
           cppcheck --std=c11 --enable=style,performance --addon=misra \
                    --inline-suppr --suppress=missingIncludeSystem \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
-                   -I firmware/App/safety -I firmware/App/dispatch \
+                   -I firmware/App/safety -I firmware/App/dispatch -I firmware/App/sec \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
                    -i firmware/App/fleet/robot_gorevi.c -i firmware/App/net/bus_router.c \
                    -i firmware/App/net/net_tx.c -i firmware/App/safety/sys_olaylar.c \
                    -i firmware/App/dispatch/dispatcher_gorevi.c -i firmware/App/diag/kilit.c \
+                   -i firmware/App/diag/enjeksiyon.c -i firmware/App/diag/fault.c \
+                   -i firmware/App/diag/logger.c -i firmware/App/diag/monitor.c \
+                   -i firmware/App/diag/wdg_mgr.c -i firmware/App/diag/zaman.c \
+                   -i firmware/App/safety/safety.c -i firmware/App/sec/kripto_cryp.c \
+                   -i firmware/App/sec/kripto_rng.c \
                    firmware/App 2> build/rapor/cppcheck-misra.txt || true
           echo "Bulgu sayisi: $(grep -c '\]$' build/rapor/cppcheck-misra.txt || true)"
           cat build/rapor/cppcheck-misra.txt
@@ -131,8 +144,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # F7: betikler posta kutusu ve telemetri GMAC icin AES-GCM / HKDF ister
+      # (tools/hangar_guvenli.py). Ubuntu 24.04'te sistem pip'i paket kurmaz
+      # (PEP 668); dagitimin paketi kullanilir. secrets.h olmadigindan
+      # simulator ve betikler herkese acik ornek anahtari kullanir.
       - name: Araclari kur
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build python3-cryptography
 
       - uses: actions/setup-dotnet@v6
         with:

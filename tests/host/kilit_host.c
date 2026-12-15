@@ -48,7 +48,7 @@ uint32_t kilit_al(kilit_id_t id)
         }
         else
         {
-            tutulan |= (1UL << k);
+            tutulan |= (1U << k);
             g_kilit.alinan[k]++;
             alindi = 1U;
         }
@@ -62,7 +62,7 @@ void kilit_birak(kilit_id_t id)
 
     if ((k >= 1U) && (k < KILIT_SAYISI))
     {
-        tutulan &= ~(1UL << k);
+        tutulan &= ~(1U << k);
     }
 }
 

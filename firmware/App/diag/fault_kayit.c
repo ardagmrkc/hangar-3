@@ -5,7 +5,7 @@
 
 #include <string.h>
 
-#define CRC32_POLINOM       0xEDB88320UL
+#define CRC32_POLINOM       0xEDB88320U
 
 uint32_t crc32_hesapla(const void *veri, size_t boy)
 {

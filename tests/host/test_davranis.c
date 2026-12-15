@@ -164,7 +164,7 @@ static void adim(uint32_t izin)
         {
             oz.z_en_cok[k] = r->pos.z_mm;
         }
-        oz.durum[k] |= 1UL << r->state;
+        oz.durum[k] |= 1U << r->state;
     }
 }
 
@@ -182,7 +182,7 @@ static void surdur(uint32_t sure_ms, uint32_t siparisli)
     }
 }
 
-#define GORULDU(k, d)   ((oz.durum[(k)] & (1UL << (d))) != 0U)
+#define GORULDU(k, d)   ((oz.durum[(k)] & (1U << (d))) != 0U)
 
 static void test_siparisli_dunyada_fiziksel_sinirlar(void)
 {

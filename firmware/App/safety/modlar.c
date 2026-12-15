@@ -64,7 +64,7 @@ uint32_t mod_bitleri(const uint8_t depo_modu[HNG_DEPO_SAYISI])
 
         if ((m > HNG_MOD_NORMAL) && (m < MOD_SAYISI))
         {
-            bitler |= 1UL << (MOD_BIT_ILK + (3U * d) + ((uint32_t)m - 1U));
+            bitler |= 1U << (MOD_BIT_ILK + (3U * d) + ((uint32_t)m - 1U));
         }
     }
     return bitler;
