@@ -269,8 +269,12 @@ Her push ve pull request'te Ubuntu 24.04 üzerinde beş iş:
 - `secrets.h` `.gitignore`'da (F7'nin PSK'sı; bkz. [Anahtar yönetimi](#f7-anahtar-yönetimi-dürüst-sınırlar)).
   Dokümana göre depo herkese açık olacağından her commit'ten önce gitleaks gibi bir tarama
   çalıştırılmalı; bu bilgisayarda gitleaks kurulu değil.
-- F7'den beri Python betikleri `cryptography` paketini ister (`hangar_guvenli.py`); CI'da da
-  kurulmalı. **Bilinen:** CI şu an kırmızı (GCC 13 ile derleme); ikisi birlikte ele alınacak.
+- F7'den beri Python betikleri `cryptography` paketini ister (`hangar_guvenli.py`); CI bunu Ubuntu'nun
+  `python3-cryptography` paketiyle kurar. CI'da `secrets.h` yoktur: simülatör ve betikler herkese açık
+  örnek anahtarla çalışır.
+- Linux x86-64'te `unsigned long` 64 bittir (Windows'ta ve ARM'da 32): `uint32_t`'ye giden maske ve
+  sabitlerde `1UL` değil `1U` kullanılır, yoksa CI'daki `-Wconversion` hata verir (F4–F7 arasında CI bu
+  yüzden kırmızıydı; 15.12.2026'da düzeltildi, beş iş de yeşil).
 
 ## F2: Modbus TCP sunucusu ve GUI v0
 
