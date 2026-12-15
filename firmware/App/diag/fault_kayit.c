@@ -53,13 +53,19 @@ void fault_gorev_adi_yaz(fault_record_t *f, const char *ad)
 {
     if (f != NULL)
     {
-        const char *const kaynak = (ad != NULL) ? ad : "?";
         uint32_t i;
 
         (void)memset(f->task, 0, sizeof(f->task));
-        for (i = 0U; (i < (FAULT_GOREV_ADI - 1U)) && (kaynak[i] != '\0'); i++)
+        if (ad == NULL)
         {
-            f->task[i] = kaynak[i];
+            f->task[0] = '?';       /* ad bilinmiyor */
+        }
+        else
+        {
+            for (i = 0U; (i < (FAULT_GOREV_ADI - 1U)) && (ad[i] != '\0'); i++)
+            {
+                f->task[i] = ad[i];
+            }
         }
     }
 }
