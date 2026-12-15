@@ -140,6 +140,25 @@ public sealed record GuvenlikOzeti(
     bool EnjeksiyonAcik,
     IReadOnlyList<Yetenek> CapsOverride);
 
+/// <summary>F7 kripto arka ucu (input 2093).</summary>
+public enum KriptoArkaUcu : ushort
+{
+    Yazilim = 0,    // TF-PSA-Crypto
+    Donanim = 1,    // H753 CRYP
+}
+
+/// <summary>F7 guvenlik sayaclari (input 2080-2095, posta_kutusu.c posta_kodla).</summary>
+public sealed record PostaOzeti(
+    uint SonSayac,
+    uint Kabul,
+    uint EtiketHatasi,
+    uint Replay,
+    ushort Bicim,
+    PostaSonucu SonSonuc,
+    MesajTipi SonTip,
+    uint TelemetriSayaci,
+    KriptoArkaUcu ArkaUc);
+
 /// <summary>F6 ariza devri blogu (input 1600-1631).</summary>
 public sealed record DevirOzeti(
     ushort RobotAriza,
@@ -236,6 +255,25 @@ public static class TaniCozucu
             LogCerceve: r[Icd.GvLogCerceve],
             EnjeksiyonAcik: r[Icd.GvEnjeksiyon] != 0,
             CapsOverride: caps);
+    }
+
+    public static PostaOzeti? Posta(IReadOnlyList<ushort>? r)
+    {
+        if ((r is null) || (r.Count < Icd.InSecureStatBoyu))
+        {
+            return null;
+        }
+        uint U(int i) => Cozucu.U32(r[i], r[i + 1]);
+        return new PostaOzeti(
+            SonSayac: U(Icd.GsSonSayac),
+            Kabul: U(Icd.GsKabul),
+            EtiketHatasi: U(Icd.GsEtiketHatasi),
+            Replay: U(Icd.GsReplay),
+            Bicim: r[Icd.GsBicim],
+            SonSonuc: (PostaSonucu)r[Icd.GsSonSonuc],
+            SonTip: (MesajTipi)r[Icd.GsSonTip],
+            TelemetriSayaci: U(Icd.GsTlmSayac),
+            ArkaUc: (KriptoArkaUcu)r[Icd.GsArkaUc]);
     }
 
     public static DevirOzeti? Devir(IReadOnlyList<ushort>? r)

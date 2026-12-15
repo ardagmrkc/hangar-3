@@ -226,6 +226,32 @@ public class TaniTestleri
     }
 
     [Test]
+    public void F7_guvenlik_sayaclari_cozulur()
+    {
+        // posta_kutusu.c posta_kodla: u32'ler yuksek word once
+        ushort[] r = new ushort[Icd.InSecureStatBoyu];
+        r[Icd.GsSonSayac + 1] = 20;
+        r[Icd.GsKabul] = 1;
+        r[Icd.GsKabul + 1] = 2;
+        r[Icd.GsEtiketHatasi + 1] = 4;
+        r[Icd.GsReplay + 1] = 2;
+        r[Icd.GsBicim] = 3;
+        r[Icd.GsSonSonuc] = (ushort)PostaSonucu.Deger;
+        r[Icd.GsSonTip] = (ushort)MesajTipi.ModeSet;
+        r[Icd.GsTlmSayac] = 0x0002;
+        r[Icd.GsTlmSayac + 1] = 0x0010;
+        r[Icd.GsArkaUc] = 1;
+
+        PostaOzeti p = TaniCozucu.Posta(r)!;
+        Assert.That((p.SonSayac, p.Kabul, p.EtiketHatasi, p.Replay, p.Bicim), Is.EqualTo((20u, 0x10002u, 4u, 2u, (ushort)3)));
+        Assert.That((p.SonSonuc, p.SonTip), Is.EqualTo((PostaSonucu.Deger, MesajTipi.ModeSet)));
+        Assert.That(p.TelemetriSayaci, Is.EqualTo(0x00020010u));
+        Assert.That(p.ArkaUc, Is.EqualTo(KriptoArkaUcu.Donanim));
+        Assert.That(TaniCozucu.Posta(null), Is.Null);
+        Assert.That(TaniCozucu.Posta(new ushort[15]), Is.Null);
+    }
+
+    [Test]
     public void IAR_Debug_ELF_inde_build_hash_build_info_h_ile_ayni()
     {
         string kok = DepoKoku.Bul();

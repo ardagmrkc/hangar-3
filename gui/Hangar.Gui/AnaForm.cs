@@ -152,6 +152,7 @@ internal sealed partial class AnaForm : Form
         sekmeler.TabPages.Add(GuvenlikSekmesi());
         sekmeler.TabPages.Add(FaultSekmesi());
         sekmeler.TabPages.Add(DevirSekmesi());
+        sekmeler.TabPages.Add(GuvenlikF7Sekmesi());
         sekmeler.TabPages.Add(LogSekmesi());
         sekmeler.TabPages.Add(AyarSekmesi());
 
@@ -587,6 +588,7 @@ internal sealed partial class AnaForm : Form
         SiparisleriGoster(a);
         F5Goster(a);
         F6Goster(a);
+        F7Goster(a);
     }
 
     private void SistemiGoster(Anlik? a, string baglantiMetni)
