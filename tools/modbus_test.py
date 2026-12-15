@@ -41,7 +41,7 @@ import hangar_guvenli as hg
 FW_SURUMU = 0x0200
 IN_SISTEM_BOYU = 22
 IN_ROBOT_TABAN, ROBOT_BLOK = 100, 16
-IN_FAULT, IN_TIMING, IN_SECURE = 400, 500, 2000
+IN_FAULT, IN_TIMING, IN_SECURE = 400, 1700, 2000
 IN_DEVIR = 1600                     # F6 ariza devri blogu, 32 register
 IN_GUVENLIK = 440
 HR_SYS = 20                         # SYS_COMMAND, ARG1, ARG2
@@ -269,7 +269,7 @@ def robot_testi(m, r, robot_sayisi):
     r.denetle(f"filoda olmayan {16 - robot_sayisi} blok sifir", bos)
     depolar = {rb["depo"] for rb in robotlar[:robot_sayisi]}
     r.denetle("robotlar 3 depoya dagitilmis", depolar == {0, 1, 2}, f"({sorted(depolar)})")
-    print("FC04 fault kaydi 400-431, guvenlik 440-471; sonraki faz (500, 2000)")
+    print("FC04 fault kaydi 400-431, guvenlik 440-471; zamanlama tablosu 1700-1819 (F8), 2000")
     f = m.input_oku(IN_FAULT, 32)
     g = m.input_oku(IN_GUVENLIK, 32)
     gorev = bytes(b for v in f[20:28] for b in (v >> 8, v & 0xFF)).split(b"\0")[0]
@@ -277,7 +277,7 @@ def robot_testi(m, r, robot_sayisi):
           f"satir {u32(f, 18)}; LOG_DROPS {u32(g, GV_LOG_DROPS)}, CAPS_RED {g[GV_CAPS_RED]}")
     r.denetle("fault tipi 0-7 (0: kayit yok)", 0 <= f[0] <= 7, f"({f[0]})")
     r.denetle("fault yoksa blok 0", f[0] != 0 or not any(f))
-    r.denetle("500-559 okunabiliyor ve 0", all(v == 0 for v in m.input_oku(IN_TIMING, 60)))
+    r.denetle("1700-1819 (F8 zamanlama tablosu) tek istekte okunabiliyor", len(m.input_oku(IN_TIMING, 120)) == 120)
     r.denetle("2000-2071 (F7 yanit), 2080-2095 ve 2096-2127 okunabiliyor",
               len(m.input_oku(IN_SECURE, 72)) == 72 and len(m.input_oku(hg.IN_SECURE_STAT, 16)) == 16 and
               len(m.input_oku(hg.IN_KRIPTO_OLCUM, hg.KRIPTO_OLCUM_BOYU)) == hg.KRIPTO_OLCUM_BOYU)
@@ -398,6 +398,7 @@ def f4_testi(m, gv, r):
     r.hata_bekle("FC04 adres 648 (bosluk) -> 02", 2, lambda: m.input_oku(648, 1))
     r.hata_bekle("FC04 1199-1200 (urun|is siniri) -> 02", 2, lambda: m.input_oku(1199, 2))
     r.hata_bekle("FC04 adres 1585 -> 02", 2, lambda: m.input_oku(1585, 1))
+    r.hata_bekle("FC04 adres 500 (F8 oncesi zamanlama tablosu, bos) -> 02", 2, lambda: m.input_oku(500, 1))
     time.sleep(0.1)
     r.denetle("gecersiz komutlar Dispatcher'a gitmedi, ayarlar degismedi",
               m.input_oku(IN_DSP + DSP_KOMUT_SAYACI, 1)[0] == sayac
@@ -560,7 +561,8 @@ def f5_testi(m, gv, r):
     else:
         p = gv.sistem(hg.SYS_ROBOT_ARIZA, 0, 3)
         r.denetle("ROBOT_ARIZA (release) -> IZIN", p == hg.IZIN, f"({hg.SONUC.get(p, p)})")
-    r.denetle("SISTEM komut 7 -> TIP", gv.sistem(7) == hg.TIP)
+    r.denetle("SISTEM komut 7 (F8 ZAMANLAMA_SIFIRLA) -> TAMAM", gv.sistem(7) == hg.TAMAM)
+    r.denetle("SISTEM komut 8 -> TIP", gv.sistem(8) == hg.TIP)
     r.denetle("SISTEM komut MOD (kendi tipi var) -> TIP", gv.sistem(SYS_MOD, 0, 0) == hg.TIP)
 
 

@@ -85,15 +85,18 @@ jobs:
       # bus_router, net_tx, sys_olaylar, F4: dispatcher_gorevi, kilit; F5:
       # enjeksiyon, fault, logger, monitor, wdg_mgr, zaman, safety (CMSIS,
       # FreeRTOS, IAR yerlesimi); F7: kripto_cryp, kripto_rng (CRYP, RNG,
-      # DWT register'lari). Saf C moduller (kinematik, yol, davranis,
-      # telemetri, bus; F4: harita, rezervasyon, dispatcher, envanter,
+      # DWT register'lari); F8: wcet (DWT, FreeRTOS kancalari, onbellek).
+      # IAR'a ozgu dallar (__ICCARM__: @ yerlesimi, intrinsics) -U ile
+      # kapatilir; onlari IAR derlemesi denetler. Saf C moduller (kinematik,
+      # yol, davranis, telemetri, bus; F4: harita, rezervasyon, dispatcher, envanter,
       # is_tablosu, siparis_agaci; F5: fault_kayit, log_kayit, wdg, modlar;
-      # F7: kripto, oturum, posta_kutusu) burada denetlenir.
+      # F7: kripto, oturum, posta_kutusu; F8: wcet_cekirdek, plan_is,
+      # planlayici) burada denetlenir.
       - name: cppcheck (engelleyici)
         run: |
           cppcheck --version
           cppcheck --std=c11 --enable=warning,portability --error-exitcode=1 \
-                   --inline-suppr --suppress=missingIncludeSystem \
+                   --inline-suppr --suppress=missingIncludeSystem -U__ICCARM__ \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
                    -I firmware/App/safety -I firmware/App/dispatch -I firmware/App/sec \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
@@ -104,7 +107,7 @@ jobs:
                    -i firmware/App/diag/logger.c -i firmware/App/diag/monitor.c \
                    -i firmware/App/diag/wdg_mgr.c -i firmware/App/diag/zaman.c \
                    -i firmware/App/safety/safety.c -i firmware/App/sec/kripto_cryp.c \
-                   -i firmware/App/sec/kripto_rng.c \
+                   -i firmware/App/sec/kripto_rng.c -i firmware/App/diag/wcet.c \
                    firmware/App
 
       # MISRA C:2012 eklentisi su an yalnizca rapor uretir. Sapmalar
@@ -114,7 +117,7 @@ jobs:
         run: |
           mkdir -p build/rapor
           cppcheck --std=c11 --enable=style,performance --addon=misra \
-                   --inline-suppr --suppress=missingIncludeSystem \
+                   --inline-suppr --suppress=missingIncludeSystem -U__ICCARM__ \
                    -I firmware/App/proto -I firmware/App/fleet -I firmware/App/net -I firmware/App/diag \
                    -I firmware/App/safety -I firmware/App/dispatch -I firmware/App/sec \
                    -i firmware/App/net/modbus_srv.c -i firmware/App/fleet/filo.c \
@@ -125,7 +128,7 @@ jobs:
                    -i firmware/App/diag/logger.c -i firmware/App/diag/monitor.c \
                    -i firmware/App/diag/wdg_mgr.c -i firmware/App/diag/zaman.c \
                    -i firmware/App/safety/safety.c -i firmware/App/sec/kripto_cryp.c \
-                   -i firmware/App/sec/kripto_rng.c \
+                   -i firmware/App/sec/kripto_rng.c -i firmware/App/diag/wcet.c \
                    firmware/App 2> build/rapor/cppcheck-misra.txt || true
           echo "Bulgu sayisi: $(grep -c '\]$' build/rapor/cppcheck-misra.txt || true)"
           cat build/rapor/cppcheck-misra.txt
