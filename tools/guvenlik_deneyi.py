@@ -136,13 +136,15 @@ def sayac_farki(once, sonra):
     return {k: sonra[k] - once[k] for k in ("kabul", "etiket", "replay", "bicim")}
 
 
-def log_denetle(r, log, beklenen):
+def log_denetle(r, log, beklenen, ctr):
+    """SEC_* kaydinin argumani reddedilen istegin CTR'idir (posta_kutusu.c)."""
     if log is None:
         return
     olaylar = log.topla(1.5)
     for olay, sayac in olaylar:
-        print(f"    log: {OLAY_ADI[olay]} (toplam {sayac})")
-    r.denetle(f"log akisinda {OLAY_ADI[beklenen]}", any(o == beklenen for o, _ in olaylar),
+        print(f"    log: {OLAY_ADI[olay]} (istek CTR {sayac})")
+    r.denetle(f"log akisinda {OLAY_ADI[beklenen]}, CTR {ctr}",
+              any(o == beklenen and s == ctr for o, s in olaylar),
               "(LOG_STREAM_ENABLE ve LOG_LEVEL >= WARN olmali)")
 
 
@@ -186,7 +188,7 @@ def replay(arg):
         r.denetle("REPLAY sayaci +1 (IN 2086-2087)", f["replay"] == 1)
         r.denetle("kabul ve SON_SAYAC degismedi",
                   f["kabul"] == 0 and sonra["son_sayac"] == sayac)
-        log_denetle(r, log, EVT_SEC_REPLAY)
+        log_denetle(r, log, EVT_SEC_REPLAY, sayac)
 
         if arg.kaydet:
             with open(arg.kaydet, "w", encoding="utf-8") as d:
@@ -222,7 +224,7 @@ def oynat(arg):
         print(f"    sayaclar: kabul +{f['kabul']}, etiket +{f['etiket']}, replay +{f['replay']}")
         if gv.sid != eski:
             r.denetle("ETIKET sayaci +1: yeni oturum anahtariyla tutmaz", f["etiket"] == 1)
-            log_denetle(r, log, EVT_SEC_TAG_FAIL)
+            log_denetle(r, log, EVT_SEC_TAG_FAIL, k["sayac"])
         r.denetle("kabul edilmedi", f["kabul"] == 0)
     finally:
         if log:

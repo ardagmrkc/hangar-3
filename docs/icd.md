@@ -1,11 +1,12 @@
-# HANGAR-3 ICD — Modbus TCP register haritası (F2), UDP akışları (F3), siparişler (F4), fault / log / modlar (F5), arıza devri (F6)
+# HANGAR-3 ICD — Modbus TCP register haritası (F2), UDP akışları (F3), siparişler (F4), fault / log / modlar (F5), arıza devri (F6), güvenli posta kutusu ve GMAC (F7)
 
 Kaynak: sistem tasarım dokümanı, ICD bölümü (Modbus). Kod karşılıkları:
 `firmware/App/net/regmap.h` (adresler), `firmware/App/proto/hangar_types.h` (durum kodları, çerçeve
 tipleri), `firmware/App/net/telemetri.h` + `net_tx.h` (UDP), `firmware/App/net/bus.h` (F4 otobüs
 yükleri), `firmware/App/dispatch/*.h` (F4 iş / sipariş / ürün kodları), `firmware/App/diag/fault_kayit.h`,
-`log_kayit.h`, `enjeksiyon.h`, `firmware/App/safety/modlar.h` (F5), `gui/Hangar.Core/Icd.cs` +
-`Kodlar.cs` + `Harita.cs` + `Tani.cs` + `Log.cs` (GUI). İkisinin aynı olduğunu `gui/Hangar.Tests/IcdUyumTestleri.cs` her test çalışmasında C
+`log_kayit.h`, `enjeksiyon.h`, `firmware/App/safety/modlar.h` (F5), `firmware/App/sec/oturum.h`,
+`posta_kutusu.h`, `kripto.h` (F7), `gui/Hangar.Core/Icd.cs` + `Kodlar.cs` + `Harita.cs` + `Tani.cs` +
+`Log.cs` + `PostaKutusu.cs` + `TelemetriDogrulayici.cs` (GUI). İkisinin aynı olduğunu `gui/Hangar.Tests/IcdUyumTestleri.cs` her test çalışmasında C
 başlıklarını okuyarak denetler.
 
 Dokümanda yalnızca adı verilen kodların sayısal değerleri (robot tipi, durum, mod, reset nedeni…)
@@ -32,8 +33,8 @@ Desteklenen fonksiyonlar: **01, 02, 03, 04, 05, 06, 16**. Diğerleri (ör. 15, 4
 | Kod | Ad | Ne zaman |
 |---|---|---|
 | 01 | ILLEGAL FUNCTION | desteklenmeyen fonksiyon kodu |
-| 02 | ILLEGAL DATA ADDRESS | adres aralığı tanımlı bir bloğun dışına taşıyor (bloklar arası boşluk dahil) |
-| 03 | ILLEGAL DATA VALUE | adet 0 / sınır üstü, bayt sayısı tutarsız, değer aralık dışı, FC05 değeri 0xFF00/0x0000 değil, E-STOP'u Modbus'tan kaldırma denemesi |
+| 02 | ILLEGAL DATA ADDRESS | adres aralığı tanımlı bir bloğun dışına taşıyor (bloklar arası boşluk dahil; bitişik iki blok da tek istekte okunamaz). **F7:** komut register'larını (HR 2–3, 10–12, 20–22) düz Modbus'tan yazma |
+| 03 | ILLEGAL DATA VALUE | adet 0 / sınır üstü, bayt sayısı tutarsız, değer aralık dışı, FC05 değeri 0xFF00/0x0000 değil, E-STOP'u Modbus'tan kaldırma denemesi. **F7:** posta kutusu isteği biçimsiz, etiketi tutmuyor ya da tekrar (replay) |
 | 06 | SLAVE DEVICE BUSY | 100 istek/s sınırı aşıldı |
 | 0B | GATEWAY TARGET FAILED TO RESPOND | Unit ID ≠ 1 |
 
@@ -44,7 +45,7 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 
 | Adres | Ad | Anlam |
 |---|---|---|
-| 0 | `ESTOP_ENGAGE` | 1 yazmak E-STOP'u kurar (şifresiz, HNG-S-02). **0 yazmak E-STOP'u kaldırmaz**: kuruluyken 0 → exception 03. F2'de yalnızca kart resetiyle, F7'de kimliği doğrulanmış güvenli komutla kalkar |
+| 0 | `ESTOP_ENGAGE` | 1 yazmak E-STOP'u kurar (şifresiz, HNG-S-02). **0 yazmak E-STOP'u kaldırmaz**: kuruluyken 0 → exception 03. **F7:** yalnızca posta kutusundan, kimliği doğrulanmış `ESTOP` (7F) işlem 0 ile ya da kart resetiyle kalkar |
 | 1 | `TELEMETRY_ENABLE` | UDP 5001 telemetri akışı (F3). Açılışta **1**: kart PC dinlemese de yayınlar (dokümandaki deney 5, ICMP port unreachable) |
 | 2 | `LOG_STREAM_ENABLE` | **F5.** UDP 5003 log akışı (LOG_RECORD). Açılışta **1**. 0 iken kayıtlar yine kara kutuya yazılır, yalnızca ağa çıkmaz |
 | 3 | `AUTO_RESTOCK` | **F4.** Açılışta **1**: bir ürün çeşidinin siparişe verilebilir stoğu bitince GİRİŞ kapısına o çeşitten 2 ürün gelir (en az 2 s arayla, kapıda bir çeşitten en fazla 2). 0 iken stoğu olmayan sipariş hemen `STOK_YOK` ile biter |
@@ -55,7 +56,7 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 |---|---|---|
 | 0 | `ESTOP_ACTIVE` | `SYSTEM_STATE == ESTOP` |
 | 1 | `ANY_FAULT` | filodaki (ilk `ROBOT_COUNT`) herhangi bir robotun durumu FAULT |
-| 2 | `SECURE_SESSION_READY` | F7 (şimdilik 0) |
+| 2 | `SECURE_SESSION_READY` | **F7.** Oturum anahtarı türetildi (PSK + SESSION_ID). 0 iken posta kutusu her isteği reddeder (exception 03) |
 | 3 | `LAST_BOOT_WAS_FAULT` | **F5.** Açılışta `.noinit_dtcm`'de geçerli fault kaydı bulundu (tip 1–7). Kayıt 400–431'e kopyalanır |
 
 ## Input register'lar (FC04)
@@ -330,12 +331,14 @@ okunur. Kurallar: "Arıza devri (F6)".
 | 1615 | `EN_UZUN_SERVIS_DS` | talepten onarıma en uzun süre, 0,1 s |
 | 1616–1631 | `ROBOT_ARIZA_K` | robot *k*: üst bayt tespit (YOK 0, HEARTBEAT 1, RAPOR 2, KIRA 3), alt bayt arıza kodu |
 
-### Sonraki fazların blokları (okunabilir, hepsi 0)
+### Sonraki fazın bloğu (okunabilir, hepsi 0)
 
 | Adres | Ad | Faz |
 |---|---|---|
 | 500–559 | `TIMING_TABLE` | F8 |
-| 2000–2071 | `SECURE_RESP` | F7 |
+
+F7 blokları (2000–2071 yanıt, 2080–2095 sayaçlar, 2096–2127 kripto ölçümü):
+[Güvenli posta kutusu (F7)](#güvenli-posta-kutusu-f7).
 
 ## Holding register'lar (FC03 oku, FC06 / FC16 yaz)
 
@@ -343,11 +346,15 @@ okunur. Kurallar: "Arıza devri (F6)".
 |---|---|---|---|
 | 0 | `TELEM_PERIOD_MS` | 50–1000 | 100 |
 | 1 | `LOG_LEVEL` | ERROR 0, WARN 1, INFO 2, DEBUG 3 **(F2)** | 2 |
-| 2–3 | `RNG_SEED` | 32 bit; 0 = donanım RNG | açılışta kullanılan tohum (donanım RNG'nin seçtiği) |
-| 10 | `ORDER_SKU` | 0–5 (F4) | 0 |
+| 2–3 | `RNG_SEED` | 32 bit; 0 = donanım RNG. **F7:** düz yoldan yazılamaz; `FILO_URET` (A1) | açılışta kullanılan tohum (donanım RNG'nin seçtiği) |
+| 10 | `ORDER_SKU` | 0–5 (F4). **F7:** düz yoldan yazılamaz; `ORDER_NEW` (10) | 0 |
 | 11 | `ORDER_KM` | 1–2000 (F4) | 10 |
 | 12 | `COMMAND` | SIPARIS 1, URUN_GETIR 2 (F4); her zaman 0 okunur | 0 |
 
+- **F7:** 2–3, 10–12 ve 20–22 okunabilir, ama düz Modbus'tan yazılamaz (FC06 / FC16 → exception 02).
+  Aynı komutlar [posta kutusundan](#güvenli-posta-kutusu-f7) şifreli ve etiketli gider; kart
+  isteği doğruladıktan sonra aşağıdaki yolla yürütür (kuyruklar, sonuç register'ları aynıdır).
+  Yalnızca 0–1 (`TELEM_PERIOD_MS`, `LOG_LEVEL`) düz yoldan yazılır.
 - FC16 **atomiktir**: yazılacak değerlerden biri geçersizse hiçbiri yazılmaz (exception 03).
 - **`RNG_SEED` (F3):** okununca filonun **kullanılan** tohumunu verir. Karttakinden farklı bir değer
   yazılırsa filo o tohumla **hemen yeniden üretilir** (aynı tohum → aynı filo); 0 yazılırsa tohumu
@@ -370,14 +377,135 @@ okunur. Kurallar: "Arıza devri (F6)".
 | Kod | Komut | ARG1 | ARG2 | Kim işler |
 |---|---|---|---|---|
 | 1 | `BLACKBOX_DUMP` | — | — | Logger: korunan halkayı UDP 5003'ten REPLAY bayrağıyla gönderir, sonra bırakır |
-| 2 | `ESTOP_RELEASE` | — | — | Safety. **TODO(F7):** şimdilik düz komut; F7'de kimliği doğrulanmış güvenli posta kutusu |
+| 2 | `ESTOP_RELEASE` | — | — | Safety. **F7:** yalnızca posta kutusundan `ESTOP` (7F) işlem 0 olarak gelir (HNG-S-02: E-STOP'u kaldırmak kimlik ister, kurmak istemez) |
 | 3 | `MODE_SET` | depo (A 0, B 1, C 2) | mod (NORMAL 0, YANGIN 1, SIZINTI 2, BAKIM 3) | Safety → SysEvents mod bitleri |
 | 4 | `CAPS_OVERRIDE` | robot *k* (0..15) | maske | Safety; `caps_valid` bozuksa RED + `CAPS_NACK` logu |
 | 5 | `FAULT_INJECT` | tür (1..11, aşağıda) | — | yalnızca IAR Debug (`HNG_FAULT_INJECT=1`); Release'te ve simülatörde exception 03 |
 | 6 | `ROBOT_ARIZA` | robot *k* (0..15) | arıza kodu (YOK 0 = onar, MOTOR 1, BATARYA 2, COMM 3, TAKILI 4); **F6:** \| 0x40 = kalıcı (kendini toparlayamaz, servis gerekir; 0x40 tek başına geçersiz) | **F6**; robot görevi bir sonraki 50 ms adımında uygular. IAR Debug'da ve simülatörde açık (1611 = 1), Release'te exception 03; filoda olmayan robot: RED |
 
+- **F7:** sistem komutu da posta kutusundan gider: 1 / 5 / 6 → `SISTEM` (A0), 2 → `ESTOP` (7F)
+  işlem 0, 3 → `MODE_SET` (40), 4 → `CAPS_OVERRIDE` (41). Sonuç yine güvenlik bloğundadır
+  (441–442); posta kutusunun kendi sonucu doğrulanmış yanıttadır.
 - Değerler RAM'dedir; kart resetlenince açılış değerlerine döner.
-- 1000 `SECURE_REQ_LEN`, 1001–1070 `SECURE_REQ_DATA`: **F7**. F2'de bu adresler exception 02 verir.
+- 1000 `SECURE_REQ_LEN`, 1001–1070 `SECURE_REQ_DATA`: **F7** posta kutusu isteği (aşağıda);
+  her zaman 0 okunur.
+
+## Güvenli posta kutusu (F7)
+
+Doküman "Kriptolu haberleşme", HNG-SEC-01..03. Kod: `firmware/App/sec/` (`oturum`, `posta_kutusu`,
+`kripto`, `kripto_cryp`), PC: `gui/Hangar.Core/PostaKutusu.cs`, `tools/hangar_guvenli.py`.
+
+### Oturum
+
+| Öğe | Değer |
+|---|---|
+| PSK | 16 bayt ön paylaşımlı anahtar, `firmware/App/sec/secrets.h` (git'e girmez; örneği `secrets.example.h`). GUI ve betikler aynı dosyadan okur |
+| `SESSION_ID` | input 14–17, 8 bayt, her açılışta donanım RNG'den |
+| Oturum anahtarı | HKDF-SHA-256(IKM = PSK, tuz = SESSION_ID, bilgi = `HANGAR-3 oturum v1`), ilk 16 bayt (AES-128) |
+| Nonce (12 bayt) | SESSION_ID'nin ilk 7 baytı + DIR (01 istek, 02 yanıt, 03 telemetri) + CTR (4, BE) |
+| AAD (15 bayt) | VER, DIR, CTR (4, BE), Unit ID, SESSION_ID (8) |
+
+Reset yeni `SESSION_ID`, yani yeni anahtar demektir: önceki oturumdan yakalanmış bir isteğin etiketi
+tutmaz (HNG-SEC-02). Aynı anahtar üç yönde kullanılır; DIR baytı nonce'ları ayırır, bir yöndeki sayaç
+diğer yönün nonce'unu üretemez.
+
+### Çerçeve
+
+| Alan | Boy | Not |
+|---|---|---|
+| VER | 1 | `01` |
+| DIR | 1 | `01` istek (GUI → kart), `02` yanıt |
+| CTR | 4 | BE. İstek: son kabul edilenden büyük olmalı. Yanıt: isteğin sayacı |
+| ŞİFRELİ | 1–118 | AES-128-GCM(HANGAR TYPE + yük) |
+| TAG | 16 | GCM etiketi |
+
+Register'larda ilk register çerçevenin **bayt** cinsinden boyudur (23–140), ardından baytlar büyük uçlu
+çiftler halinde paketlenir (son tek bayt üst yarıya). İstek **FC16 ile tek istekte** HR 1000'den
+yazılır (`[boy, b0b1, b2b3, …]`); yanıt input 2000 (boy, 0 = henüz yok) ve 2001–2070'ten okunur
+(2071 ayrılmış).
+
+Kart sırasıyla denetler (doküman: etiket doğrulanmadan düz metne göre hiçbir işlem yapılmaz):
+
+1. boy / VER / DIR → biçim hatası,
+2. etiket → `SEC_TAG_FAIL`,
+3. CTR ≤ son kabul edilen → `SEC_REPLAY`,
+4. sayaç kabul edilir; tip ve yük çözülür, komut olağan yoldan yürütülür,
+5. yanıt: `ACK` (80) + istek tipi + sonuç, isteğin sayacıyla DIR 02 olarak mühürlenir.
+
+1–3'te FC16 **exception 03** döner, yanıt bloğu değişmez (doğrulanmamış bir sayaçla yanıt mühürlemek
+yanıt nonce'unu saldırgana tekrarlatabilirdi). 4'te komut reddedilse de FC16 başarılıdır; red
+doğrulanmış yanıttadır.
+
+### Komutlar (istek düz metni, BE)
+
+| TYPE | Ad | Yük | Karşılığı |
+|---|---|---|---|
+| 7F | `ESTOP` | işlem u8: 0 kaldır, 1 kur | 0 = `ESTOP_RELEASE` (sistem komutu 2) |
+| 40 | `MODE_SET` | depo u8, mod u8 | sistem komutu 3 |
+| 41 | `CAPS_OVERRIDE` | robot u8, maske u16 | sistem komutu 4 |
+| 10 | `ORDER_NEW` | komut u8 (1 sipariş, 2 ürün getir), sku u8, km u16 | HR 10–12 |
+| A0 | `SISTEM` | komut u8 (1 `BLACKBOX_DUMP`, 5 `FAULT_INJECT`, 6 `ROBOT_ARIZA`), arg1 u16, arg2 u16 | HR 20–22 |
+| A1 | `FILO_URET` | tohum u32 (0: donanım RNG) | HR 2–3 |
+
+`FAULT_INJECT`, `ROBOT_ARIZA` ve `FILO_URET` yalnızca IAR Debug derlemesinde ve simülatörde; değilse
+sonuç `IZIN`.
+
+| Sonuç | Kod | Nerede |
+|---|---|---|
+| `TAMAM` | 0 | yanıt: komut kabul edildi, yürütmeye verildi |
+| `TIP` | 1 | yanıt: bilinmeyen / izin verilmeyen tip |
+| `DEGER` | 2 | yanıt: yük boyu ya da değer geçersiz |
+| `IZIN` | 3 | yanıt: debug komutu bu derlemede kapalı |
+| `BICIM` | 4 | exception 03, yalnızca sayaçta |
+| `ETIKET` | 5 | exception 03, `SEC_TAG_FAIL` logu |
+| `REPLAY` | 6 | exception 03, `SEC_REPLAY` logu |
+| `OTURUM_YOK` | 7 | exception 03 (`SECURE_SESSION_READY` = 0) |
+
+### Sayaçlar 2080–2095 (`SECURE_STAT`)
+
+| Adres | Ad | Not |
+|---|---|---|
+| 2080–2081 | `SON_SAYAC` | son kabul edilen istek sayacı (u32); GUI sonraki isteği bundan büyük gönderir |
+| 2082–2083 | `KABUL` | etiketi tutan, sayacı ilerleyen istek (u32) |
+| 2084–2085 | `ETIKET_HATASI` | `SEC_TAG_FAIL` (u32) |
+| 2086–2087 | `REPLAY` | `SEC_REPLAY` (u32) |
+| 2088 | `BICIM` | boy / VER / DIR hatası |
+| 2089 | `SON_SONUC` | son isteğin sonucu (yukarıdaki kodlar) |
+| 2090 | `SON_TIP` | son doğrulanan isteğin tipi |
+| 2091–2092 | `TLM_SAYAC` | sonraki telemetri çerçevesinin 32 bit sayacı ([GMAC](#telemetry-type-02-src-01-dst-00)) |
+| 2093 | `ARKA_UC` | AES-GCM'i hesaplayan: 0 yazılım (TF-PSA-Crypto), 1 donanım (CRYP) |
+| 2094–2095 | — | ayrılmış, 0 |
+
+### Kripto arka ucu ve açılış ölçümü 2096–2127 (`KRIPTO_OLCUM`)
+
+Kart açılışta, zamanlayıcıdan önce CRYP birimini öz testten geçirir: NIST GCM test durumları 2 ve 4,
+posta yanıtı biçiminde 3 baytlık bir vektör (eksik son blok) ve yalnızca AAD'li 30 baytlık bir GMAC
+vektörü; her biri için şifreleme, çözme ve bozuk etiketin reddi. Hepsi geçerse GCM donanıma geçer
+(2093 = 1), biri kalırsa yazılımda kalınır. Ardından iki arka uç üç işte ölçülür (DWT `CYCCNT`, her
+biri 16 deneme, kesmesiz: ölçülen C'dir, R değil). Blok açılışta bir kez dolar.
+
+| Adres | Ad | Not |
+|---|---|---|
+| 2096 | `CRYP_DURUM` | YOK 0 (simülatör), ETKIN 1, TEST_KALDI 2, KAPALI 3 (öz test geçti, derlemede `HNG_KRIPTO_CRYP` 0) |
+| 2097 | `OZ_TEST` | 0 geçti; *k* > 0: ilk kalan denetim (vektör *v* için 3*v*+1 şifreleme, +2 çözme, +3 bozuk etiket); 0xFFFF denenmedi |
+| 2098 | `REVIZYON` | `DBGMCU_IDCODE` REV_ID (0x2003 rev V; rev Y'de eksik son blokta etiket yanlış çıkar, öz test yakalar) |
+| 2099 | `TEKRAR` | iş başına deneme (16); 0 = ölçüm yok |
+| 2100 | `MHZ` | döngü sayacının frekansı (480) |
+| 2101–2103 | — | ayrılmış, 0 |
+| 2104–2127 | süreler | iş *i*, arka uç *a* (0 yazılım, 1 CRYP) için 2104 + 4·(2*i* + *a*): soğuk en kötü (u32 döngü), sıcak en iyi (u32 döngü) |
+
+İşler: 0 posta çözme 118 bayt (en uzun istek, AAD 15), 1 posta şifreleme 3 bayt (MODE_SET yanıtı),
+2 telemetri GMAC 446 bayt (16 robotluk çerçeve, AAD 430). Soğuk: L1 veri ve komut önbellekleri her
+denemeden önce boşaltılır. Donanım öz testi geçmediyse CRYP süreleri 0'dır. NUCLEO-H753ZI (rev V),
+480 MHz, IAR Debug:
+
+| İş | Yazılım soğuk / sıcak | CRYP soğuk / sıcak | Hızlanma (soğuk) |
+|---|---|---|---|
+| posta çözme 118 B | 105,9 / 94,1 µs | 11,2 / 9,5 µs | 9,5× |
+| posta şifreleme 3 B | 46,3 / 35,0 µs | 4,7 / 3,4 µs | 9,8× |
+| telemetri GMAC 446 B | 182,6 / 171,9 µs | 15,2 / 13,6 µs | 12,0× |
+
+`python tools/guvenlik_deneyi.py olcum` tabloyu karttan okur.
 
 ## UDP akışları (F3)
 
@@ -583,7 +711,8 @@ Argümanlar little-endian; boş bırakılan baytlar 0.
 | 0024 | ROBOT_ARIZA | robot | arıza kodu u8 (0 = onarıldı, INFO; değilse WARN), durum u8, iş u16 @2, epoch u16 @4, ürün u16 @6, onaran u8 @8 (ELLE 0, KENDI 1, SERVIS 2) (F6, robotun kendi kaydı) |
 | 0025 | SERVIS | servis robotu | işlem u8 (USTLEN 1, BASLA 2, BITTI 3, BIRAK 4), robot id u8, arıza kodu u8, —, talepten beri süre u16 @4 (0,1 s), servis robotunun düğümü u16 @6 (F6, INFO) |
 | 0030–0032 | BUDGET_OVERRUN, LOCK_TIMEOUT, QUEUE_FULL | — | F8 (LOCK_TIMEOUT: kilit u8, QUEUE_FULL: kuyruk u8) |
-| 0040–0042 | SEC_TAG_FAIL, SEC_REPLAY, NET_POLICED | — | F7 |
+| 0040 / 0041 | SEC_TAG_FAIL / SEC_REPLAY | MODBUS | reddedilen posta kutusu isteğinin CTR'ı u32 (WARN, F7). Toplamlar 2084–2087'de |
+| 0042 | NET_POLICED | — | ayrılmış (hız sınırı redleri şimdilik yalnızca `NET_POLICED_DROPS` sayacında) |
 
 ## Arıza devri (F6)
 
@@ -684,9 +813,10 @@ loglanır ama reset olmaz.
 | Sıklık | İstekler | İstek/s |
 |---|---|---|
 | 5 Hz | FC04 0–21 (1) + robot blokları (3) | 20 |
-| 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 440–471 (F5), FC04 500–559 | 6 |
+| 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 440–471 (F5), FC04 500–559, FC04 2080–2095 (F7) | 7 |
+| oturum başına (F7) | FC04 2096–2127 (açılışta bir kez dolar; `SESSION_ID` değişince yeniden) | — |
 | 2 Hz (F4) | FC04 600–647, 650–761, ürünler 800–924 + 925–927, iş tablosu 1200–1324 (+ en çok 3), 1600–1631 (F6) | 12–16 |
-| yazmadan sonra | coil: sistem bloğu + coil + DI (3); ayar: FC03 0–3 (1); sipariş: 600–647 (1); sistem komutu (F5): 440–471 önce, FC16 20–22, sonuç gelene kadar 440–471 (20 ms arayla en çok 10), sonra sistem bloğu | — |
+| yazmadan sonra | coil: sistem bloğu + coil + DI (3); ayar: FC03 0–3 (1); **F7 posta kutusu:** FC04 2080–2081 (sayaç), FC16 1000–…, FC04 2000–2071 (doğrulanmış yanıt); sipariş: ardından 600–647 (1); sistem komutu: önce ve sonra 440–471 (sonuç gelene kadar 20 ms arayla en çok 10), sonra sistem bloğu | — |
 
 Toplam ~37–42 istek/s; kartın 100 istek/s sınırının yarısından az. GUI ile bir test betiği aynı
 anda çalışırsa ikisinin toplamı sınırı aşabilir ve exception 06 görülür (beklenen davranış;

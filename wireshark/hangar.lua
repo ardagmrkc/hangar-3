@@ -603,8 +603,8 @@ local function olay_aciklama(ev, a)
         return string.format("(%d, %d, %d) mm %s %%%d is %d", i32(0), i32(4), i32(8), ad(DURUM, u8(12)),
                              u8(13), u16(14))
     elseif ev == 0x0040 or ev == 0x0041 then
-        -- F7 posta kutusu (modbus_srv.c): toplam etiket hatasi / replay sayisi
-        return string.format("posta kutusu, toplam %d", u32(0))
+        -- F7 posta kutusu (posta_kutusu.c): reddedilen istegin sayaci
+        return string.format("posta kutusu, istek CTR %d", u32(0))
     end
     return ""
 end

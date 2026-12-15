@@ -1,8 +1,8 @@
-# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" + F4 "Sipariş ve paylaşılan kaynaklar" + F5 "Arıza yönetimi, log ve güvenlik" + F6 "Arıza devri" (NUCLEO-H753ZI, IAR EWARM)
+# HANGAR-3 — F0 "Ağ temeli" + F1 "Host iskeleti ve protokol" + F2 "Modbus sunucusu ve GUI v0" + F3 "Filo çekirdeği" + F4 "Sipariş ve paylaşılan kaynaklar" + F5 "Arıza yönetimi, log ve güvenlik" + F6 "Arıza devri" + F7 "Kriptolu haberleşme" (NUCLEO-H753ZI, IAR EWARM)
 
 [![CI](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardagmrkc/hangar-3/actions/workflows/ci.yml)
 
-HANGAR-3 sistem tasarım dokümanının ilk yedi fazı:
+HANGAR-3 sistem tasarım dokümanının ilk sekiz fazı:
 
 - **F0 Ağ temeli:** bellek haritası, MPU ve önbellek, Ethernet DMA tampon yerleşimi, **statik IP**,
   **ping** cevabı ve **UDP echo**.
@@ -28,6 +28,12 @@ HANGAR-3 sistem tasarım dokümanının ilk yedi fazı:
   kirası (1000 ms) ile görür; işi epoch'u artırarak başka robota devreder, üstünde ürün kalan robot için
   RESCUE işi açar, ürünü zaten hedefte olan işi tamam sayar (tam bir kez). Modbus'tan robot arızası
   enjeksiyonu (debug), 1600–1631 devir sayaçları, FAULT_REPORT; GUI'de **Arıza devri** sekmesi.
+- **F7 Kriptolu haberleşme:** kritik komutlar (E-STOP kaldırma, mod, yetenek, sipariş, sistem
+  komutları) yalnızca AES-128-GCM ile şifrelenmiş ve etiketlenmiş **güvenli posta kutusundan** gider;
+  oturum anahtarı her açılışta HKDF(PSK, SESSION_ID) ile türetilir, tekrarlanan ve reset öncesinden
+  yakalanmış istekler reddedilir. UDP telemetri GMAC etiketlidir (Wireshark'ta okunur kalır). GCM
+  TF-PSA-Crypto 1.3.0 ile yazılımda ya da açılış öz testinden geçerse **CRYP** donanımında (~10× hızlı);
+  GUI'de **Güvenlik (F7)** sekmesi.
 
 F0 donanımı:
 
@@ -45,7 +51,8 @@ F0 donanımı:
 | F3 | 16 robot 10 Hz konum yayınlıyor, harita canlı | **Geçti** (11.12.2026, kartta): 3 Wireshark yakalamasında 16 / 15 / 13 robotluk filolar (tohuma göre), telemetri 100,000 ms (Modbus'tan 250 / 500 ms'ye geçti), robot başına 10 Hz heartbeat, SEQ kaybı ve CRC/LEN hatası 0, Modbus'ta 0 exception; E-STOP 3–8 ms'de otobüste, bütün robotlar bir sonraki heartbeat'te STOPPED. Testte bulunan saat hatası (+%0,84, ST-LINK MCO) giderildi: −%0,001 (ayrıntılar: "Kartta alınan sonuçlar (F3)"). PC'de: simülatörde `telemetri_test.py` 27/27, NUnit 44/44, host 99 test, IAR Debug/Release 0 hata / 0 uyarı |
 | F4 | 50 sipariş sonuçlanıyor, Envanter tutarlı | **PC'de geçti** (12.12.2026): simülatöre karşı `siparis_test.py` 50/50 teslim, 11/11 denetim (envanter 746 örnekte tutarlı, kilit sırası ihlali 0); host'ta `test_senaryo` 4 tohumda 50/50 teslim; host 154 test, NUnit 61/61, `modbus_test.py` 60/60, `telemetri_test.py` 27/27, dissector 38/38, IAR Debug/Release 0 hata / 0 uyarı. **Kartta geçti** (14.12.2026): `siparis_test.py` 50/50 teslim, 11/11 denetim, 3784 s (simülatörde 3304 s robot zamanı; süre kapasiteyle sınırlı, aktif sipariş baştan sona 12) |
 | F5 | 6 fault tipi doğru tip + dosya:satır; HANG / döngü / meşgul / deadlock ≤ 500 ms'de doğru görev adıyla reset; 3 fault → SAFE; buton E-STOP ≤ 5 ms; mod matrisi; kara kutu fault'tan sonra görünüyor | **PC'de geçti** (14.12.2026): host 189 test (watchdog zaman hesabı, mod matrisi, kara kutu koruma / döküm, `caps_valid`), NUnit 83 geçti + 6 HIL atlandı, simülatöre karşı uçtan uca (fault kaydı, 51 kayıtlık döküm, MODE_SET, NACK), `modbus_test.py` 65/65 (`--estop` ile 69/69), `telemetri_test.py` 22/22, dissector 63/63, IAR Debug/Release 0 hata / 0 uyarı (`HNG_IWDG_ENABLE=1`). **Kartta geçti** (14.12.2026, Debug, BUILD_HASH 6B6B0459): 11 enjeksiyon türünün hepsi beklenen kayıtla (1–3 `enjeksiyon.c` satırı, 4 STACK_OVF Dispatcher, 5 assert satırı, 6 IWDG Robot10, 7 açlık Dispatcher, 8 açlık Mesgul10, 9 `kilit.c:109`, 10 IWDG maske "Dispatcher, Robot10", 11 LOG_DROPS 473 ve SEQ boşluğu, reset yok); 3 fault → SAFE; SAFE'te enjeksiyon reddi; fault sonrası kara kutu (BOOT + FAULT_RECORD); mod matrisi (YANGIN, SIZINTI, BAKIM; SIZINTI'da kesilen iş `JOB_FAIL` sonuç 8); `modbus_test.py` 66/66; mavi B1 düğmesi E-STOP kuruyor (SYSTEM_STATE ESTOP, kaynak "buton (PC13)"). **Ölçülmedi:** takılmalarda ≤ 500 ms ve buton E-STOP ≤ 5 ms gecikmesi (lojik analizör yok; reset süresinin tasarım hesabı en kötü 486 ms, `test_wdg`) |
-| F6 | Devir ≤ 500 ms; her iş tam bir kez bitiyor | **PC'de geçti** (14.12.2026): simülatöre karşı `failover_test.py` 44/44 (İLETİŞİM / MOTOR / BATARYA / TAKILI: tespit 362 / 57 / 92 / 906 ms, Dispatcher'ın ölçtüğü devir 0 ms, ürün taşıyan robotlarda RESCUE, 8/8 sipariş tam bir kez teslim, zombi yazmaları reddedildi); host 202 test (`test_devir` 7 tam simülasyon senaryosu), NUnit 85 geçti + 6 HIL atlandı, `modbus_test.py` 70/70, dissector 71/71, IAR Debug/Release 0 hata / 0 uyarı. **Kartta:** henüz denenmedi |
+| F6 | Devir ≤ 500 ms; her iş tam bir kez bitiyor | **PC'de geçti** (14.12.2026): simülatöre karşı `failover_test.py` 44/44 (İLETİŞİM / MOTOR / BATARYA / TAKILI: tespit 362 / 57 / 92 / 906 ms, Dispatcher'ın ölçtüğü devir 0 ms, ürün taşıyan robotlarda RESCUE, 8/8 sipariş tam bir kez teslim, zombi yazmaları reddedildi); host 202 test (`test_devir` 7 tam simülasyon senaryosu), NUnit 85 geçti + 6 HIL atlandı, `modbus_test.py` 70/70, dissector 71/71, IAR Debug/Release 0 hata / 0 uyarı. **Kartta geçti** (14.12.2026, Debug): `failover_test.py` 49/49, `modbus_test.py` 73/73; dört arıza türünde devir tespitle aynı Dispatcher turunda (< 50 ms), RESCUE ve 2/2 sipariş tam bir kez teslim (ayrıntılar: "Kartta alınan sonuçlar (F6)") |
+| F7 | Kritik komutlar AES-128-GCM (HNG-SEC-01); replay ve reset öncesi yakalanan mesaj reddediliyor (HNG-SEC-02); telemetri GMAC, Wireshark'ta okunur (HNG-SEC-03) | **Kartta geçti** (15.12.2026, Debug, CRYP etkin): deney 11 `guvenlik_deneyi.py replay` 7/7 (tekrar exception 03, REPLAY +1, `SEC_REPLAY` logunda isteğin CTR'ı), reset sonrası `oynat` 5/5 (yeni SESSION_ID, etiket tutmadı, `SEC_TAG_FAIL`); `modbus_test.py` 107/107 (düz yollar kapalı, posta kutusu komutları, CRYP öz testi ve ölçüm bloğu), `telemetri_test.py` 26/26 (her çerçevenin GMAC'i tuttu). CRYP öz testi rev V'de geçti; GCM yazılıma göre 9,5–12× hızlı. **Simülatörde:** deney 12 `kurcala` (ortadaki adam): kurcalanan 120 çerçevenin hepsinin etiketi tutmadı, GUI hiçbirini göstermedi; `modbus_test.py` 104/104. Host 25 dosya / 232 test, NUnit 117 geçti + 7 atlandı, dissector 85/85, IAR Debug/Release 0 hata / 0 uyarı |
 
 Uygulama kodu register seviyesindedir (ST CMSIS). ST HAL yalnızca Plus-TCP'nin STM32 Ethernet
 sürücüsünün ihtiyaç duyduğu kadar (ETH + birkaç RCC/CORTEX fonksiyonu) derlenir.
@@ -259,8 +266,11 @@ Her push ve pull request'te Ubuntu 24.04 üzerinde beş iş:
   (`firmware/App`) burada GCC ile, firmware'in tamamı geliştirici bilgisayarında IAR ile derlenir.
 - `.gitattributes` satır sonu dönüşümünü kapatır (`* -text`): kopyalanan kütüphaneler orijinal
   arşivlerle bayt bayt aynı kalır; IAR dosyaları CRLF, uygulama kodu LF.
-- `secrets.h` `.gitignore`'da (F7'de PSK için). Dokümana göre depo herkese açık olacağından her
-  commit'ten önce gitleaks gibi bir tarama çalıştırılmalı; bu bilgisayarda gitleaks kurulu değil.
+- `secrets.h` `.gitignore`'da (F7'nin PSK'sı; bkz. [Anahtar yönetimi](#f7-anahtar-yönetimi-dürüst-sınırlar)).
+  Dokümana göre depo herkese açık olacağından her commit'ten önce gitleaks gibi bir tarama
+  çalıştırılmalı; bu bilgisayarda gitleaks kurulu değil.
+- F7'den beri Python betikleri `cryptography` paketini ister (`hangar_guvenli.py`); CI'da da
+  kurulmalı. **Bilinen:** CI şu an kırmızı (GCC 13 ile derleme); ikisi birlikte ele alınacak.
 
 ## F2: Modbus TCP sunucusu ve GUI v0
 
@@ -1084,8 +1094,9 @@ SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable
 - `estop_engage` sırası: `g_motion_enable = 0` (tek bayt) → SysEvents ESTOP biti → otobüse FF hedefli
   E-STOP (timeout 0) → `ESTOP` logu (kaynak: buton / Modbus). **Gecikme ölçümü:** PE13 (D3) EXTI
   kesmesinin başında, PE14 (D4) `motion_enable = 0` yazılınca tersine döner.
-- **E-STOP kaldırma** F5'te düz bir sistem komutudur (`ESTOP_RELEASE`, HR 20 = 2). `TODO(F7)`:
-  kimliği doğrulanmış güvenli posta kutusu. Coil 0'a 0 yazmak hâlâ exception 03.
+- **E-STOP kaldırma** F5'te düz bir sistem komutuydu (`ESTOP_RELEASE`, HR 20 = 2). **F7'den beri**
+  yalnızca güvenli posta kutusundan, kimliği doğrulanmış `ESTOP` (7F) işlem 0 olarak gelir; HR 20–22
+  düz yoldan yazılamaz. Coil 0'a 0 yazmak hâlâ exception 03.
 - **Modlar:** `MODE_SET` Modbus → ModbusSrv → SafetyQueue → Safety → SysEvents (9 mod biti) + otobüste
   MODE_SET. Robotlar her 50 ms'de `eff_caps = caps & caps_override & mode_mask[depo modu]` hesaplar;
   Dispatcher atamada aynı maskeyi kullanır. Mod matrisi ICD'de; `test_modlar.c` dokümandaki tabloyu
@@ -1153,7 +1164,7 @@ denetlenir (`hangar.log.crc.bad`). Örnek filtreler: `hangar.log.event == 0x0012
 ### GUI (F5 eklemeleri)
 
 - **Mod ve güvenlik:** büyük E-STOP düğmesi, durum, E-STOP kaynağı / sayısı, `ESTOP_RELEASE` (yalnızca
-  ESTOP'ta açık, TODO(F7) notuyla), SAFE uyarısı; depo başına mod seçimi + "Uygula (MODE_SET)";
+  ESTOP'ta açık; F7'den beri posta kutusundan), SAFE uyarısı; depo başına mod seçimi + "Uygula (MODE_SET)";
   CAPS_OVERRIDE (robot seçimi, 9 yetenek kutusu, uygula / kaldır, fabrika / kısıtlama / etkin
   yetenekler); son sistem komutunun sonucu. NACK bir uyarı penceresiyle gösterilir.
 - **Fault ve kara kutu:** kaydın bütün alanları çözülmüş olarak (CFSR bitleri adlarıyla, MMFAR/BFAR
@@ -1510,6 +1521,213 @@ Her senaryoda enjeksiyon anında işi alabilecek boş robot vardı; dört devir 
 hücre 247'ye ~60 s yol aldı; MTTR'nin çoğu yol. Envanter her örnekte tutarlı, devirde başarısız iş yok,
 sonda arızalı robot yok.
 
+## F7: Kriptolu haberleşme
+
+Kabul ölçütü (doküman HNG-SEC-01..03): **kritik komutlar AES-128-GCM ile şifrelenir ve doğrulanır;
+tekrarlanan mesajlar ve reset öncesi yakalanmış mesajlar reddedilir; UDP telemetri bütünlük korumalıdır
+(GMAC), içerik Wireshark'ta okunur kalır.** Çerçeve biçimi, komutlar ve register'lar:
+[docs/icd.md](docs/icd.md#güvenli-posta-kutusu-f7).
+
+```
+acilis:   RNG -> SESSION_ID (8 B, IN 14-17) ─► oturum anahtari = HKDF-SHA-256(PSK, SESSION_ID, "HANGAR-3 oturum v1")
+          CRYP oz testi (4 vektor) ─► gecti: GCM donanimda | kaldi: yazilimda (TF-PSA-Crypto) ─► iki arka ucun olcumu (IN 2096-2127)
+
+GUI / betik                                              kart (ModbusSrv)
+  FC04 2080-2081: son kabul edilen sayac
+  CTR = son + 1, nonce = SID[0..6] | 01 | CTR
+  AES-GCM(TYPE + yuk), AAD = VER DIR CTR Unit SID
+  FC16 HR 1000.. [boy, cerceve] ───────────────────────►  bicim ─► etiket ─► CTR > son? ─► komut (olagan yol)
+                                 ◄─── exception 03 ────  (biri tutmazsa: sayac + SEC_TAG_FAIL / SEC_REPLAY logu)
+  FC04 IN 2000.. ◄──────────────────────────────────────  ACK(80) + tip + sonuc, DIR 02, ayni CTR ile muhurlu
+  yanit acilir (etiket, CTR esit mi)
+
+telemetri (NetTx, 10 Hz): FLAGS.AUTH, CRC'den sonra 16 B GMAC etiketi (AAD = butun cerceve), nonce DIR 03 + 32 bit sayac
+```
+
+### F7: oturum ve posta kutusu
+
+- **Düz yollar kapalı:** HR 2–3 (tohum), 10–12 (sipariş) ve 20–22 (sistem komutu) düz Modbus'tan
+  yazılamaz (exception 02). Aynı işler posta kutusunun altı komutuyla gider: `ESTOP` (7F, yalnızca
+  kaldırma kimlik ister), `MODE_SET` (40), `CAPS_OVERRIDE` (41), `ORDER_NEW` (10), `SISTEM` (A0:
+  kara kutu dökümü, FAULT_INJECT, ROBOT_ARIZA), `FILO_URET` (A1). E-STOP **kurmak** bilerek düz kalır
+  (coil 0 = 1, buton): HNG-S-02 gereği güvenliği durdurmak kimlik beklemez.
+- **Sıra:** etiket doğrulanmadan çözülen metne göre hiçbir şey yapılmaz. Biçim, etiket ya da sayaç
+  tutmazsa FC16 exception 03 döner ve yanıt bloğu değişmez; komut reddi (TIP, DEGER, IZIN) ise
+  doğrulanmış yanıttadır.
+- **Replay:** istek sayacı son kabul edilenden büyük olmalı (32 bit, oturum başına). Reset yeni
+  SESSION_ID, dolayısıyla yeni anahtar demektir: önceki oturumdan yakalanmış bir isteğin etiketi tutmaz
+  (`SEC_TAG_FAIL`), aynı oturumdaki tekrar `SEC_REPLAY` olur. Log kaydının argümanı reddedilen isteğin
+  CTR'ıdır; toplamlar 2084–2087'de.
+- **Nonce tekrar etmez:** üç yön (istek 01, yanıt 02, telemetri 03) aynı anahtarı paylaşır, nonce'taki
+  DIR baytı onları ayırır. Yanıt yalnızca doğrulanmış bir isteğin sayacıyla mühürlenir. Telemetri sayacı
+  gönderim başarısız olsa da artar.
+- **Kart ve PC aynı kuralları uygular:** simülatör, GUI (`PostaKutusu.cs`, .NET `AesGcm` / `HKDF`) ve
+  Python (`hangar_guvenli.py`) aynı test vektörleriyle denenir (`test_posta.c`, `PostaTestleri.cs`).
+
+### F7: telemetri GMAC
+
+Telemetri şifrelenmez (Wireshark'ta robot konumları okunur), yalnızca etiketlenir: CRC'den sonra 16
+baytlık GMAC etiketi, `FLAGS.AUTH` = 1, 16 robotluk çerçeve 446 bayt. SEQ sayacın alt 16 bitidir, üst
+kısmı IN 2091–2092'de. GUI etiketi tutmayan, etiketsiz ya da oturum bilinmeden gelen çerçeveyi
+göstermez, ayrı ayrı sayar. Otobüs aynası (5002) ve log (5003) etiketsizdir (doküman yalnızca
+telemetriyi ister).
+
+### F7: kripto arka ucu (CRYP) ve ölçüm
+
+STM32H753'ün CRYP birimi register seviyesinde sürülür (`kripto_cryp.c`, HAL yok): GCM'in init, header,
+payload ve final evreleri, eksik son blok için `NPBLB`. Bütün beklemeler sınırlıdır, her işlemden sonra
+birim kapatılır ve anahtar register'ları sıfırlanır. HKDF ve anahtar yönetimi TF-PSA-Crypto'da kalır.
+
+Açılışta, zamanlayıcıdan önce:
+
+1. **Öz test:** dört vektör (NIST GCM test durumu 2 ve 4, posta yanıtı biçiminde 3 baytlık eksik blok,
+   yalnızca AAD'li 30 baytlık GMAC), her biri için şifreleme, çözme ve bozuk etiketin reddi. Vektörler
+   Python `cryptography` ile doğrulandı. Hepsi geçerse GCM donanıma geçer (IN 2093 = 1). Biri kalırsa
+   yazılımda kalınır ve kalan denetimin numarası IN 2097'ye yazılır. Bu, revizyon Y'de eksik son blokta
+   yanlış etiket üreten CRYP hatasına karşı da bir güvencedir; kart rev V (0x2003).
+2. **Ölçüm:** iki arka uç üç işte DWT `CYCCNT` ile, her biri 16 deneme. Soğuk denemede L1 veri ve
+   komut önbellekleri her denemeden önce boşaltılır (en kötüsü alınır), sıcak denemede en iyisi alınır.
+   Kesmesiz ölçülür: bu C'dir, R değil (F8'in WCET bütçesine girer).
+
+| İş | Yazılım soğuk / sıcak | CRYP soğuk / sıcak | Hızlanma (soğuk) |
+|---|---|---|---|
+| posta çözme 118 B (en uzun istek) | 105,9 / 94,1 µs | 11,2 / 9,5 µs | 9,5× |
+| posta şifreleme 3 B (MODE_SET yanıtı) | 46,3 / 35,0 µs | 4,7 / 3,4 µs | 9,8× |
+| telemetri GMAC 446 B (16 robot) | 182,6 / 171,9 µs | 15,2 / 13,6 µs | 12,0× |
+
+NUCLEO-H753ZI rev V, 480 MHz, IAR Debug. Donanım arka ucu `HNG_KRIPTO_CRYP` = 0 ile derlemede kapatılabilir
+(öz test yine koşar, IN 2096 = 3).
+
+### F7: anahtar yönetimi (dürüst sınırlar)
+
+Doküman bu sınırların raporda açıkça yazılmasını ister:
+
+- **PSK nerede:** 128 bit, `firmware/App/sec/secrets.h` (`.gitignore`, repoda yalnızca
+  `secrets.example.h`). Kart derlemesi `secrets.h` olmadan durur. Host derlemesi (CI) herkese açık örnek
+  anahtarı alır ve uyarır. GUI ve betikler aynı dosyayı okur (`HANGAR_PSK_DOSYA` ortam değişkeniyle
+  başka bir yol verilebilir). Örnek anahtar kullanılıyorsa GUI bunu "örnek anahtar (herkese açık)"
+  diye gösterir.
+- **Trafikte PSK yok:** her oturumun anahtarı HKDF(PSK, SESSION_ID) ile türetilir. Bir oturum anahtarı
+  ele geçse de PSK'ya ve diğer oturumlara ulaşılamaz.
+- **Kart RDP Level 0'da:** PSK flash'ta sabit olarak durur. SWD (ST-LINK) bağlanabilen biri flash'ı ve
+  RAM'i (oturum anahtarının TF-PSA-Crypto anahtar yuvasındaki ve CRYP için tutulan kopyası) okuyabilir.
+  CRYP'in anahtar register'ları her işlemden sonra sıfırlanır, ama RAM'deki kopya oturum boyunca durur.
+- **RDP Level 1** debugger bağlıyken flash'a erişimi kapatır (PSK okunamaz). Geri Level 0'a dönmek
+  flash'ı siler, anahtar da gider. RAM'deki oturum anahtarını tam korumaz. Geliştirme SWD ile yükleme ve
+  Live Watch istediği için bu projede uygulanmadı. Level 2 geri dönüşsüzdür, kullanılmaz.
+- **Gerçek çözüm secure element:** STSAFE-A110 ya da ATECC608 gibi bir çip anahtarı kendi içinde
+  tutar, dışarı vermez. Bu kartta yok.
+- **Tek ortak anahtar:** PSK'ya sahip her istemci her komutu verebilir. Kullanıcı kimliği, yetki
+  ayrımı ya da anahtar iptali yok. PSK değişince kart yeniden yüklenir, PC'deki dosya güncellenir.
+- **Korunmayanlar (bilerek):** Modbus okumaları (FC01–04), HR 0–1'e (telemetri periyodu, log seviyesi)
+  düz yazma, E-STOP kurma, otobüs aynası ve log akışı. Telemetri gizli değildir (HNG-SEC-03). Biçimsiz
+  ya da sahte istekler komut yürütmez, ama sayaçları artırır ve log üretir (hız sınırı F2'deki
+  policer'dır).
+
+### Firmware (F7)
+
+- `sec/kripto`: PSA sarıcısı (`crypto_gcm_seal` / `crypto_gcm_open`, HKDF, sabit süreli karşılaştırma),
+  arka uç seçimi, öz test, ölçüm. `KILIT_KRIPTO` (sıra denetimli mutex, en sonda: JobTable →
+  Reservation → Inventory → Crypto). `sec/kripto_cryp`: CRYP sürücüsü, DWT döngü sayacı, önbellek
+  boşaltma. `sec/kripto_rng`: TF-PSA-Crypto'nun entropi kaynağı (donanım RNG).
+- `sec/oturum`: SESSION_ID, oturum anahtarı, nonce ve AAD, telemetri GMAC. `sec/posta_kutusu`:
+  istek doğrulama, replay, komut çözme, yanıt mühürleme, sayaçlar.
+- `net/regmap`: korumalı register'lar (`korumali()`), 2000–2071, 2080–2095, 2096–2127 blokları.
+  `net/modbus_pdu`: HR 1000'e FC16 → posta kutusu. `net/net_tx`: telemetri etiketi.
+- `hng_kripto_config.h`: TF-PSA-Crypto'da yalnızca AES, GCM, SHA-256 ve HMAC açık (HKDF `kripto.c`'de,
+  RFC 5869: PSA'nın kendisi girdileri `calloc` ile kopyalar). Anahtar yuvaları statik, entropi dışarıdan
+  (`kripto_rng.c`); kütüphanenin `calloc`'u hiç bellek vermez ve sayar (sıfır kalmalı, testler denetler).
+- Debug: 142.369 bayt kod, 296.608 bayt RW.
+
+### PC simülatörü (F7)
+
+Simülatör firmware'in `sec/` kodunu derler: aynı posta kutusu, düz yol kuralları ve telemetri GMAC.
+Simülatörde CRYP yoktur: GCM yazılımda, IN 2096 = 0 (YOK), ölçüm bloğu boş. `secrets.h` yoksa örnek
+anahtarla derlenir (CMake uyarır); GUI de aynı dosyaya düşer.
+
+```powershell
+python tools\modbus_test.py --ip 127.0.0.1 --port 1502
+```
+
+```powershell
+python tools\guvenlik_deneyi.py kurcala --sim --her 5
+```
+
+`kurcala` (deney 12, ortadaki adam): simülatörü kendisi başlatır, telemetriyi alıp GUI'ye (127.0.0.1:5001)
+iletir, her N. çerçevede bir robotun x konumunu değiştirip CRC'yi yeniler. CRC tutar, GMAC tutmaz: GUI
+çerçeveyi göstermez ve "GMAC hatası"nı sayar. Kartla yapılamaz: GUI yalnızca 192.168.10.2'den gelen
+telemetriyi kabul eder, Windows da sahte kaynak adresli UDP göndermez.
+
+### Wireshark (F7 eklemeleri)
+
+`hangar.lua` telemetride `FLAGS.AUTH` ve 16 baytlık etiketi gösterir. Yeni `hangar_posta` katmanı Modbus
+TCP'nin üstünde çalışır: HR 1000'e giden FC16 isteğini ve IN 2000 yanıtını VER / yön / CTR / şifreli metin /
+etiket olarak çözer. Aynı istek ikinci kez görülürse `[TEKRAR]` ve bir güvenlik uyarısı ekler, ilk
+görüldüğü çerçeveyi söyler (deney 11). `SEC_TAG_FAIL` / `SEC_REPLAY` kayıtları reddedilen isteğin CTR'ıyla
+açıklanır. Filtre örnekleri: `hangar_posta.tekrar`, `modbus.exception_code == 3`,
+`hangar.log.event == 0x0041`. `test_dissector.py` **85/85**.
+
+- Simülatörü izlerken: `-o mbtcp.tcp.port:1502` (Modbus TCP 1502'de).
+- `C:\Program Files\Wireshark\plugins\` altında eski bir `hangar.lua` kopyası varsa yenisiyle
+  değiştirin: aynı adlı iki protokol yüklenemez.
+
+### GUI (F7 eklemeleri)
+
+- Bütün kritik komutlar (Siparişler, Mod ve güvenlik, Fault ve kara kutu, Arıza devri sekmeleri) posta
+  kutusundan gider. Önce son sayaç okunur, istek mühürlenir, yanıt doğrulanır. Etiket ya da replay reddi
+  bir açıklamayla gösterilir ("etiket doğrulanamadı: PSK karttakiyle aynı mı?").
+- **Güvenlik (F7)** sekmesi:
+  - **Güvenli oturum:** SESSION_ID, `SECURE_SESSION_READY`, kripto arka ucu, CRYP öz testi
+    ("geçti (rev 0x2003)" / KALDI / kapalı / "CRYP yok (simülatör)"), PSK kaynağı.
+  - **Posta kutusu:** son kabul edilen sayaç, kabul / etiket / replay / biçim sayaçları, son sonuç ve
+    komut.
+  - **Telemetri GMAC:** doğrulanıp gösterilen, GMAC hatası, etiketsiz ve oturum beklenirken gelen
+    çerçeveler, karttaki telemetri sayacı.
+  - **Kripto arka uçları:** açılış ölçümü tablosu (µs, hızlanma).
+- Okuma planı: 1 Hz'de FC04 2080–2095. FC04 2096–2127 ise SESSION_ID başına bir kez okunur (açılışta
+  dolar).
+
+### Host testleri (F7 eklemeleri)
+
+| Dosya | Test | Ne denetler |
+|---|---|---|
+| `test_kripto.c` (yeni) | 11 | NIST GCM şifreleme / çözme, etiket / şifreli metin / AAD / nonce'ta tek bit değişince red, gidiş-dönüş, geçersiz çağrılar, anahtar değişimi, HKDF (RFC 5869 vektörleri), sabit süreli karşılaştırma, öz test (PC'de "denenmedi"), öz testin anahtarı silmesi, ölçüm bloğu kodlaması |
+| `test_posta.c` (yeni) | 11 | SESSION_ID → anahtar / nonce, Python'un mühürlediği istek ve yanıtı (bayt bayt aynı), replay, kurcalama, biçim ve oturum yok, altı komut ve sonuçları, azami boy (140 B), düz yolların kapalı olması, telemetri GMAC ve imzalı çerçeve, sayaç bloğunun kodlanması |
+| `test_modbus.c` (+1) | 17 | FC16 ile HR 1000 → posta kutusu, exception 03, yanıt bloğu |
+
+Toplam **25 dosya, 232 test**, hepsi geçiyor. NUnit **117 geçti, 7 atlandı** (F7: HKDF / nonce / AAD
+biçimi, kartla ortak istek ve yanıt vektörü, kurcalanan / yanlış yönlü çerçeve, PSK dosyası okuma,
+telemetri GMAC, sayaç ve ölçüm bloklarının çözümü, okuma planı, simülatöre karşı replay ve kurcalama).
+`tools/modbus_test.py` F7 denetimlerini de yapar: düz yollar, altı komut, replay, kurcalama, CRYP
+durumu ve ölçüm (simülatörde **104/104**).
+
+### Kart testi (F7)
+
+1. `firmware/App/sec/secrets.example.h`'yi `secrets.h` adıyla kopyalayın, `HNG_PSK`'yi rastgele 16
+   baytla değiştirin (komut dosyanın başında). **Derle ve yükle (Debug)**.
+2. `python -m pip install cryptography` (betikler için, bir kez).
+3. `python tools\modbus_test.py`: düz yolların kapalı olması (exception 02), posta kutusu komutları,
+   replay ve kurcalama, CRYP öz testi ve ölçüm bloğu.
+4. `python tools\telemetri_test.py`: her telemetri çerçevesinin GMAC'i tutmalı.
+5. Deney 11 ve HNG-SEC-02: `python tools\guvenlik_deneyi.py replay --kaydet yakalanan.json`, kartı
+   resetleyin, `python tools\guvenlik_deneyi.py oynat yakalanan.json`. Wireshark'ta
+   `hangar_posta.tekrar` ve `modbus.exception_code == 3`.
+6. `python tools\guvenlik_deneyi.py olcum`: öz test sonucu ve ölçüm tablosu.
+7. GUI'de **Güvenlik (F7)** sekmesi: CRYP öz testi "geçti", arka uç "donanım (CRYP)", GMAC hatası 0.
+
+### Kartta alınan sonuçlar (F7, 15.12.2026)
+
+Debug derlemesi, CRYP etkin (öz test geçti, rev V 0x2003, 480 MHz).
+
+| Deney | Sonuç |
+|---|---|
+| `modbus_test.py` | **107/107** |
+| `telemetri_test.py` | **26/26**: her çerçevenin GMAC'i tuttu |
+| Deney 11 `replay` | **7/7**: ilki kabul, tekrarı exception 03, REPLAY +1, kabul ve son sayaç değişmedi, log akışında `SEC_REPLAY` ve isteğin CTR'ı |
+| HNG-SEC-02 `oynat` (reset sonrası) | **5/5**: SESSION_ID değişti, exception 03, ETİKET +1, `SEC_TAG_FAIL` |
+| Deney 12 `kurcala` (simülatör) | 601 çerçevenin 120'si kurcalandı; 120'sinin de etiketi tutmadı, kalan 481'ininki tuttu; GUI hiçbir kurcalanmış konumu göstermedi |
+| GUI | Güvenlik sekmesinde öz test "geçti (rev 0x2003)", arka uç "donanım (CRYP)", ölçüm tablosu kartla aynı |
+
 ## Bellek haritası ve MPU
 
 Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kullanır.
@@ -1562,7 +1780,8 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 ## Görevler ve kesmeler
 
 Öncelikler ve yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
-(`configMAX_PRIORITIES = 13`). F0–F6'da bulunanlar (F6 yeni görev eklemedi):
+(`configMAX_PRIORITIES = 13`). F0–F7'de bulunanlar (F6 ve F7 yeni görev eklemedi; GCM, çağıran
+`ModbusSrv` ve `NetTx` görevlerinde `KILIT_KRIPTO` altında çalışır):
 
 | Ad | Tür | Öncelik | Yığın (kelime) | Görevi |
 |---|---|---|---|---|
@@ -1620,7 +1839,7 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 
 ## Dosya yapısı
 
-Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk beş fazını içerir.
+Dokümandaki depo yapısı (`hangar-3/`); bu depo onun ilk sekiz fazını (F0–F7) içerir.
 
 ```
 .github/workflows/ci.yml                  CI: host testleri, kapsama, statik analiz, Modbus simülatörü + GUI, 50 sipariş (20×), Lua dissector
@@ -1636,6 +1855,9 @@ firmware/
   App/diag/                               reset_nedeni (RCC_RSR -> LAST_RESET_CAUSE); F4: kilit (sıra denetimli mutex, semafor)
                                           F5: fault + fault_kayit + fault_isleyiciler.s, log_kayit + logger (kara kutu),
                                           wdg + wdg_mgr (IWDG, açlık), monitor, zaman (TIM2), enjeksiyon, surum (BUILD_HASH)
+  App/sec/                                F7: kripto (PSA sarıcısı, öz test, ölçüm), kripto_cryp (CRYP + DWT), kripto_rng,
+                                          oturum (SESSION_ID, HKDF, nonce, telemetri GMAC), posta_kutusu,
+                                          hng_kripto_config.h, anahtar.h, secrets.example.h (secrets.h git'e girmez)
   Core/Inc/gorev_tablosu.h                görev öncelikleri ve yığınları (tek kaynak, doküman tablosu)
   Core/Inc/mpu_config.h                   bellek haritası, MPU bölge numaraları, DMA bölgesi adresleri
   Core/Inc/FreeRTOSConfig.h               FreeRTOS yapılandırması
@@ -1657,12 +1879,14 @@ firmware/
   Drivers/STM32H7xx_HAL_Driver/           ST stm32h7xx-hal-driver v1.11.7 (gereken alt küme)
   Middlewares/FreeRTOS-Kernel/            FreeRTOS-Kernel V11.3.3
   Middlewares/FreeRTOS-Plus-TCP/          FreeRTOS-Plus-TCP V4.4.2 (gereken alt küme)
+  Middlewares/TF-PSA-Crypto/              TF-PSA-Crypto 1.3.0 (gereken alt küme, F7)
   EWARM/                                  IAR projesi + linker dosyası; build_info.bat (F5: BUILD_HASH, derleme öncesi adım)
 tests/host/                               Unity testleri + CMakeLists.txt
 tests/host/unity/                         Unity v2.7.0 (unity.c/.h, unity_internals.h, LICENSE.txt)
 tests/host/sim/modbus_sim.c               kartsız simülatör: firmware'in Modbus, filo ve Dispatcher kodu + TCP / UDP soketleri (--hiz N)
 tests/host/dunya_host.c, bus_host.c       F4: host dünyası (robotlar + Dispatcher + otobüs, 50 ms adım); kilit_host.c: PC'de kilitler
 tests/host/log_host.c                     F5: log_olay()'in PC uygulaması (testler ve simülatör)
+tests/host/kripto_cryp_host.c             F7: PC'de CRYP yok (öz test "denenmedi", ölçüm yok)
 gui/Hangar.slnx                           GUI çözümü (.NET 10): Hangar.Core, Hangar.Gui, Hangar.Tests
 gui/nuget.config, Directory.Build.props   yalnızca nuget.org; uyarılar hata; packages.lock.json kilitleri
 tools/ping_test.py                        F0 kabul: N ping, kayıp sayımı
@@ -1670,8 +1894,11 @@ tools/udp_echo_test.py                    UDP isteği gönderip cevabı doğrula
 tools/modbus_test.py                      F2 kabul: Modbus TCP denetimleri (kart veya simülatör)
 tools/telemetri_test.py                   F3 kabul: UDP telemetri + heartbeat + E-STOP denetimleri (kart veya simülatör)
 tools/siparis_test.py                     F4 kabul: 50 sipariş, envanter tutarlılığı, kilit / semafor denetimleri (kart veya simülatör)
+tools/hangar_guvenli.py                   F7: posta kutusu istemcisi, telemetri GMAC doğrulama, ölçüm tablosu (cryptography)
+tools/guvenlik_deneyi.py                  F7: deney 11 (replay), reset sonrası oynatma, deney 12 (kurcalama), CRYP ölçümü
+tools/failover_test.py                    F6 kabul: dört arıza türü, devir süresi, tam bir kez teslim
 tools/saat_olcumu.py                      kart saatinin sapması: heartbeat SEQ'leri, yakalama zamanı ve NTP'ye karşı
-wireshark/hangar.lua                      Wireshark Lua dissector (UDP 5001-5003)
+wireshark/hangar.lua                      Wireshark Lua dissector (UDP 5001-5003; F7: Modbus TCP üstünde posta kutusu, hangar_posta)
 wireshark/test_dissector.py               dissector testi: altın çerçevelerden pcap, tshark ile denetim
 docs/icd.md                               Modbus register haritası ve UDP akışları (ICD); zamanlama raporu, MISRA sapmaları da buraya gelecek
 ```
@@ -1686,6 +1913,8 @@ docs/icd.md                               Modbus register haritası ve UDP akı�
 | ARM CMSIS-Core | CMSIS 6.4.0 (Core(M) 6.4), GitHub `ARM-software/CMSIS_6` sürüm dosyası `ARM.CMSIS.6.4.0.pack` (8.052.954 bayt, SHA-256 `b43f0dc2…a4bfdb9`, GitHub'ın yayınladığı özetle doğrulandı; pack içindeki SHA-1 listesiyle 64 dosyanın hepsi doğrulandı). `CMSIS/Core/Include` klasörünün tamamı → `firmware/Drivers/CMSIS/Include`, `LICENSE` (Apache-2.0) → `firmware/Drivers/CMSIS/LICENSE` |
 | Unity | v2.7.0 (16.07.2026), GitHub `ThrowTheSwitch/Unity` kaynak arşivi `Unity-2.7.0.zip` (410.879 bayt, SHA-256 `aa43b05e…f0cf3275`; GitHub kaynak arşivleri için özet yayınlamadığından `unity.c`, `unity.h`, `unity_internals.h` ve `LICENSE.txt`, etiketin işaret ettiği commit `b6763fb`'deki git nesne özetleriyle karşılaştırıldı). MIT lisansı → `tests/host/unity/LICENSE.txt` |
 | NuGet paketleri (GUI) | nuget.org'dan; depoya kopyalanmaz. Sürümler ve içerik özetleri `gui/*/packages.lock.json`'da sabit, CI kilitli modda geri yükler: EasyModbusTCP 5.6.0 (Stefan Roßmann, MIT), System.IO.Ports 10.0.16 (Microsoft, MIT), NUnit 5.0.0, NUnit3TestAdapter 6.4.0, Microsoft.NET.Test.Sdk 18.13.0 (hepsi MIT); F5: Microsoft.Data.Sqlite 10.0.16 (Microsoft, MIT) ve bağımlılığı SQLitePCLRaw 2.1.14 (bundle_e_sqlite3, core, lib.e_sqlite3, provider.e_sqlite3; Eric Sink, Apache-2.0; içindeki SQLite kamu malı) |
+| TF-PSA-Crypto | 1.3.0 (16.11.2026), GitHub `Mbed-TLS/TF-PSA-Crypto` sürüm dosyası `tf-psa-crypto-1.3.0.tar.bz2` (5.523.187 bayt, SHA-256 `857ce5a1…98ee26`, sürümle yayınlanan `sha256sum.txt` ile doğrulandı). `core/`, `dispatch/`, `drivers/builtin` + `drivers/pqcp` (gereken alt küme), `include/`, `platform/`, `utilities/`, `extras/` → `firmware/Middlewares/TF-PSA-Crypto` (215 dosya, arşivle bayt bayt aynı). Apache-2.0 veya GPL-2.0-or-later. Yapılandırma depodaki `firmware/App/sec/hng_kripto_config.h` ile (`TF_PSA_CRYPTO_CONFIG_FILE`); kütüphane dosyalarına dokunulmadı |
+| Python `cryptography` (PC) | pip'ten (`pip install cryptography`); depoya kopyalanmaz. Yalnızca test betikleri: AES-GCM, HKDF |
 | ST CMSIS Device | `STMicroelectronics/cmsis-device-h7` v1.10.8 (SHA-256 `7e5a6385…d5b50`): başlıklar, `system_stm32h7xx.c`, `iar/startup_stm32h753xx.s` |
 
 ETH sürücüsü olarak Plus-TCP'nin kendi H7 kopyası (`.../STM32/Drivers/H7/stm32h7xx_hal_eth*.c/.h`)

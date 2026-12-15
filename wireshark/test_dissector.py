@@ -12,6 +12,10 @@ F5: MODE_SET, CAPS_OVERRIDE, ACK/NACK (big-endian) ve LOG_RECORD; log
 kayitlari log_kayit.h'deki 32 baytlik little-endian log_rec_t'dir.
 F6: FAULT_REPORT, SERVIS, HEARTBEAT'te dugum (big-endian) ve ariza devri /
 servis log olaylari.
+F7: Modbus TCP'deki guvenli posta kutusu (hangar_posta: HR 1000'e FC16
+istegi, IN 2000 yaniti, ayni istegin tekrari, bicimsiz cerceve) ve
+SEC_REPLAY log kaydi. Posta cercevesi posta_kutusu.h bicimindedir; sifreli
+metin ve etiket rastgele baytlardir (Lua etiketi dogrulamaz).
 
 Kullanim: python wireshark/test_dissector.py [--tshark YOL]
 Cikis kodu: 0 = hepsi gecti, 1 = en az biri basarisiz, 2 = tshark yok.
@@ -79,6 +83,56 @@ def paket(veri, dport, yayin=False, sport=5001):
     return dst_mac + KART_MAC + b"\x08\x00" + ip + udp
 
 
+def tcp_paket(veri, kartdan, seq, ack):
+    """Modbus TCP segmenti (PSH|ACK): kart 502, PC 50000. Saglama 0 (tshark denetlemez)."""
+    sport, dport = (502, 50000) if kartdan else (50000, 502)
+    src_ip, dst_ip = (KART_IP, PC_IP) if kartdan else (PC_IP, KART_IP)
+    tcp = struct.pack(">HHIIBBHHH", sport, dport, seq, ack, 5 << 4, 0x18, 65535, 0, 0) + veri
+    ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(tcp), 0, 0x4000, 64, 6, 0, *src_ip, *dst_ip)
+    ip = ip[:10] + struct.pack(">H", ip_saglama(ip)) + ip[12:]
+    mac = (PC_MAC + KART_MAC) if kartdan else (KART_MAC + PC_MAC)
+    return mac + b"\x08\x00" + ip + tcp
+
+
+def mbap(tid, pdu):
+    return struct.pack(">HHHB", tid, 0, len(pdu) + 1, 1) + pdu
+
+
+def posta_regs(cerceve_):
+    """posta kutusu cercevesi -> [boy, buyuk uclu paketli kelimeler] (hangar_guvenli.paketle)."""
+    b = cerceve_ + (b"\x00" if len(cerceve_) % 2 else b"")
+    return [len(cerceve_)] + list(struct.unpack(f">{len(b) // 2}H", b))
+
+
+def posta_paketleri():
+    """F7: 27 FC16 istek (CTR 5), 28 FC16 cevabi, 29 FC04 2000 istegi, 30 dogrulanmis yanit
+    (DIR 02, CTR 5), 31 ayni istegin tekrari, 32 exception 03, 33 VER 02 (bicimsiz)."""
+    istek = bytes([1, 1]) + struct.pack(">I", 5) + bytes.fromhex("b19bac") + bytes(range(0xA0, 0xB0))
+    yanit = bytes([1, 2]) + struct.pack(">I", 5) + bytes.fromhex("5e0012") + bytes(range(0xC0, 0xD0))
+    bicimsiz = bytes([2]) + istek[1:]
+
+    def fc16(tid, c):
+        r = posta_regs(c)
+        return mbap(tid, struct.pack(f">BHHB{len(r)}H", 0x10, 1000, len(r), 2 * len(r), *r))
+
+    r = posta_regs(yanit) + [0] * (72 - len(posta_regs(yanit)))
+    adu = [
+        (False, fc16(20, istek)),
+        (True, mbap(20, struct.pack(">BHH", 0x10, 1000, len(posta_regs(istek))))),
+        (False, mbap(21, struct.pack(">BHH", 0x04, 2000, 72))),
+        (True, mbap(21, struct.pack(">BB72H", 0x04, 144, *r))),
+        (False, fc16(22, istek)),
+        (True, mbap(22, bytes([0x90, 0x03]))),
+        (False, fc16(23, bicimsiz)),
+    ]
+    sira = {False: 1000, True: 9000}
+    paketler = []
+    for kartdan, veri in adu:
+        paketler.append(tcp_paket(veri, kartdan, sira[kartdan], sira[not kartdan]))
+        sira[kartdan] += len(veri)
+    return paketler
+
+
 def pcap_yaz(yol, paketler):
     with open(yol, "wb") as f:
         f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
@@ -137,6 +191,9 @@ def ornek_paketler():
     # F6: servis robotu 0x1F, robot 0x12'nin MOTOR arizasini onardi (BITTI)
     servis = cerceve(0x52, 0x1F, 0x12, 61, struct.pack(">BBBxH", 3, 0x12, 1, dugum(19, 5)))
     log_devir = cerceve(0x90, 0x01, 0x00, 10, bytes([0, len(devir)]) + b"".join(devir))
+    # F7: reddedilen posta kutusu istegi (CTR 68) log kaydi
+    log_sec = cerceve(0x90, 0x01, 0x00, 11, bytes([0, 1]) +
+                      log_kaydi(300, 0x03, 1, 0x0041, struct.pack("<I", 68), ts=10000))
     return [
         paket(tlm16, 5001),                         # 1 telemetri, 16 robot
         paket(hb, 5002, yayin=True),                # 2 heartbeat robot 0x13
@@ -164,6 +221,8 @@ def ornek_paketler():
         paket(ariza, 5002, yayin=True),             # 24 FAULT_REPORT robot 0x1A MOTOR (F6)
         paket(log_devir, 5003),                     # 25 LOG_RECORD: ROBOT_FAULT, FAILOVER, ... (F6)
         paket(servis, 5002, yayin=True),            # 26 SERVIS BITTI 0x1F -> 0x12 MOTOR (F6)
+        *posta_paketleri(),                         # 27-33 Modbus TCP posta kutusu (F7)
+        paket(log_sec, 5003),                       # 34 LOG_RECORD SEC_REPLAY CTR 68 (F7)
     ]
 
 
@@ -253,7 +312,7 @@ def main():
         denetle("hangar.crc.bad -> yalnizca bozuk CRC", t.kareler("hangar.crc.bad") == [4])
         denetle("hangar.len.bad -> kisa cerceve", t.kareler("hangar.len.bad") == [6])
         denetle("HANGAR olmayan UDP 5003 paketi cozulmez",
-                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 27)])
+                t.kareler("hangar") == [1, 2, 3, 4, 5, 6, *range(8, 27), 34])
         denetle("dokumandaki E-STOP CRC'si 0xEE34 ve gecerli",
                 t.alanlar("frame.number == 3", "hangar.crc")[0][0].lower() == "0xee34"
                 and 3 not in t.kareler("hangar.crc.bad"))
@@ -385,6 +444,34 @@ def main():
         denetle("Info sutunu 26: BITTI robot 12 MOTOR (19, 5)",
                 "SERVIS" in bilgi[26] and "BITTI robot 12 MOTOR (19, 5)" in bilgi[26], f"({bilgi[26]})")
         denetle("Info sutunu 2: HEARTBEAT COMM (3, 4)", "COMM (3, 4)" in bilgi[2], f"({bilgi[2]})")
+
+        # F7: guvenli posta kutusu (Modbus TCP, port 502)
+        denetle("hangar_posta: istek 27 ve tekrari 31, yanit 30",
+                (t.kareler("hangar_posta.yon == 1"), t.kareler("hangar_posta.yon == 2")) == ([27, 31], [30]),
+                f"({t.kareler('hangar_posta.yon == 1')}, {t.kareler('hangar_posta.yon == 2')})")
+        p = t.alanlar("frame.number == 27", "hangar_posta.boy", "hangar_posta.ver", "hangar_posta.ctr",
+                      "hangar_posta.sifreli", "hangar_posta.etiket")[0]
+        denetle("posta istegi: boy 25, VER 1, CTR 5, sifreli b19bac, 16 bayt etiket",
+                [p[0], p[1].lower(), p[2], p[3].replace(":", ""), len(p[4].replace(":", ""))] ==
+                ["25", "0x01", "5", "b19bac", 32], f"({p})")
+        y = t.alanlar("frame.number == 30", "hangar_posta.ctr", "hangar_posta.sifreli")[0]
+        denetle("posta yaniti (FC04 2000): CTR 5, sifreli 5e0012", [y[0], y[1].replace(":", "")] == ["5", "5e0012"],
+                f"({y})")
+        denetle("hangar_posta.tekrar -> yalnizca 31, ilk gorulen 27",
+                t.kareler("hangar_posta.tekrar") == [31] and
+                t.alanlar("frame.number == 31", "hangar_posta.ilk")[0][0] == "27")
+        # -T fields'te _ws.col.info postdissector'dan once dolar; paket listesi satirina bakilir
+        ozet = t.calistir("-Y", "frame.number == 31").strip()
+        denetle("Info sutunu 31: [posta istek CTR 5] [TEKRAR]",
+                ozet.endswith("[posta istek CTR 5] [TEKRAR]"), f"({ozet})")
+        denetle("reddedilen istek: modbus.exception_code == 3 -> 32",
+                t.kareler("modbus.exception_code == 3") == [32])
+        denetle("VER 02 -> bicimsiz posta cercevesi (alanlara ayrilmaz)",
+                t.kareler("hangar_posta && !hangar_posta.ver") == [33])
+        ag7 = t.calistir("-Y", "frame.number == 34", "-V")
+        denetle("kayit etiketi: SEC_REPLAY posta kutusu, istek CTR 68",
+                "#300 MODBUS WARN  SEC_REPLAY posta kutusu, istek CTR 68" in ag7)
+        denetle("hangar.log.event == 0x0041 -> 34", t.kareler("hangar.log.event == 0x0041") == [34])
 
         denetle("tshark/Lua hata vermedi", not t.hatalar, f"({t.hatalar[:2]})")
 
