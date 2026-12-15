@@ -1,7 +1,7 @@
 /*
  * safety.h - Safety gorevi: E-STOP butonu, SafetyQueue, depo modlari (F5)
  *
- * Kaynak: tasarim dokumani "Gorev tasarimi" (Safety: oncelik 12, 256
+ * Kaynak: tasarim dokumani "Gorev tasarimi" (Safety: oncelik 13, 256
  * kelime, queue set: buton semaforu + SafetyQueue) ve "Modlar".
  *
  *  - PC13 (kart uzerindeki mavi B1 butonu) EXTI kesmesi: EXTI15_10'u

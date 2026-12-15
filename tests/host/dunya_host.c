@@ -8,6 +8,8 @@
 #include "kilit.h"
 #include "kinematik.h"
 #include "modlar.h"
+#include "planlayici.h"
+#include "olcum_host.h"
 
 #include <string.h>
 
@@ -121,6 +123,8 @@ void dunya_kur(dunya_t *w, uint32_t tohum)
     w->tohum = tohum;
     kilit_baslat();
     bus_host_temizle();
+    planlayici_baslat();            /* F8: yuvalar bos */
+    g_olcum_host.an_us = 0U;
     dispatcher_dunya_kur(tohum);
     dispatcher_baslat(tohum);
     dispatcher_depo_modlari(w->depo_modu);     /* hepsi NORMAL */
@@ -186,6 +190,10 @@ void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna)
         hb[k] = (uint16_t)(((w->simdi_ms - w->son_hb_ms[k]) > 0xFFFFU) ?
                            0xFFFFU : (w->simdi_ms - w->son_hb_ms[k]));
     }
+    /* F8: yol planlayici (kartta kendi gorevi, PLAN_T_MS = robot adimi):
+     * robotlarin bu adimda biraktigi istekler; sonuc bir sonraki adimda. */
+    g_olcum_host.an_us = w->simdi_ms * 1000U;
+    planlayici_cerceve();
     otobus(w, ayna);
     w->dsp_sayac = (uint8_t)((w->dsp_sayac + 1U) % DUNYA_DSP_ADIM);
     if (w->dsp_sayac == 0U)

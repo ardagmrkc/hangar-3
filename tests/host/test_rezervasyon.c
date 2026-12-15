@@ -1,6 +1,6 @@
-/* rezervasyon.c testleri: hucre rezervasyonu (carpisma onleme), iki
- * katman, yol boyunca sirali alma, bekleme kaydi, toplu birakma ve
- * ReservationMutex'in kilit sirasindaki yeri (2). */
+/* rezervasyon.c testleri: durulan yerlerin rezervasyonu (park, sarj), iki
+ * katman, toplu birakma, robot kayitlari ve ReservationMutex'in kilit
+ * sirasindaki yeri (2). */
 #include "unity.h"
 #include "rezervasyon.h"
 #include "kilit.h"
@@ -64,48 +64,9 @@ static void test_katmanlar_bagimsiz(void)
     TEST_ASSERT_EQUAL_UINT32(0U, rez_robot_hucre_sayisi(R1, REZ_KATMAN_HAVA));
 }
 
-/* Yol boyunca sirali alma: ilk alinamayanda durur. */
-static void test_yol_boyunca_sirali(void)
+static void test_robotu_birak(void)
 {
-    dugum_t yol[6];
-    uint8_t eng = 0xEEU;
     int32_t i;
-
-    for (i = 0; i < 6; i++)
-    {
-        yol[i] = H(i, 1);
-    }
-    TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R1, REZ_KATMAN_YER, yol[0]));  /* bulundugu hucre */
-    TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R2, REZ_KATMAN_YER, yol[4]));
-
-    /* yol[1..5]: 1, 2, 3 alinir, 4 R2'nin. */
-    TEST_ASSERT_EQUAL_UINT16(3U, rez_yol_al(R1, REZ_KATMAN_YER, yol, 0U, 5U, &eng));
-    TEST_ASSERT_EQUAL_UINT8(R1, rez_sahibi(REZ_KATMAN_YER, yol[3]));
-    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_sahibi(REZ_KATMAN_YER, yol[5]));
-    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_bekledigi(R1));
-    TEST_ASSERT_EQUAL_UINT32(4U, rez_robot_hucre_sayisi(R1, REZ_KATMAN_YER));
-
-    /* Onundeki ilk hucre doluysa hic alinmaz ve bekledigi yazilir. */
-    TEST_ASSERT_EQUAL_UINT16(0U, rez_yol_al(R1, REZ_KATMAN_YER, yol, 3U, 5U, &eng));
-    TEST_ASSERT_EQUAL_UINT8(R2, eng);
-    TEST_ASSERT_EQUAL_UINT8(R2, rez_bekledigi(R1));
-
-    /* R2 gidince kalan alinir, bekleme kaydi silinir. */
-    rez_robotu_birak(R2, REZ_KATMAN_YER, (dugum_t)HRT_YOK);
-    TEST_ASSERT_EQUAL_UINT16(2U, rez_yol_al(R1, REZ_KATMAN_YER, yol, 3U, 5U, &eng));
-    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_bekledigi(R1));
-
-    /* Gecersiz girdiler. */
-    TEST_ASSERT_EQUAL_UINT16(0U, rez_yol_al(R1, REZ_KATMAN_YER, NULL, 0U, 5U, &eng));
-    TEST_ASSERT_EQUAL_UINT16(0U, rez_yol_al(R1, REZ_KATMAN_SAYISI, yol, 0U, 5U, &eng));
-}
-
-static void test_robotu_birak_ve_engeller(void)
-{
-    static uint8_t engel[HRT_DUGUM_SAYISI];
-    int32_t i;
-    uint32_t say = 0U;
-    uint32_t d;
 
     for (i = 0; i < 4; i++)
     {
@@ -113,17 +74,6 @@ static void test_robotu_birak_ve_engeller(void)
     }
     TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R2, REZ_KATMAN_YER, H(10, 1)));
     TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R2, REZ_KATMAN_HAVA, H(11, 1)));
-
-    /* Baskalarinin yer katmanindaki hucreleri engel; kendi hucreleri degil. */
-    rez_engeller(R1, REZ_KATMAN_YER, engel);
-    for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
-    {
-        say += engel[d];
-    }
-    TEST_ASSERT_EQUAL_UINT32(1U, say);
-    TEST_ASSERT_EQUAL_UINT8(1U, engel[H(10, 1)]);
-    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(11, 1)]);
-    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(0, 1)]);
 
     /* Bulundugu hucre haric hepsini birakir. */
     rez_robotu_birak(R1, REZ_KATMAN_YER, H(2, 1));
@@ -141,57 +91,6 @@ static void test_robotu_birak_ve_engeller(void)
     TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_sahibi(REZ_KATMAN_HAVA, H(11, 1)));
 }
 
-/* F6: arizali robot iki hucre tutar (bulundugu ve onundeki); hucreleri
- * yalnizca o hareketsizken kalici engeldir. */
-static void test_hareketsiz_robot(void)
-{
-    static uint8_t engel[HRT_DUGUM_SAYISI];
-    int32_t i;
-    uint32_t say = 0U;
-    uint32_t d;
-
-    for (i = 0; i < 4; i++)
-    {
-        TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R1, REZ_KATMAN_YER, H(i, 1)));
-    }
-    TEST_ASSERT_EQUAL_UINT32(1U, rez_al(R2, REZ_KATMAN_YER, H(10, 1)));
-    rez_robotu_birak_iki(R1, REZ_KATMAN_YER, H(1, 1), H(2, 1));
-    TEST_ASSERT_EQUAL_UINT32(2U, rez_robot_hucre_sayisi(R1, REZ_KATMAN_YER));
-    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_sahibi(REZ_KATMAN_YER, H(0, 1)));
-    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_sahibi(REZ_KATMAN_YER, H(3, 1)));
-
-    rez_hareketsiz_engeller(R2, REZ_KATMAN_YER, engel);
-    for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
-    {
-        say += engel[d];
-    }
-    TEST_ASSERT_EQUAL_UINT32(0U, say);      /* kimse arizali degil */
-
-    rez_hareketsiz_yaz(R1, 1U);
-    TEST_ASSERT_EQUAL_UINT8(1U, rez_hareketsiz(R1));
-    TEST_ASSERT_EQUAL_UINT8(0U, rez_hareketsiz(R2));
-    rez_hareketsiz_engeller(R2, REZ_KATMAN_YER, engel);
-    for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
-    {
-        say += engel[d];
-    }
-    TEST_ASSERT_EQUAL_UINT32(2U, say);
-    TEST_ASSERT_EQUAL_UINT8(1U, engel[H(1, 1)]);
-    TEST_ASSERT_EQUAL_UINT8(1U, engel[H(2, 1)]);
-    rez_hareketsiz_engeller(R1, REZ_KATMAN_YER, engel);     /* kendi hucreleri degil */
-    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(1, 1)]);
-    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(10, 1)]);           /* R2 hareketli */
-
-    rez_hareketsiz_yaz(R1, 0U);
-    rez_hareketsiz_engeller(R2, REZ_KATMAN_YER, engel);
-    TEST_ASSERT_EQUAL_UINT8(0U, engel[H(1, 1)]);
-    rez_hareketsiz_yaz(R1, 1U);
-    rez_sifirla();
-    TEST_ASSERT_EQUAL_UINT8(0U, rez_hareketsiz(R1));
-    rez_hareketsiz_yaz(0x05U, 1U);                          /* gecersiz kimlik */
-    TEST_ASSERT_EQUAL_UINT8(0U, rez_hareketsiz(0x05U));
-}
-
 static void test_hedef_ve_konum_kayitlari(void)
 {
     rez_hedef_yaz(R1, H(7, 7));
@@ -204,7 +103,7 @@ static void test_hedef_ve_konum_kayitlari(void)
     TEST_ASSERT_EQUAL_HEX16(HRT_YOK, rez_konum(R1));
     /* Gecersiz robot kimligi. */
     TEST_ASSERT_EQUAL_HEX16(HRT_YOK, rez_hedef(0x05U));
-    TEST_ASSERT_EQUAL_UINT8(REZ_BOS, rez_bekledigi(0x40U));
+    TEST_ASSERT_EQUAL_HEX16(HRT_YOK, rez_konum(0x40U));
 }
 
 static void test_gecersiz_girdiler(void)
@@ -238,9 +137,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_tek_hucre);
     RUN_TEST(test_katmanlar_bagimsiz);
-    RUN_TEST(test_yol_boyunca_sirali);
-    RUN_TEST(test_robotu_birak_ve_engeller);
-    RUN_TEST(test_hareketsiz_robot);
+        RUN_TEST(test_robotu_birak);
     RUN_TEST(test_hedef_ve_konum_kayitlari);
     RUN_TEST(test_gecersiz_girdiler);
     RUN_TEST(test_kilit_sirasi);

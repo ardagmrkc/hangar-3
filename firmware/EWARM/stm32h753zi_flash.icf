@@ -4,11 +4,14 @@
  *
  * HANGAR-3 bellek yerlesimi (tablo ve MPU bolgeleri: Core/Inc/mpu_config.h;
  * adresler orayla ayni olmali, acilista mpu_yerlesimi_dogrula() denetler):
- *   ITCM   0x00000000  ilk 1 KB NULL korumasi (bos), kalan: .textrw
- *   DTCM   0x20000000  readwrite (degiskenler, statik gorev yiginlari), CSTACK
+ *   ITCM   0x00000000  ilk 1 KB NULL korumasi (bos), kalan: .textrw ve F8 adim 5:
+ *          kontrol + planlama kodu (KONTROL_KODU; acilista flash'tan kopya)
+ *   DTCM   0x20000000  readwrite (degiskenler, statik gorev yiginlari), CSTACK,
+ *          .dtcm_ram (F8: robot baglamlari, planlayici yuvalari)
  *          sonu: .noinit_dtcm (F5 fault kaydi, boot sayaci, kara kutu):
  *          resette silinmez, yeri derlemeden derlemeye sabit kalir
- *   AXI    0x24000000  .axi_sram (FreeRTOS heap), HEAP
+ *   AXI    0x24000000  .axi_sram (FreeRTOS heap, kuyruk alanlari; silinmez),
+ *          .axi_bss (F8: servis yiginlari / kopyalari; acilista sifir), HEAP
  *   SRAM1  0x30000000  DMA bolgesi, MPU ile onbelleksiz:
  *            ETH_DESC_region (ilk 1 KB, MPU: Device) .RxDescripSection, .TxDescripSection
  *            DMA_region      (kalan 127 KB)       .EthBuffersSection, .dma_buffer
@@ -87,7 +90,20 @@ define block CSTACK     with alignment = 8, size = __ICFEDIT_size_cstack__     {
 define block PROC_STACK with alignment = 8, size = __ICFEDIT_size_proc_stack__ { };
 define block HEAP       with alignment = 8, size = __ICFEDIT_size_heap__       { };
 
-initialize by copy { readwrite };
+/* F8 adim 5: robot kontrol yolu ve planlayici ITCM'den calisir (onbellek
+ * disi, tek cevrim; WCET derlemesindeki I-cache bosaltmasindan etkilenmez).
+ * Kopyalanan kod "rw code" olur; blok onu secer (yoksa "rw" ile DTCM'e duser).
+ * Sabit veriler flash'ta kalir. Flash <-> ITCM cagrilari icin ILINK veneer
+ * ekler. */
+define block KONTROL_KODU with alignment = 8 {
+    rw code object robot_gorevi.o, rw code object davranis.o,
+    rw code object kinematik.o,    rw code object rezervasyon.o,
+    rw code object harita.o,       rw code object yol.o,
+    rw code object plan_is.o,      rw code object planlayici.o };
+initialize by copy { readwrite, ro code object robot_gorevi.o, ro code object davranis.o,
+                     ro code object kinematik.o, ro code object rezervasyon.o,
+                     ro code object harita.o, ro code object yol.o,
+                     ro code object plan_is.o, ro code object planlayici.o };
 /* Ethernet bolumleri acilista sifirlanmaz/kopyalanmaz: surucu tanimlayicilari
  * kendisi sifirlar (memset), tamponlari DMA ve IP yigini doldurur. */
 do not initialize  { section .TxDescripSection, section .RxDescripSection, section .EthBuffersSection };
@@ -109,12 +125,12 @@ place in FLASH_region  { readonly };
 place in QSPI_region   { readonly section application_specific_ro };
 //place in NORPSR_region { };
 //place in NAND_region { };
-place in ITCMR_region  { section .textrw };
+place in ITCMR_region  { section .textrw, block KONTROL_KODU };
 place in DTCMR_region  { readwrite, section .dtcm_ram, block CSTACK, block PROC_STACK };
 /* "place at end of" tek aralikli bolge ister: DTCM'in ikinci 64 KB'inin sonu. */
 define region DTCMR2_region = mem:[from __ICFEDIT_region_DTCMR2_start__ to __ICFEDIT_region_DTCMR2_end__];
 place at end of DTCMR2_region { block NOINIT_DTCM };
-place in AXISR_region  { section .axi_sram, block HEAP };
+place in AXISR_region  { section .axi_sram, section .axi_bss, block HEAP };
 place in SRAM_region   { section .sram };
 place in ETH_DESC_region { section .TxDescripSection, section .RxDescripSection };
 place in DMA_region      { section .EthBuffersSection, section .dma_buffer };

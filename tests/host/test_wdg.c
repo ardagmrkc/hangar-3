@@ -24,7 +24,8 @@ static void test_zaman_asimlari(void)
     TEST_ASSERT_EQUAL_UINT16(150U, g_wdg[WDG_DISPATCHER].timeout_ms);
     TEST_ASSERT_EQUAL_UINT16(150U, g_wdg[WDG_ROBOT0].timeout_ms);
     TEST_ASSERT_EQUAL_UINT16(150U, g_wdg[WDG_ROBOT0 + 15].timeout_ms);
-    TEST_ASSERT_EQUAL_UINT32(24U, (uint32_t)WDG_SLOT);
+    TEST_ASSERT_EQUAL_UINT16(150U, g_wdg[WDG_PLANLAYICI].timeout_ms);
+    TEST_ASSERT_EQUAL_UINT32(25U, (uint32_t)WDG_SLOT);
 }
 
 static void test_checkin_sifira_donmez(void)
@@ -182,7 +183,9 @@ static void test_slot_adlari(void)
     TEST_ASSERT_EQUAL_STRING("Monitor", wdg_slot_adi(WDG_MONITOR));
     TEST_ASSERT_EQUAL_STRING("Robot10", wdg_slot_adi(WDG_ROBOT0));
     TEST_ASSERT_EQUAL_STRING("Robot1F", wdg_slot_adi(WDG_ROBOT0 + 15));
-    TEST_ASSERT_EQUAL_STRING("?", wdg_slot_adi(24U));
+    TEST_ASSERT_EQUAL_STRING("Planlayici", wdg_slot_adi(WDG_PLANLAYICI));
+    TEST_ASSERT_EQUAL_STRING("?", wdg_slot_adi(WDG_SLOT));
+    TEST_ASSERT_EQUAL_STRING("?", wdg_slot_adi(31U));
     /* deadlock: Dispatcher + Robot10 -> ilk ad Dispatcher */
     TEST_ASSERT_EQUAL_STRING("Dispatcher", wdg_ilk_ad((1UL << WDG_DISPATCHER) | (1UL << WDG_ROBOT0)));
     TEST_ASSERT_NULL(wdg_ilk_ad(0U));

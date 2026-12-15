@@ -15,6 +15,8 @@
 #include "envanter.h"
 #include "harita.h"
 #include "kilit.h"
+#include "olcum_host.h"
+#include "planlayici.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -201,7 +203,16 @@ static void test_siparisli_dunyada_fiziksel_sinirlar(void)
         dsp_ozet_t o;
 
         kur(tohumlar[i]);
+        (void)memset(&g_olcum_host, 0, sizeof(g_olcum_host));
         surdur(600000U, 1U);         /* 10 dakika */
+        /* F8: bir planlayici isindeki arama sayisi: yanasma 1 + yol 1
+         * (PLAN_IS_AZAMI_BFS). Robotlar birbirinin uzerinden gectigi icin
+         * tikanma / geri cekilme aramasi yok; once robot adiminda 8'e
+         * cikabiliyordu. */
+        printf("tohum %u: %u arama, adimda en cok %u\n", (unsigned)tohumlar[i],
+               (unsigned)g_olcum_host.bfs, (unsigned)g_olcum_host.is_bfs_max);
+        TEST_ASSERT_TRUE(g_olcum_host.bfs > 0U);
+        TEST_ASSERT_TRUE(g_olcum_host.is_bfs_max <= PLAN_IS_AZAMI_BFS);
 
         for (k = 0U; k < w.adet; k++)
         {
@@ -230,6 +241,41 @@ static void test_siparisli_dunyada_fiziksel_sinirlar(void)
         TEST_ASSERT_TRUE(dispatcher_ozet(&o));
         TEST_ASSERT_TRUE(o.siparis_teslim > 0U);
         TEST_ASSERT_EQUAL_UINT32(0U, g_kilit.sira_ihlali);
+    }
+}
+
+/* F8: robotun yol aramalari planlayicida (plan_is.c asamalari). Planlayici
+ * senkron calisinca (istek konunca is hemen biter, robot sonucu ayni adimda
+ * alir) 10 dakikalik siparisli dunyanin izi (yatay yol + son konumlar) ve
+ * arama sayisi sabittir: davranisi istemeden degistiren her degisiklik
+ * burada yakalanir. Davranis bilerek degistirilirse izler guncellenir
+ * (son degisiklik: robotlar birbirinin uzerinden gecer, F8). */
+static void test_planlayici_senkron_davranis_izi(void)
+{
+    static const uint32_t tohumlar[] = { 73U, 1U };
+    static const uint32_t izler[] = { 0x8F61A592U, 0x3C17E210U };
+    static const uint32_t aramalar[] = { 286U, 302U };
+    uint32_t i;
+
+    for (i = 0U; i < (sizeof(tohumlar) / sizeof(tohumlar[0])); i++)
+    {
+        uint32_t iz = 0U;
+        uint8_t k;
+
+        kur(tohumlar[i]);
+        planlayici_senkron(1U);
+        (void)memset(&g_olcum_host, 0, sizeof(g_olcum_host));
+        surdur(600000U, 1U);
+        planlayici_senkron(0U);
+        for (k = 0U; k < w.adet; k++)
+        {
+            iz = (iz * 31U) + oz.yatay_mm[k] + (uint32_t)w.robotlar[k].pos.x_mm +
+                 (uint32_t)w.robotlar[k].pos.y_mm;
+        }
+        printf("tohum %u: iz 0x%08X, %u arama\n", (unsigned)tohumlar[i], (unsigned)iz,
+               (unsigned)g_olcum_host.bfs);
+        TEST_ASSERT_EQUAL_HEX32(izler[i], iz);
+        TEST_ASSERT_EQUAL_UINT32(aramalar[i], g_olcum_host.bfs);
     }
 }
 
@@ -826,6 +872,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_siparisli_dunyada_fiziksel_sinirlar);
+    RUN_TEST(test_planlayici_senkron_davranis_izi);
     RUN_TEST(test_estop_ayni_adimda_durdurur);
     RUN_TEST(test_arizali_robot_hareket_etmez);
     RUN_TEST(test_move_kaldirilan_robot_yatayda_gitmez);

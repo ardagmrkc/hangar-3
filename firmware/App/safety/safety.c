@@ -20,6 +20,7 @@
 #include "regmap.h"
 #include "log_kayit.h"
 #include "wdg.h"
+#include "wcet.h"
 
 #include <string.h>
 
@@ -269,7 +270,11 @@ static void safety_gorevi(void *parametre)
 
     for (;;)
     {
-        QueueSetMemberHandle_t const uye = xQueueSelectFromSet(kume, pdMS_TO_TICKS(SAFETY_BEKLEME_MS));
+        QueueSetMemberHandle_t uye;
+
+        WCET_IS_BITIR(WCET_SAFETY);
+        uye = xQueueSelectFromSet(kume, pdMS_TO_TICKS(SAFETY_BEKLEME_MS));
+        WCET_IS_BASLA(WCET_SAFETY);
 
         wdg_checkin(WDG_SAFETY);
         if (uye == (QueueSetMemberHandle_t)g_btn_sem)
@@ -322,6 +327,7 @@ void safety_init(uint8_t guvenli_mod)
     h = xTaskCreateStatic(safety_gorevi, "Safety", YIGIN_SAFETY, NULL, ONCELIK_SAFETY,
                           safety_yigini, &safety_tcb);
     configASSERT(h != NULL);
+    wcet_kaydet(h, WCET_SAFETY);
 
     donanim_kur();
 }

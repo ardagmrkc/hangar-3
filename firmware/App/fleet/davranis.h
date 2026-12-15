@@ -6,26 +6,21 @@
  * yoksa kendi bakar: batarya azsa sarja (ChargeSem), degilse park yerine
  * gider.
  *
- * Kurallar (tasarim dokumani "Hareket modeli", "Kilitlenme turleri"):
+ * Kurallar (tasarim dokumani "Hareket modeli"):
  *  - 2 ms adim (dokuman 50 ms der), trapez profil, a_max 1000 mm/s^2, tipin v_max'i,
- *  - robot bir hucreye girmeden once onu rezerve eder (rezervasyon.h);
- *    durdugu yerden onundeki duz parcadan en fazla DV_ONDEN_AYIR hucreyi
- *    tek seferde alir, gectigi hucreleri birakir. Giderken duz yolun
- *    devamini fren yolu bitmeden hucre hucre ayirir ve durmadan surer
- *    (parca_uzat); ayiramazsa ayrilmis son hucrede a_max ile durur,
- *  - raf ya da istasyon gibi gecilemeyen hedefe, bos koridor komsularindan
+ *  - robotlar birbirinin uzerinden gecer (README "Hareket modeli": proje
+ *    robot davranisini degil RTOS'u gosterir; carpisma onleme ve kilitlenme
+ *    cozumu kaldirildi). Robot durdugu yerden duz parcanin en fazla
+ *    DV_ONDEN_AYIR hucresini surer, giderken duz yolun devamini fren yolu
+ *    bitmeden ekleyip durmadan gider (parca_uzat). Hucre rezervasyonu
+ *    (rezervasyon.h) yalnizca durulan yerler icindir: park ve sarj yeri,
+ *  - raf ya da istasyon gibi gecilemeyen hedefe, koridor komsularindan
  *    yolu en kisa olanindan yanasir,
- *  - rezervasyon 2 s alinamazsa baska robotlarin hucrelerini engel sayip
- *    yeniden planlar; karsilikli bekleme (dongu) varsa sira kimlige gore
- *    gelir: once dongudeki en buyuk kimlik cevre yol arar, yoksa digerinin
- *    yolu uzerinde olmayan en yakin bos hucreye geri cekilir ve rastgele
- *    1-3 s bekler (dusuk kimlik once gecer); o sikismissa sira bir
- *    kucugune gecer,
  *  - TRANSFER'de rampa yuvasi (DockSem) rampaya DV_RAMPA_AYIR_HUCRE hucre
  *    kala ayrilir; yuva yoksa robot rampa hucresine girmeden bekler,
  *  - batarya %30'un altindaki bos robot sarja gider; her depoda 2 istasyon
  *    (ChargeSem), istasyon yoksa bekler,
- *  - park ve sarj yerleri ceptir (harita.c): bekleyen robot yol kesmez,
+ *  - park ve sarj yerleri ceptir (harita.c); robot gidecegi yeri ayirir,
  *  - DETECT ya da COUNT yetenegi olan robot gectigi her hucrede yanindaki
  *    raflari tarar; bozuk urun gorurse envantere bildirir (INVENTORY),
  *  - urunu aldiktan sonra robot isi birakmaz (urun yolda kalmasin): yol
@@ -96,6 +91,7 @@
 #include "kinematik.h"
 #include "yol.h"
 #include "bus.h"
+#include "plan_is.h"
 
 #define DV_PROGRAM_AZAMI        10U
 #define DV_DUSUK_BATARYA        20U     /* dokuman: altinda is verilmez (pay)  */
@@ -103,14 +99,8 @@
 #define DV_MESAFE_BASINA_YUZDE  30000U  /* mm: her 30 m'de batarya %1 duser    */
 #define DV_SARJ_MS_YUZDE        200U    /* sarjda her 200 ms'de %1             */
 #define DV_PARK_BEKLEME_MS      1000U   /* bos kalinca parka gitmeden once     */
-#define DV_YENIDEN_PLAN_MS      2000U   /* dokuman: 2 s bekle, yeniden planla  */
-#define DV_YOL_ZAMAN_ASIMI_MS   120000U /* urun alinmadan once en fazla        */
-/* F5 tahliye: cikis tek hucre (dis kapi). Birden cok robot ayni anda
- * tahliye olurken ilk varan kapiyi tutar; digerlerinin yolu tikanir. Toplam
- * bu kadar tikali bekleyen robot oldugu yerde durur (README, sadelestirme). */
-#define DV_TAHLIYE_BEKLEME_MS   10000U
-#define DV_GERI_CEKIL_MS        15000U  /* dongu olmasa da bu kadar tikaliysa yol ac */
-#define DV_ONDEN_AYIR           3U      /* bir seferde onden ayrilan en fazla hucre */
+#define DV_YOL_ZAMAN_ASIMI_MS   120000U /* urun alinmadan once en fazla (yol yok) */
+#define DV_ONDEN_AYIR           3U      /* bir duz parcada en fazla hucre (sonra uzatilir) */
 #define DV_RAMPA_AYIR_HUCRE     3U      /* TRANSFER: rampa yuvasi son 3 hucrede ayrilir */
 #define DV_UCUS_Z_MM            6000    /* drone raflarin ustunden gecer       */
 #define DV_INSPECT_MS           2000U
@@ -182,8 +172,6 @@ typedef struct
 
 typedef struct
 {
-    uint32_t replan;        /* yeniden planlama               */
-    uint32_t geri_cekilme;  /* kilitlenme cozumu              */
     uint32_t red;           /* reddedilen is                  */
     uint32_t biten_is;
     uint32_t basarisiz_is;
@@ -231,7 +219,7 @@ typedef struct
     uint32_t     rng;
     uint8_t      mod;           /* DV_MOD_*                          */
     uint8_t      katman;        /* REZ_KATMAN_*                      */
-    dugum_t      dugum;         /* bulunulan (tutulan) hucre         */
+    dugum_t      dugum;         /* bulunulan hucre                   */
 
     dv_op_t      program[DV_PROGRAM_AZAMI];
     uint8_t      op_sayisi;
@@ -251,7 +239,6 @@ typedef struct
     uint8_t      askiya_istendi;/* Dispatcher isi birakmasini istedi */
     uint8_t      depo_modu[HNG_DEPO_SAYISI]; /* F5: HNG_MOD_*        */
     uint8_t      tahliye_bitti; /* F5: tahliye noktasina varildi (ya da yol yok) */
-    uint32_t     tahliye_bekleme_ms;    /* F5: tahliyede tikali gecen toplam */
     uint8_t      ariza;         /* F6: HNG_ARIZA_* (enjekte)         */
     uint8_t      batarya_once;  /* F6: BATARYA arizasindan onceki    */
     uint32_t     kira_ms;       /* F6: son kira yenilemeden beri     */
@@ -263,18 +250,16 @@ typedef struct
     uint32_t     rapor_ms;      /* F6: FAULT_REPORT tekrari          */
     dv_servis_t  sv;            /* F6: yalnizca SERVIS tipi          */
 
-    dugum_t      yol[YOL_AZAMI_BOY];
+    /* F8: yol planlayicidan gelir (plan_is.h); robot kendi yuvasindaki iki
+     * tampondan birini kullanir, sonucu alinca tutamaci degistirir. */
+    const dugum_t *yol;
     uint16_t     yol_boyu;
     uint16_t     yol_ind;
     uint16_t     parca_son;
     uint8_t      parca_aktif;
-    uint8_t      geri_cekiliyor;
-    dugum_t      git_hedef;
-    uint8_t      engelleyen;
     uint8_t      rampa;         /* TRANSFER: ayrilan rampa yuvasi    */
-    uint32_t     bekleme_ms;    /* rezervasyon beklemesi             */
-    uint32_t     git_ms;        /* ilerlemesiz gecen sure            */
-    uint32_t     mola_ms;       /* geri cekilme sonrasi bekleme      */
+    dugum_t      git_hedef;
+    uint32_t     git_ms;        /* yolsuz gecen sure                 */
     kin_parca_t  parca;
 
     uint32_t     sure_ms;
@@ -284,8 +269,14 @@ typedef struct
     uint16_t     mesaj_sira;
 
     dv_sayac_t   sayac;
-    yol_calisma_t calisma;
-    uint8_t      isaret[HRT_DUGUM_SAYISI];
+
+    /* F8: planlayici istegi (robot tarafi) */
+    plan_istek_t plan_istek;    /* yuvaya konacak (ya da konmus) son istek */
+    uint16_t     plan_sira;     /* son istegin numarasi                    */
+    uint8_t      plan_k;        /* yuva (robot k)                          */
+    uint8_t      plan_bekliyor; /* sonuc bekleniyor (robot yerinde durur)  */
+    uint8_t      plan_konuldu;  /* istek yuvada (yuva bosalinca konur)     */
+    uint8_t      yol_tampon;    /* kullanilan yol tamponu (0 / 1)          */
 } davranis_t;
 
 /* Tipin parametreleri; gecersiz tipte hepsi 0. */

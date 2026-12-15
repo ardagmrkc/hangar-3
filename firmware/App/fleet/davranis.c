@@ -12,6 +12,8 @@
 #include "is_tablosu.h"
 #include "bus_router.h"
 #include "log_kayit.h"
+#include "bfs_olcum.h"
+#include "planlayici.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -19,11 +21,7 @@
 #define XORSHIFT_SIFIR_YERINE   0x9E3779B9U
 #define UM_YUZDE                ((uint32_t)DV_MESAFE_BASINA_YUZDE * 1000U)
 #define DENEME_AZAMI            20U     /* envanter/is tablosu cevabi tekrar */
-#define MOLA_ASGARI_MS          1000U   /* geri cekildikten sonra bekleme   */
-#define MOLA_ARALIK_MS          2001U   /* 1 .. 3 s                          */
 #define SONUC_YOK               0xFFU
-#define DONGU_YOK               0xFFU
-#define YANASMA_DOLU_CEZA       8U      /* hucre: dolu yanasma yeri cezasi  */
 
 static const dv_tip_t tipler[HNG_ROBOT_TIP_SAYISI] =
 {
@@ -282,6 +280,7 @@ static void program_temizle(davranis_t *d, uint8_t mod)
     d->yol_boyu = 0U;
     d->parca_aktif = 0U;
     d->mod = mod;
+    d->plan_bekliyor = 0U;     /* F8: gelecek sonuc eski programin: atilir */
 }
 
 /* Ucan robot icin hedefe gitmek: kalk, havadan git; yer robotu icin git. */
@@ -435,277 +434,150 @@ static uint16_t duz_parca_sonu(const davranis_t *d, uint16_t bas)
     return son;
 }
 
-/* F6: arizali (hareketsiz) robotlarin hucreleri engel (d->isaret); kendi
- * hucrem ve gidecegim hucre haric: hedefi arizali robot tutuyorsa onunde
- * beklenir (eski davranis). */
-static const uint8_t *hareketsiz_engel(davranis_t *d, const robot_t *r)
+/* ---- F8: yol planlayicisina istek (plan_is.h) ----------------------------
+ * Robot BFS yapmaz: yol gerektiginde istegi kendi yuvasina birakir ve
+ * sonuc gelene kadar yerinde bekler (butun planlama noktalarinda parca
+ * bitmistir: robot hucre merkezinde, hizi 0). Istekler numaralidir:
+ * yalnizca beklenen son istegin sonucu alinir; program degisirse
+ * (program_temizle) gelen sonuc atilir ve sayilir (yuvanin bayat sayaci). */
+
+/* Istegin ortak alanlari; cagiran ture ozgu alanlari doldurur, sonra
+ * plan_yolla. op: GIT islemi (NULL: yok). */
+/* Yuvasi olmayan robot (gecersiz kimlik) icin: yol hic gelmez. */
+static const dugum_t bos_yol[1] = { (dugum_t)HRT_YOK };
+
+static plan_istek_t *plan_hazirla(davranis_t *d, const robot_t *r, uint8_t tur,
+                                  const dv_op_t *op)
 {
-    rez_hareketsiz_engeller(r->id, d->katman, d->isaret);
-    if (d->dugum < HRT_DUGUM_SAYISI)
+    plan_istek_t *const i = &d->plan_istek;
+
+    (void)memset(i, 0, sizeof(*i));
+    d->plan_sira++;
+    i->tur = tur;
+    i->robot = r->id;
+    i->ucan = ucan(r);
+    i->bas = d->dugum;
+    i->git_hedef = d->git_hedef;
+    i->op_dugum = (dugum_t)HRT_YOK;
+    if (op != NULL)
     {
-        d->isaret[d->dugum] = 0U;
+        i->op_dugum = op->dugum;
+        i->op_yer = op->yer;
+        /* yuva ayrilana kadar rampa bolgesine (ilk rampa) */
+        i->rampa = (d->dock_alindi != 0U) ? d->rampa : (uint8_t)0U;
     }
-    if (d->git_hedef < HRT_DUGUM_SAYISI)
-    {
-        d->isaret[d->git_hedef] = 0U;
-    }
-    return d->isaret;
+    i->tampon = (uint8_t)((d->yol_tampon != 0U) ? 0U : 1U);    /* kullanmadigim tampon */
+    i->sira = d->plan_sira;
+    i->an = bfs_olcum_an();
+    return i;
 }
 
-/* Gecilemeyen hedefin (raf, kontrol istasyonu, iade rafi) yanasilacak
- * hucresi: koridor komsularindan yolu en kisa olan; baska robotun tuttugu
- * komsu cezalidir. Robot zaten bir komsudaysa orada kalir. Uygun komsu
- * yoksa harita_erisim. */
-static dugum_t yanasma_sec(davranis_t *d, const robot_t *r, dugum_t hedef)
+/* Bekleyen istegi, yuva bossa yuvaya koyar. */
+static void plan_koy(davranis_t *d)
 {
-    dugum_t komsu[4];
-    uint8_t const n = harita_komsular(hedef, 0U, komsu);
-    uint8_t const *const engel = hareketsiz_engel(d, r);
-    dugum_t en_iyi = harita_erisim(hedef);
-    uint32_t en_iyi_puan = 0xFFFFFFFFU;
-    uint8_t i;
+    plan_yuva_t *const y = planlayici_yuva(d->plan_k);
 
-    for (i = 0U; i < n; i++)
+    if ((d->plan_bekliyor != 0U) && (d->plan_konuldu == 0U) && (y != NULL) &&
+        (y->durum == PLAN_BOS))
     {
-        dugum_t const k = komsu[i];
-        uint8_t const sahip = rez_sahibi(REZ_KATMAN_YER, k);
-        uint32_t puan;
+        y->istek = d->plan_istek;
+        PLAN_BARIYER();
+        y->durum = PLAN_ISTEK;
+        d->plan_konuldu = 1U;
+        planlayici_istek_bildir(d->plan_k);     /* PC senkron kipi: hemen cozer */
+    }
+}
 
-        if (harita_tur(k) != HRT_KORIDOR)
+/* Sonucu uygula: yol tamponu (tutamac), hedef. */
+static void plan_uygula(davranis_t *d, robot_t *r, const plan_yuva_t *y, uint8_t *sonuc)
+{
+    plan_sonuc_t const *const s = &y->sonuc;
+
+    d->yol_tampon = d->plan_istek.tampon;
+    d->yol = y->yol[d->yol_tampon];
+    d->yol_boyu = s->yol_boyu;
+    d->yol_ind = 0U;
+    d->parca_aktif = 0U;
+
+    if (d->plan_istek.tur == PLAN_GIT)
+    {
+        d->git_hedef = s->git_hedef;
+        rez_hedef_yaz(r->id, d->git_hedef);
+        r->hedef_dugum = d->git_hedef;
+        if ((d->yol_boyu == 0U) && (sonuc != NULL))
         {
-            continue;
+            *sonuc = IS_SONUC_YOL_YOK;      /* hedef haritada ulasilmaz */
         }
-        if (k == d->dugum)
+    }
+    else
+    {
+        /* PLAN_YOL: hedef ayni */
+    }
+}
+
+/* Yuvada sonuc varsa: bekledigim istegin sonucuysa uygular (1), degilse
+ * atar. Sonra bekleyen istegi yuvaya koyar. */
+static uint32_t plan_al(davranis_t *d, robot_t *r, uint8_t *sonuc)
+{
+    plan_yuva_t *const y = planlayici_yuva(d->plan_k);
+    uint32_t alindi = 0U;
+
+    if ((y != NULL) && (y->durum == PLAN_HAZIR))
+    {
+        PLAN_BARIYER();                 /* sonuc bayraktan sonra okunur */
+        if ((d->plan_bekliyor != 0U) && (d->plan_konuldu != 0U) && (r != NULL) &&
+            (y->sonuc.sira == d->plan_sira))
         {
-            puan = 0U;
+            plan_uygula(d, r, y, sonuc);
+            d->plan_bekliyor = 0U;
+            alindi = 1U;
         }
         else
         {
-            uint16_t const boy = yol_bul(d->dugum, k, ucan(r), engel, &d->calisma, d->yol);
-
-            if (boy == 0U)
-            {
-                continue;
-            }
-            puan = boy;
+            y->bayat++;                 /* program degisti: sonuc eski */
         }
-        if ((sahip != REZ_BOS) && (sahip != r->id))
-        {
-            puan += YANASMA_DOLU_CEZA;
-        }
-        if (puan < en_iyi_puan)
-        {
-            en_iyi_puan = puan;
-            en_iyi = k;
-        }
+        PLAN_BARIYER();
+        y->durum = PLAN_BOS;
     }
-    return en_iyi;
+    return alindi;
 }
 
-/* GIT isleminin gidilecek hucresi: rampa icin ayrilan yuva, gecilemeyen
- * hedef icin yanasma yeri, digerlerinde hedefin kendisi. */
-static dugum_t git_hedefi(davranis_t *d, const robot_t *r, const dv_op_t *op)
+/* Bekleyen istek varken her adimda: sonucu al, yoksa istegi yuvaya koy.
+ * Senkron kipte (PC testi) istek konunca sonuc hemen gelir. 1: alindi. */
+static uint32_t plan_teslim(davranis_t *d, robot_t *r, uint8_t *sonuc)
 {
-    dugum_t h;
+    uint32_t alindi = plan_al(d, r, sonuc);
 
-    if (op->yer == DV_YER_RAMPA)
+    if ((alindi == 0U) && (d->plan_bekliyor != 0U) && (d->plan_konuldu == 0U))
     {
-        /* yuva ayrilana kadar rampa bolgesine (ilk rampa) */
-        h = harita_rampa((d->dock_alindi != 0U) ? d->rampa : 0U);
+        plan_koy(d);
+        alindi = plan_al(d, r, sonuc);
     }
-    else if (op->yer == DV_YER_YANAS)
-    {
-        h = yanasma_sec(d, r, op->dugum);   /* F6: hucrede arizali robot var */
-    }
-    else if (harita_gecilir(op->dugum, ucan(r)) != 0U)
-    {
-        h = op->dugum;
-    }
-    else
-    {
-        h = yanasma_sec(d, r, op->dugum);
-    }
-    return h;
+    return alindi;
 }
 
-/* Bulunulan hucreden git_hedef'e plan. engelli: baska robotlarin hucreleri
- * engel; degilse yalnizca arizali (hareketsiz) robotlarinki (F6: onun
- * cekilmesi beklenmez, cevresinden dolasilir). 1: yol bulundu. */
-static uint32_t planla(davranis_t *d, const robot_t *r, uint8_t engelli)
+/* Hazirlanan istegi gonderir. 1: sonuc hemen geldi (yalnizca senkron kip). */
+static uint32_t plan_yolla(davranis_t *d, robot_t *r, uint8_t *sonuc)
 {
-    uint8_t const *engel;
-
-    if (engelli == 0U)
-    {
-        engel = hareketsiz_engel(d, r);
-    }
-    else
-    {
-        rez_engeller(r->id, d->katman, d->isaret);
-        if (d->dugum < HRT_DUGUM_SAYISI)
-        {
-            d->isaret[d->dugum] = 0U;
-        }
-        engel = d->isaret;
-    }
-    d->yol_boyu = yol_bul(d->dugum, d->git_hedef, ucan(r), engel, &d->calisma, d->yol);
-    d->yol_ind = 0U;
-    d->parca_aktif = 0U;
-    return (d->yol_boyu > 0U) ? 1U : 0U;
+    d->plan_bekliyor = 1U;
+    d->plan_konuldu = 0U;
+    return plan_teslim(d, r, sonuc);
 }
 
-/* Bekleme zinciri (ben -> engelleyen -> onun bekledigi ...) bana donuyor mu?
- * Donuyorsa: dongude benden buyuk kimlik sayisi (0: en buyuk benim) ve
- * dongude beni bekleyen robot. Donmuyorsa DONGU_YOK. */
-static uint32_t dongu_sirasi(const davranis_t *d, const robot_t *r, uint8_t *onceki)
+/* Robot istek beklemiyorken: eski sonuc varsa atar. */
+static void plan_bakim(davranis_t *d)
 {
-    uint8_t x = d->engelleyen;
-    uint8_t son = r->id;
-    uint32_t buyuk = 0U;
-    uint32_t sonuc = DONGU_YOK;
-    uint32_t i;
-
-    *onceki = REZ_BOS;
-    for (i = 0U; i < HNG_AZAMI_ROBOT; i++)
+    if (d->plan_bekliyor == 0U)
     {
-        if (x == REZ_BOS)
-        {
-            break;
-        }
-        if (x == r->id)
-        {
-            sonuc = buyuk;
-            *onceki = son;
-            break;
-        }
-        if (x > r->id)
-        {
-            buyuk++;
-        }
-        son = x;
-        x = rez_bekledigi(x);
+        (void)plan_al(d, NULL, NULL);
     }
-    return sonuc;
 }
 
-/* Hucremi bekleyen ilk robot (yoksa REZ_BOS). */
-static uint8_t beni_bekleyen(const robot_t *r)
+/* Gidilecek hucreye yol. */
+static uint32_t yol_iste(davranis_t *d, robot_t *r)
 {
-    uint32_t k;
-    uint8_t bekleyen = REZ_BOS;
-
-    for (k = 0U; (k < HNG_AZAMI_ROBOT) && (bekleyen == REZ_BOS); k++)
-    {
-        uint8_t const id = (uint8_t)(HNG_DUGUM_ROBOT_ILK + k);
-
-        if ((id != r->id) && (rez_bekledigi(id) == r->id))
-        {
-            bekleyen = id;
-        }
-    }
-    return bekleyen;
-}
-
-/* Beni bekleyen robotun (bekleyen; REZ_BOS ise beni bekleyen ilk robot)
- * yolu uzerinde olmayan en yakin bos hucreye cekil.
- * 1: geri cekilme yolu kuruldu. */
-static uint32_t geri_cekil(davranis_t *d, const robot_t *r, uint8_t bekleyen)
-{
-    uint32_t k;
-    uint32_t kuruldu = 0U;
-
-    if (bekleyen == REZ_BOS)
-    {
-        bekleyen = beni_bekleyen(r);
-    }
-
-    rez_engeller(r->id, d->katman, d->isaret);      /* 1 = YOL_ISARET_ENGEL */
-    if (bekleyen != REZ_BOS)
-    {
-        dugum_t const bc = rez_konum(bekleyen);
-        dugum_t const bh = rez_hedef(bekleyen);
-
-        if ((bc < HRT_DUGUM_SAYISI) && (bh < HRT_DUGUM_SAYISI))
-        {
-            uint16_t const n = yol_bul(bc, bh, ucan(r), NULL, &d->calisma, d->yol);
-            uint16_t i;
-
-            for (i = 0U; i < n; i++)
-            {
-                d->isaret[d->yol[i]] |= YOL_ISARET_YASAK;
-            }
-        }
-    }
-    for (k = 0U; k < HRT_RAMPA_SAYISI; k++)
-    {
-        d->isaret[harita_rampa((uint8_t)k)] |= YOL_ISARET_YASAK;   /* rampa yuvasinda beklenmez */
-    }
-    if (d->dugum < HRT_DUGUM_SAYISI)
-    {
-        d->isaret[d->dugum] = (uint8_t)(d->isaret[d->dugum] & (uint8_t)(~YOL_ISARET_ENGEL));
-    }
-    d->yol_boyu = yol_en_yakin(d->dugum, ucan(r), d->isaret, &d->calisma, d->yol);
-    d->yol_ind = 0U;
-    d->parca_aktif = 0U;
-    if (d->yol_boyu >= 2U)
-    {
-        d->geri_cekiliyor = 1U;
-        d->sayac.geri_cekilme++;
-        kuruldu = 1U;
-    }
-    return kuruldu;
-}
-
-/* Yol 2 s'dir tikali (dokuman: 2 s bekle, yeniden planla):
- *  0. bekleme bir donguyse sira kimlige gore: dongudeki en buyuk kimlik
- *     2 s'de, bir kucugu 4 s'de ... hamle yapar (en buyuk sikismissa sira
- *     digerine gecer; biri yol alinca bekleme zinciri kopar, digerleri
- *     hamle yapmaz). Sirasi gelmeyen asil yolunda bekler.
- *  1. baska robotlarin hucrelerinden kacan yeni yol varsa ona gec,
- *  2. yoksa ve bekleme bir donguyse geri cekil,
- *  3. dongu yoksa (zincirin basi calisiyor ya da duruyor) DV_GERI_CEKIL_MS
- *     sonra yine de yol ac,
- *  4. hicbiri olmazsa asil yolda beklemeye devam. */
-static void tikanma_coz(davranis_t *d, robot_t *r)
-{
-    uint8_t onceki = REZ_BOS;
-    uint32_t const sira = dongu_sirasi(d, r, &onceki);
-    /* Dongude ayni anda iki robot hamle yaparsa (ikisi de ayni cevre yola
-     * saparsa) yine karsilasirlar: sira gelmeyen bekler. */
-    uint32_t const sira_bende = ((sira == DONGU_YOK) ||
-                                 (d->git_ms >= (DV_YENIDEN_PLAN_MS * (sira + 1U)))) ? 1U : 0U;
-
-    d->sayac.replan++;
-    d->geri_cekiliyor = 0U;
-    if (d->op_ind < d->op_sayisi)
-    {
-        /* Yanasma yeri baskasiyla doluysa digerine gec. */
-        dugum_t const yeni = git_hedefi(d, r, &d->program[d->op_ind]);
-
-        if (yeni != d->git_hedef)
-        {
-            d->git_hedef = yeni;
-            rez_hedef_yaz(r->id, yeni);
-            r->hedef_dugum = yeni;
-        }
-    }
-    if (sira_bende == 0U)
-    {
-        (void)planla(d, r, 0U);
-    }
-    else if (planla(d, r, 1U) != 0U)
-    {
-        /* cevre yol */
-    }
-    else if (((sira != DONGU_YOK) || (d->git_ms >= DV_GERI_CEKIL_MS)) &&
-             (geri_cekil(d, r, onceki) != 0U))
-    {
-        /* geri cekilme yolu kuruldu */
-    }
-    else
-    {
-        (void)planla(d, r, 0U);
-    }
+    (void)plan_hazirla(d, r, PLAN_YOL, NULL);
+    return plan_yolla(d, r, NULL);
 }
 
 /* TRANSFER: once DockSem (sayan semafor), sonra rampa yuvasi. 1: ayrildi. */
@@ -738,16 +610,15 @@ static uint16_t rampa_kapisi(davranis_t *d, robot_t *r, const dv_op_t *op, uint1
     {
         uint32_t const kalan = (uint32_t)d->yol_boyu - 1U - (uint32_t)d->yol_ind;
 
-        /* Yalnizca rampaya giden yolda (geri cekilme yolunda degil). */
-        if ((d->geri_cekiliyor == 0U) && (d->yol_boyu > 0U) &&
+        if ((d->yol_boyu > 0U) &&
             (harita_tur(d->yol[d->yol_boyu - 1U]) == HRT_RAMPA) &&
             (kalan <= DV_RAMPA_AYIR_HUCRE) && (rampa_ayir(d) != 0U))
         {
             d->git_hedef = harita_rampa(d->rampa);
             rez_hedef_yaz(r->id, d->git_hedef);
             r->hedef_dugum = d->git_hedef;
-            (void)planla(d, r, 0U);
-            sinir = duz_parca_sonu(d, d->yol_ind);
+            /* F8: yol planlayicidan gelene kadar bekle (git_yurut) */
+            sinir = (yol_iste(d, r) != 0U) ? duz_parca_sonu(d, d->yol_ind) : d->yol_ind;
         }
         else
         {
@@ -767,13 +638,11 @@ static uint16_t rampa_kapisi(davranis_t *d, robot_t *r, const dv_op_t *op, uint1
 }
 
 /* Duraksiz duz gidis: parca suruyor ve kalan yol uzatma esigine indiyse,
- * yoldaki bir sonraki hucre ayni dogrultudaysa onu ayirir ve parcayi uzatir;
- * robot hiz kesmeden surer. Ayiramazsa (hucre dolu) parcanin sonunda, yani
- * ayrilmis son hucrenin merkezinde a_max ile durur: robot ayrilmamis hucreye
- * hic girmez ve her an elindeki hucrelerde durabilir (fren yolu kadar onden
- * ayirir). Rampa hucresine yuva (DockSem) alinmadan girilmez (rampa_kapisi
- * robot durunca yuvayi ayirir). */
-static void parca_uzat(davranis_t *d, const robot_t *r, const dv_op_t *op, uint32_t dt_ms)
+ * yoldaki bir sonraki hucre ayni dogrultudaysa parcayi uzatir; robot hiz
+ * kesmeden surer. Robotlar birbirinin uzerinden gecer: hucre ayrilmaz.
+ * Rampa hucresine yuva (DockSem) alinmadan girilmez (rampa_kapisi robot
+ * durunca yuvayi ayirir). */
+static void parca_uzat(davranis_t *d, const dv_op_t *op, uint32_t dt_ms)
 {
     uint16_t const sonraki = (uint16_t)(d->parca_son + 1U);
 
@@ -789,11 +658,9 @@ static void parca_uzat(davranis_t *d, const robot_t *r, const dv_op_t *op, uint3
         {
             kin_parca_t uzun = d->parca;
             pos_t hedef = harita_merkez(d->yol[sonraki]);
-            uint8_t engelleyen = REZ_BOS;
 
             hedef.z_mm = d->parca.son.z_mm;
-            if ((kin_parca_uzat(&uzun, hedef) != 0U) &&
-                (rez_yol_al(r->id, d->katman, d->yol, d->parca_son, sonraki, &engelleyen) != 0U))
+            if (kin_parca_uzat(&uzun, hedef) != 0U)
             {
                 d->parca = uzun;
                 d->parca_son = sonraki;
@@ -812,39 +679,35 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
 
     if (d->op_basladi == 0U)
     {
+        /* Gidilecek hucre (yanasma yeri) ve yol planlayicidan (PLAN_GIT);
+         * sonuc gelince hedef yazilir, yol yoksa is YOL_YOK. */
         d->op_basladi = 1U;
-        d->git_hedef = git_hedefi(d, r, op);
-        d->geri_cekiliyor = 0U;
-        d->mola_ms = 0U;
-        d->bekleme_ms = 0U;
         d->git_ms = 0U;
-        rez_hedef_yaz(r->id, d->git_hedef);
-        r->hedef_dugum = d->git_hedef;
-        if (planla(d, r, 0U) == 0U)
-        {
-            *sonuc = IS_SONUC_YOL_YOK;      /* hedef haritada ulasilmaz */
-        }
+        (void)plan_hazirla(d, r, PLAN_GIT, op);
+        (void)plan_yolla(d, r, sonuc);
+    }
+    else if (d->plan_bekliyor != 0U)
+    {
+        (void)plan_teslim(d, r, sonuc);
+    }
+    else
+    {
+        /* yol elde */
     }
 
     if (*sonuc != SONUC_YOK)
     {
         /* basarisiz */
     }
-    else if (d->mola_ms > 0U)
+    else if (d->plan_bekliyor != 0U)
     {
-        /* geri cekildikten sonra rastgele bekle, sonra asil hedefe planla */
-        hiz_sifirla(r);
-        d->mola_ms = (d->mola_ms > dt_ms) ? (d->mola_ms - dt_ms) : 0U;
-        if (d->mola_ms == 0U)
-        {
-            (void)planla(d, r, 0U);
-        }
+        hiz_sifirla(r);                     /* F8: yol planlayicida */
     }
     else if (d->yol_boyu == 0U)
     {
         hiz_sifirla(r);
         d->git_ms += dt_ms;
-        (void)planla(d, r, 0U);
+        (void)yol_iste(d, r);
     }
     else if ((d->parca_aktif == 0U) && (((uint32_t)d->yol_ind + 1U) >= (uint32_t)d->yol_boyu))
     {
@@ -852,16 +715,7 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
          * (yoksa robot tam hizdan tek adimda durur ve sonraki hareket
          * merkez disindan, capraz baslar). */
         hiz_sifirla(r);
-        if (d->geri_cekiliyor != 0U)
-        {
-            d->geri_cekiliyor = 0U;
-            d->mola_ms = MOLA_ASGARI_MS + rastgele(&d->rng, MOLA_ARALIK_MS);
-        }
-        else
-        {
-            rez_bekleme_sil(r->id);
-            varildi = 1U;
-        }
+        varildi = 1U;
     }
     else if ((((etkin & HNG_CAP_MOVE) == 0U) || (r->battery_pct == 0U)) && (d->parca_aktif == 0U))
     {
@@ -878,75 +732,32 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
         uint16_t const son = (d->parca_aktif == 0U) ?
                              rampa_kapisi(d, r, op, duz_parca_sonu(d, d->yol_ind)) : 0U;
 
-        if ((d->parca_aktif == 0U) && (son <= d->yol_ind))
+        if ((d->parca_aktif == 0U) && (d->plan_bekliyor != 0U))
         {
-            /* Rampa yuvasi bekleniyor: robot bir robotu degil semaforu
-             * bekler (bekleme zincirinde yer almaz). Rampanin onu dar
-             * olabilir: hucremi bekleyen biri varsa (rampadan cikan robot)
-             * 2 s sonra yolundan cekilirim, yoksa o cikamaz, yuvayi tutan
-             * robot da rampaya giremez (yuva hic bosalmaz). */
+            hiz_sifirla(r);                 /* F8: rampa yuvasina yol planlayicida */
+        }
+        else if ((d->parca_aktif == 0U) && (son <= d->yol_ind))
+        {
+            /* Rampa yuvasi bekleniyor (DockSem; YUKLEYICI yukleyince
+             * bosalir): rampanin onunde dur. Robotlar birbirinin uzerinden
+             * gectigi icin kimsenin yolunu kesmez. */
             hiz_sifirla(r);
-            rez_bekleme_sil(r->id);
-            d->engelleyen = REZ_BOS;
-            if (d->geri_cekiliyor != 0U)
-            {
-                d->geri_cekiliyor = 0U; /* geri cekilme yolu rampadan geciyordu */
-                (void)planla(d, r, 0U);
-            }
-            else if (beni_bekleyen(r) == REZ_BOS)
-            {
-                d->bekleme_ms = 0U;
-            }
-            else
-            {
-                d->bekleme_ms += dt_ms;
-                if (d->bekleme_ms >= DV_YENIDEN_PLAN_MS)
-                {
-                    d->bekleme_ms = 0U;
-                    (void)geri_cekil(d, r, REZ_BOS);
-                }
-            }
         }
         else if (d->parca_aktif == 0U)
         {
-            uint8_t engelleyen = REZ_BOS;
-            uint16_t const n = rez_yol_al(r->id, d->katman, d->yol, d->yol_ind, son, &engelleyen);
+            /* Robotlar birbirinin uzerinden gecer: duz parcanin sonuna
+             * kadar beklemeden surulur. */
+            pos_t hedef = harita_merkez(d->yol[son]);
 
-            if (n == 0U)
-            {
-                d->engelleyen = engelleyen;
-                hiz_sifirla(r);
-                d->bekleme_ms += dt_ms;
-                d->git_ms += dt_ms;
-                if (d->mod == DV_MOD_TAHLIYE)
-                {
-                    d->tahliye_bekleme_ms += dt_ms;
-                    if (d->tahliye_bekleme_ms >= DV_TAHLIYE_BEKLEME_MS)
-                    {
-                        *sonuc = IS_SONUC_YOL_YOK;  /* kapi dolu: oldugu yerde bekler */
-                    }
-                }
-                if (*sonuc != SONUC_YOK)
-                {
-                    /* tahliye bitti */
-                }
-                else if (d->bekleme_ms >= DV_YENIDEN_PLAN_MS)
-                {
-                    d->bekleme_ms = 0U;
-                    tikanma_coz(d, r);
-                }
-            }
-            else
-            {
-                pos_t hedef = harita_merkez(d->yol[d->yol_ind + n]);
-
-                d->parca_son = (uint16_t)(d->yol_ind + n);
-                d->parca_aktif = 1U;
-                d->bekleme_ms = 0U;
-                d->git_ms = 0U;
-                hedef.z_mm = r->pos.z_mm;
-                kin_parca_baslat(&d->parca, r->pos, hedef);
-            }
+            d->parca_son = son;
+            d->parca_aktif = 1U;
+            d->git_ms = 0U;
+            hedef.z_mm = r->pos.z_mm;
+            kin_parca_baslat(&d->parca, r->pos, hedef);
+        }
+        else
+        {
+            /* parca suruyor */
         }
 
         if (d->parca_aktif != 0U)
@@ -957,12 +768,13 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
 
             if (v_max != 0U)
             {
-                parca_uzat(d, r, op, dt_ms);
+                parca_uzat(d, op, dt_ms);
             }
             sona = parca_sur(d, r, v_max, dt_ms);
             simdi = (sona != 0U) ? d->yol[d->parca_son] : harita_konumdan(r->pos);
 
-            /* Gecilen hucreleri birak: robotun merkezi yeni hucreye girdi. */
+            /* Gecilen hucreleri birak (baslangic hucresi, ayrilmis park /
+             * sarj yeri): robotun merkezi yeni hucreye girdi. */
             for (i = (uint16_t)(d->yol_ind + 1U); i <= d->parca_son; i++)
             {
                 if (d->yol[i] == simdi)
@@ -1016,8 +828,9 @@ static uint32_t z_yurut(davranis_t *d, robot_t *r, int32_t z, uint32_t dt_ms)
     return parca_sur(d, r, t.v_dikey, dt_ms);
 }
 
-/* Drone kalkis/inis: hedef katmanda bulundugu hucreyi alir, z'yi degistirir,
- * eski katmandaki hucreyi birakir. */
+/* Drone kalkis/inis: hedef katmanda bulundugu hucreyi alir (bekleme yok:
+ * robotlar birbirinin uzerinden gecer), z'yi degistirir, eski katmandaki
+ * hucreyi birakir. */
 static uint32_t katman_degistir(davranis_t *d, robot_t *r, uint8_t yeni_katman, uint32_t dt_ms)
 {
     uint32_t bitti = 0U;
@@ -1026,19 +839,18 @@ static uint32_t katman_degistir(davranis_t *d, robot_t *r, uint8_t yeni_katman, 
     {
         bitti = 1U;
     }
-    else if ((d->op_basladi == 0U) && (rez_al(r->id, yeni_katman, d->dugum) == 0U))
+    else
     {
-        hiz_sifirla(r);         /* hedef katmanda hucre dolu: bekle */
+        if (d->op_basladi == 0U)
+        {
+            (void)rez_al(r->id, yeni_katman, d->dugum);     /* doluysa da kalkar / iner */
+        }
+        bitti = z_yurut(d, r, (yeni_katman == REZ_KATMAN_HAVA) ? DV_UCUS_Z_MM : 0, dt_ms);
     }
-    else if (z_yurut(d, r, (yeni_katman == REZ_KATMAN_HAVA) ? DV_UCUS_Z_MM : 0, dt_ms) != 0U)
+    if ((bitti != 0U) && (d->katman != yeni_katman))
     {
         rez_birak(r->id, d->katman, d->dugum);
         d->katman = yeni_katman;
-        bitti = 1U;
-    }
-    else
-    {
-        /* z degisiyor */
     }
     return bitti;
 }
@@ -1294,7 +1106,6 @@ static void is_elden_cikti(davranis_t *d, robot_t *r)
         d->dock_alindi = 0U;
     }
     fazla_rezervasyonu_birak(d, r);
-    rez_bekleme_sil(r->id);
     kin_durdur(&d->parca);
     hiz_sifirla(r);
     r->hedef_dugum = 0xFFFFU;
@@ -1416,7 +1227,6 @@ static void fazla_rezervasyonu_birak(const davranis_t *d, const robot_t *r)
 static void program_iptal(davranis_t *d, robot_t *r, uint8_t sonuc)
 {
     fazla_rezervasyonu_birak(d, r);
-    rez_bekleme_sil(r->id);
     hiz_sifirla(r);
     r->hedef_dugum = 0xFFFFU;
 
@@ -1438,8 +1248,8 @@ static void program_iptal(davranis_t *d, robot_t *r, uint8_t sonuc)
         }
         if ((d->mod == DV_MOD_SERVIS) && (d->sv.hedef < HNG_AZAMI_ROBOT))
         {
-            /* F6: arizali robota yol yok (baska arizali robot gecidi
-             * kesiyor olabilir): birak, bir sure atla; baskasi dener. */
+            /* F6: arizali robota yol yok (haritada ulasilmaz): birak,
+             * bir sure atla; baskasi dener. */
             d->sv.ustlenen[d->sv.hedef] = 0U;
             d->sv.yolsuz_ms[d->sv.hedef] = d->sv.simdi_ms + DV_SV_YOLSUZ_MS;
             servis_gonder(d, r, HNG_SERVIS_BIRAK, d->sv.hedef);
@@ -1487,7 +1297,6 @@ static void askiya_birak(davranis_t *d, robot_t *r)
     if (d->mod != DV_MOD_PARK)
     {
         fazla_rezervasyonu_birak(d, r);
-        rez_bekleme_sil(r->id);
         hiz_sifirla(r);
         r->hedef_dugum = 0xFFFFU;
         r->state = HNG_RDURUM_IDLE;
@@ -1579,7 +1388,6 @@ static dugum_t en_yakin_giris(const robot_t *r)
 static void tahliye_baslat(davranis_t *d, robot_t *r)
 {
     fazla_rezervasyonu_birak(d, r);
-    rez_bekleme_sil(r->id);
     if ((d->mod == DV_MOD_SARJ) && (d->sarj_alindi != 0U))
     {
         kaynak_ver((kaynak_id_t)(KAYNAK_SARJ_A + d->sarj_depo));
@@ -1587,7 +1395,6 @@ static void tahliye_baslat(davranis_t *d, robot_t *r)
     }
     program_temizle(d, DV_MOD_TAHLIYE);
     git_ekle(d, r, en_yakin_giris(r), 1U);
-    d->tahliye_bekleme_ms = 0U;
     d->sayac.tahliye++;
 }
 
@@ -1641,7 +1448,6 @@ static uint32_t mod_denetle(davranis_t *d, robot_t *r, uint16_t etkin)
         if ((d->mod == DV_MOD_TAHLIYE) && (duragan(d, r) != 0U))
         {
             fazla_rezervasyonu_birak(d, r);
-            rez_bekleme_sil(r->id);
             program_temizle(d, DV_MOD_BOS);
             d->bos_ms = 0U;
         }
@@ -2019,7 +1825,6 @@ static void sv_vazgec(davranis_t *d, robot_t *r)
     if (d->mod == DV_MOD_SERVIS)
     {
         fazla_rezervasyonu_birak(d, r);
-        rez_bekleme_sil(r->id);
         hiz_sifirla(r);
         r->hedef_dugum = 0xFFFFU;
         program_temizle(d, DV_MOD_BOS);
@@ -2041,7 +1846,6 @@ static void sv_adim(davranis_t *d, robot_t *r, uint32_t dt_ms)
         else if ((s->basla_bekliyor != 0U) && (sv_kesilebilir(d) != 0U))
         {
             fazla_rezervasyonu_birak(d, r);
-            rez_bekleme_sil(r->id);
             sv_program_kur(d);
         }
         else
@@ -2101,7 +1905,6 @@ static void sv_adim(davranis_t *d, robot_t *r, uint32_t dt_ms)
             if (sv_kesilebilir(d) != 0U)
             {
                 fazla_rezervasyonu_birak(d, r);
-                rez_bekleme_sil(r->id);
                 sv_program_kur(d);
             }
         }
@@ -2122,6 +1925,13 @@ void davranis_baslat(davranis_t *d, robot_t *r, uint32_t tohum)
             d->rng = XORSHIFT_SIFIR_YERINE;
         }
         d->mod = DV_MOD_BOS;
+        /* F8: planlayici yuvasi (robot k); yuvadaki eski sonuc atilir. */
+        d->plan_k = (uint8_t)(r->id - HNG_DUGUM_ROBOT_ILK);
+        {
+            plan_yuva_t const *const y = planlayici_yuva(d->plan_k);
+
+            d->yol = (y != NULL) ? y->yol[0] : bos_yol;
+        }
         d->katman = ((ucan(r) != 0U) && (r->pos.z_mm > 0)) ? REZ_KATMAN_HAVA : REZ_KATMAN_YER;
         d->son_taranan = (dugum_t)HRT_YOK;
         d->git_hedef = (dugum_t)HRT_YOK;
@@ -2131,7 +1941,6 @@ void davranis_baslat(davranis_t *d, robot_t *r, uint32_t tohum)
 
         rez_robotu_birak(r->id, REZ_KATMAN_YER, (dugum_t)HRT_YOK);
         rez_robotu_birak(r->id, REZ_KATMAN_HAVA, (dugum_t)HRT_YOK);
-        rez_bekleme_sil(r->id);
         rez_hedef_yaz(r->id, (dugum_t)HRT_YOK);
         konum_guncelle(d, r, harita_konumdan(r->pos));
         if ((davranis_sabit(r->type) == 0U) && (d->dugum < HRT_DUGUM_SAYISI))
@@ -2320,18 +2129,9 @@ static void ariza_uygula(davranis_t *d, robot_t *r, uint8_t kod, uint8_t kalici,
         }
         d->ariza = kod;
         d->sayac.ariza++;
-        rez_hareketsiz_yaz(r->id, 1U);      /* digerleri cevresinden dolasir */
-        /* Duran robot yalnizca bulundugu hucreyi ve (iki hucre arasindaysa)
-         * onundekini tutar: yolun geri kalani bosalir, servis robotu ve
-         * digerleri yanasabilir. Onarilinca kalan yol yeniden rezerve
-         * edilir (parca bastan, oldugu yerden). */
-        {
-            dugum_t const on = ((d->parca_aktif != 0U) && (d->yol_ind < d->parca_son)) ?
-                               d->yol[d->yol_ind + 1U] : (dugum_t)HRT_YOK;
-
-            rez_robotu_birak_iki(r->id, d->katman, d->dugum, on);
-            d->parca_aktif = 0U;
-        }
+        /* Duran robot kimsenin yolunu kesmez (robotlar birbirinin uzerinden
+         * gecer). Onarilinca parca bastan, oldugu yerden kurulur. */
+        d->parca_aktif = 0U;
         kin_durdur(&d->parca);
         hiz_sifirla(r);
         if (kod == HNG_ARIZA_BATARYA)
@@ -2357,7 +2157,6 @@ static void ariza_uygula(davranis_t *d, robot_t *r, uint8_t kod, uint8_t kalici,
         d->ariza = HNG_ARIZA_YOK;
         d->kalici = 0U;
         d->onaran = onaran;
-        rez_hareketsiz_yaz(r->id, 0U);
         if (onceki == HNG_ARIZA_BATARYA)
         {
             r->battery_pct = 100U;      /* batarya degistirildi */
@@ -2390,7 +2189,6 @@ static void ariza_uygula(davranis_t *d, robot_t *r, uint8_t kod, uint8_t kalici,
             if (d->mod == DV_MOD_SERVIS)
             {
                 fazla_rezervasyonu_birak(d, r);
-                rez_bekleme_sil(r->id);
                 program_temizle(d, DV_MOD_BOS);
                 d->bos_ms = DV_PARK_BEKLEME_MS;
             }
@@ -2479,6 +2277,8 @@ void davranis_adim(davranis_t *d, robot_t *r, uint16_t etkin_yetenek,
     {
         return;
     }
+
+    plan_bakim(d);              /* F8: eski programin plan sonucu atilir */
 
     if (r->type == HNG_ROBOT_SERVIS)
     {

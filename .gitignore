@@ -2,6 +2,7 @@
 build/
 firmware/EWARM/Debug/
 firmware/EWARM/Release/
+firmware/EWARM/WCET/
 
 # IAR oturum dosyalari: her acilista yeniden uretilir ve bilgisayara ozgu
 # mutlak yollar icerir.

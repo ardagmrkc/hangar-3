@@ -26,6 +26,11 @@
  * HEARTBEAT / FAULT_REPORT / SERVIS mesajlarini davranis_mesaj'a verir.
  * Davranisin F6 sayaclari (kendini toparlama, servis) her adimda
  * g_robot_sayac'a kopyalanir (ModbusSrv toplar).
+ *
+ * F8: yol planlayici gorevi de burada (planlayici.h): robotlar BFS yapmaz,
+ * istegi yuvalarina birakir. Planlayici PLAN_T_MS'de bir uyanir (robotlarla
+ * birlikte baslar, SAFE modda baslamaz), filo duragina katilir; gec kalirsa
+ * yetismeye calismaz, yeniden hizalanir (Arda2: birikme yok).
  */
 #include "FreeRTOS.h"
 #include "task.h"
@@ -43,6 +48,8 @@
 #include "wdg.h"
 #include "enjeksiyon.h"
 #include "log_kayit.h"
+#include "wcet.h"
+#include "planlayici.h"
 
 #include <string.h>
 
@@ -79,8 +86,14 @@ static StaticQueue_t inbox_tcb[HNG_AZAMI_ROBOT];
 static __no_init uint8_t inbox_alani[HNG_AZAMI_ROBOT][ROBOT_INBOX_DERINLIGI * sizeof(bus_mesaj_t)] @ ".axi_sram";
 static QueueHandle_t inbox[HNG_AZAMI_ROBOT];
 static TaskHandle_t  gorev_h[HNG_AZAMI_ROBOT];
-static __no_init robot_baglam_t baglam[HNG_AZAMI_ROBOT] @ ".axi_sram";
+/* F8 adim 5: robot baglami DTCM'de (onbelleksiz, tek cevrim; soguk cache
+ * olcumunde de ayni sure). robot_gorevleri_init siler. */
+static __no_init robot_baglam_t baglam[HNG_AZAMI_ROBOT] @ ".dtcm_ram";
 static volatile uint8_t ariza_istegi[HNG_AZAMI_ROBOT];  /* ModbusSrv yazar */
+
+static StackType_t   planlayici_yigini[YIGIN_PLANLAYICI];
+static StaticTask_t  planlayici_tcb;
+uint32_t g_planlayici_gecikme;      /* F8: cerceve periyodu kacti (yeniden hizalandi) */
 
 static const char gorev_adi[HNG_AZAMI_ROBOT][8] =
 {
@@ -281,7 +294,9 @@ static void robot_gorevi(void *parametre)
             enjeksiyon_denetle(ENJ_HEDEF_ROBOT0, yiginlar[0]);
         }
         kilit_bekleme_denetimi();
+        WCET_IS_BITIR((uint8_t)(WCET_SLOT_ROBOT0 + b->k));
         alindi = (xQueueReceive(inbox[b->k], &m, bekleme) == pdPASS) ? 1U : 0U;
+        WCET_IS_BASLA((uint8_t)(WCET_SLOT_ROBOT0 + b->k));
 
         if (filo_durakta_mi(b->k) != 0U)
         {
@@ -328,9 +343,41 @@ static void robot_gorevi(void *parametre)
     }
 }
 
+/* F8: yol planlayici. Cerceve <= PLAN_PARTI arama; filo yenilenirken
+ * (durak) paylasilan tablolara dokunmaz. */
+static void planlayici_gorevi(void *parametre)
+{
+    TickType_t son = xTaskGetTickCount();
+
+    (void)parametre;
+    for (;;)
+    {
+        BaseType_t bekledi;
+
+        wdg_checkin(WDG_PLANLAYICI);
+        kilit_bekleme_denetimi();
+        WCET_IS_BITIR(WCET_SLOT_PLANLAYICI);
+        bekledi = xTaskDelayUntil(&son, pdMS_TO_TICKS(PLAN_T_MS));
+        WCET_IS_BASLA(WCET_SLOT_PLANLAYICI);
+        if (bekledi == pdFALSE)
+        {
+            /* Periyot kacti: yetismek icin art arda cerceve yok. */
+            g_planlayici_gecikme++;
+            son = xTaskGetTickCount();
+        }
+        if (filo_durakta_mi(FILO_DURAK_PLANLAYICI) == 0U)
+        {
+            planlayici_cerceve();
+        }
+    }
+}
+
 void robot_gorevleri_init(void)
 {
     uint8_t k;
+    TaskHandle_t p;
+
+    planlayici_baslat();        /* yuvalar bos (robotlar baslamadan) */
 
     for (k = 0U; k < HNG_AZAMI_ROBOT; k++)
     {
@@ -347,7 +394,13 @@ void robot_gorevleri_init(void)
                               ONCELIK_ROBOT, yiginlar[k], &tcb[k]);
         configASSERT(h != NULL);
         gorev_h[k] = h;
+        wcet_kaydet(h, (uint8_t)(WCET_SLOT_ROBOT0 + k));
     }
+
+    p = xTaskCreateStatic(planlayici_gorevi, "Planlayici", YIGIN_PLANLAYICI, NULL,
+                          ONCELIK_PLANLAYICI, planlayici_yigini, &planlayici_tcb);
+    configASSERT(p != NULL);
+    wcet_kaydet(p, WCET_SLOT_PLANLAYICI);
 }
 
 void dsp_robot_uyar(uint8_t robot_id)

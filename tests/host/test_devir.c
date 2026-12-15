@@ -22,7 +22,7 @@
  * reddi); MOTOR / BATARYA'yi hatti dinleyen servis robotu onarir; kalici
  * COMM (12 s sessizlik) ve kalici TAKILI (2 deneme) servise duser; iki
  * ariza iki ayri servis robotuyla onarilir. Servis robotu hic is almaz.
- * Her adimda envanter tutarli olmali, carpisma olmamali.
+ * Her adimda envanter tutarli olmali (robotlar birbirinin uzerinden gecer).
  */
 #include "unity.h"
 #include "dunya_host.h"
@@ -62,7 +62,6 @@ typedef struct
     uint32_t t_tespit_ms;
     uint32_t ariza_raporu;      /* otobuste FAULT_REPORT (arizali robot) */
     uint32_t tutarsiz;
-    uint32_t carpisma;
     uint32_t servis_isli;       /* servis robotunda is (olmamali) */
 } izleme_t;
 
@@ -139,31 +138,6 @@ static void loglari_oku(void)
     } while (n > 0U);
 }
 
-/* test_senaryo.c ile ayni: iki hareketli robot ayni katmanda ayni hucrede. */
-static uint32_t carpisma_var(void)
-{
-    uint32_t var = 0U;
-    uint8_t a;
-    uint8_t b;
-
-    for (a = 0U; a < w.adet; a++)
-    {
-        for (b = (uint8_t)(a + 1U); b < w.adet; b++)
-        {
-            robot_t const *ra = &w.robotlar[a];
-            robot_t const *rb = &w.robotlar[b];
-
-            if ((davranis_sabit(ra->type) == 0U) && (davranis_sabit(rb->type) == 0U) &&
-                (w.davranis[a].katman == w.davranis[b].katman) &&
-                (harita_konumdan(ra->pos) == harita_konumdan(rb->pos)))
-            {
-                var = 1U;
-            }
-        }
-    }
-    return var;
-}
-
 static void adim(void)
 {
     log_host_saat_us(w.simdi_ms * 1000U);
@@ -173,7 +147,6 @@ static void adim(void)
     {
         iz.tutarsiz += (env_tutarli() == 0U) ? 1U : 0U;
     }
-    iz.carpisma += carpisma_var();
     {
         uint8_t k;
 
@@ -484,7 +457,6 @@ static void test_comm_urun_tasirken(void)
     TEST_ASSERT_EQUAL_UINT32(1U, iz.bitti);             /* tam bir kez */
     TEST_ASSERT_EQUAL_UINT32(1U, iz.devir);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.servis_isli);
     TEST_ASSERT_TRUE(env_tutarli());
 }
@@ -524,7 +496,6 @@ static void test_motor_hemen_onarim(void)
     TEST_ASSERT_EQUAL_UINT32(0U, servis_toplam(1U));    /* onarmadi */
     TEST_ASSERT_EQUAL_UINT32(servis_toplam(0U), servis_toplam(2U));     /* ustlendiyse birakti */
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
 }
 
 /* MOTOR: hatti dinleyen servis robotu gelir ve onarir (20 s). */
@@ -553,7 +524,6 @@ static void test_motor_servis(void)
     TEST_ASSERT_EQUAL_UINT32(1U, iz.bitti);
     servisler_evde_bekle();
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.servis_isli);
 }
 
@@ -586,7 +556,6 @@ static void test_takili_kira(void)
     TEST_ASSERT_EQUAL_UINT32(1U, iz.bitti);
     TEST_ASSERT_EQUAL_UINT32(0U, servis_toplam(0U));
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
 }
 
 /* BATARYA: %0 ve FAULT; servis robotu bataryayi degistirir (%100). */
@@ -614,7 +583,6 @@ static void test_batarya(void)
     siparis_bitene_kadar(sip);
     TEST_ASSERT_EQUAL_UINT32(1U, iz.bitti);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
 }
 
 /* Tespitten kisa COMM kesintisi: devir yok, robot isine devam eder. */
@@ -662,7 +630,6 @@ static void test_urun_alinmadan_ariza(void)
     zombi_denetle(k, donen0);
     siparis_bitene_kadar(sip);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
 }
 
 /* Filo dolu: devredilen RESCUE isi bos robot cikana kadar bekler (dokuman:
@@ -688,7 +655,6 @@ static void test_dolu_filoda_bekler(void)
     TEST_ASSERT_EQUAL_UINT8(HNG_ONARIM_KENDI, w.davranis[k].onaran);
     TEST_ASSERT_TRUE(ozet().robot_donen >= 1U);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
 }
 
 /* Kalici COMM: iki toparlama denemesi basarisiz, robot sessiz kalir;
@@ -716,7 +682,6 @@ static void test_kalici_comm_servis(void)
     siparis_bitene_kadar(sip);
     TEST_ASSERT_EQUAL_UINT32(1U, iz.bitti);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
 }
 
 /* Kalici TAKILI: watchdog iki kez kurtaramaz, robot FAULT'a gecip rapor
@@ -746,7 +711,6 @@ static void test_kalici_takili_servis(void)
     zombi_denetle(k, donen0);
     servisler_evde_bekle();
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
 }
 
 /* Iki robot ayni anda bozulur: iki ayri servis robotu ustlenir (ayni
@@ -780,7 +744,6 @@ static void test_iki_ariza_iki_servis(void)
     }
     servisler_evde_bekle();
     TEST_ASSERT_EQUAL_UINT32(0U, iz.tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, iz.carpisma);
     TEST_ASSERT_EQUAL_UINT32(0U, iz.servis_isli);
 }
 

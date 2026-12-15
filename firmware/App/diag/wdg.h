@@ -10,7 +10,7 @@
  * 3) her 100 ms'de wdg_tara() ile slotlari tarar; sayaci timeout boyunca
  * degismeyen slot varsa IWDG artik beslenmez ve sistem resetlenir.
  *
- * 8 gorev + 16 robot = 24 slot, 32 bitlik maskeye sigar. Bir slot ilk
+ * 8 gorev + 16 robot + planlayici (F8) = 25 slot, 32 bitlik maskeye sigar. Bir slot ilk
  * check-in'den sonra izlenir: guvenli modda baslatilmayan robotlar ve
  * Dispatcher izlenmez.
  *
@@ -32,7 +32,8 @@ typedef enum
     WDG_LOGGER,
     WDG_MONITOR,
     WDG_ROBOT0,                 /* robot k: WDG_ROBOT0 + k (k = 0..15)     */
-    WDG_SLOT = WDG_ROBOT0 + 16
+    WDG_PLANLAYICI = WDG_ROBOT0 + 16,   /* F8 yol planlayici (2 ms)        */
+    WDG_SLOT
 } wdg_id_t;
 
 _Static_assert((uint32_t)WDG_SLOT <= 32U, "slot maskesi 32 bit");
@@ -62,7 +63,8 @@ uint32_t wdg_tara(uint32_t simdi_ms);
  * degismemis ve timeout'u dolmus izlenen slotlar. Durumu degistirmez. */
 uint32_t wdg_takilan_maske(uint32_t simdi_ms);
 
-/* Slot adi (GUI ile ayni): "Safety", "TmrSvc", ..., "Robot10".."Robot1F". */
+/* Slot adi (GUI ile ayni): "Safety", "TmrSvc", ..., "Robot10".."Robot1F",
+ * "Planlayici". */
 const char *wdg_slot_adi(uint32_t slot);
 
 /* Maskedeki ilk slotun adi; maske 0 ise NULL. */

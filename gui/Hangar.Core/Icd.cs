@@ -127,9 +127,32 @@ public static class Icd
     public const int ServisRobotSayisi = 3;   // filonun son uc kimligi (robot.h)
     public const int DvRobot = 16;         // 16-31: robot k, ust bayt tespit, alt bayt kod
 
-    // Sonraki fazin blogu (F8, sifir okunur)
-    public const int InTimingTable = 500;
-    public const int InTimingTableBoyu = 60;
+    // F8 zamanlama tablosu (regmap.h REG_ZT_*, wcet_cekirdek.h): 13 gorev sinifi
+    // x 5 register (C_max us, R_max us u32, kacirma, asim) + ek blok + yol planlama.
+    public const int InTimingTable = 1700;
+    public const int InTimingTableBoyu = 120;
+    public const int ZtSatirBoyu = 5;
+    public const int ZtCMax = 0;
+    public const int ZtRMax = 1;          // u32
+    public const int ZtKacirma = 3;
+    public const int ZtAsim = 4;
+    public const int ZtIsSayisi = 65;     // 65 + 2s, u32
+    public const int ZtYigin = 91;        // 91 + s, en az bos yigin (kelime; 0xFFFF olculmedi)
+    public const int ZtSureS = 104;
+    public const int ZtCpuMax = 105;      // binde
+    public const int ZtSifirlama = 106;
+    public const int ZtSoguk = 107;
+    public const int ZtBfsMax = 108;      // us
+    public const int ZtIsBfsMax = 109;
+    public const int ZtBfsCagri = 110;    // u32
+    public const int ZtPlanSunulan = 112; // u32
+    public const int ZtPlanBeklemeMax = 114; // us
+    public const int ZtPlanBirikmeMax = 115;
+    public const int ZtPlanBayat = 116;
+    public const int ZtPlanYolsuz = 117;
+    public const int ZtPlanGec = 118;
+    public const int ZtPlanParam = 119;   // ust bayt T ms, alt bayt b
+    public const int WcetSinifSayisi = 13;
 
     // F7 guvenli posta kutusu (PostaKutusu.cs): istek HR 1000 (boy) + 1001-1070,
     // yanit IN 2000 (boy) + 2001-2070, sayaclar IN 2080-2095. Komut register'lari

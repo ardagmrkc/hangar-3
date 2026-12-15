@@ -1,5 +1,5 @@
 /*
- * dispatcher_gorevi.h - Dispatcher gorevi (oncelik 5, yigin 768 kelime)
+ * dispatcher_gorevi.h - Dispatcher gorevi (oncelik 4, yigin 768 kelime)
  *
  * Tasarim dokumani "Gorev tasarimi": Dispatcher 50 ms periyotla calisir,
  * komutlari CmdQueue'dan (16 x 64 B) alir. Her periyotta filonun anlik

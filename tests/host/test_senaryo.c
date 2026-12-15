@@ -211,39 +211,12 @@ static uint32_t ortalama(uint32_t toplam, uint32_t adet)
     return (adet > 0U) ? (toplam / adet) : 0U;
 }
 
-/* Hareketli iki robot ayni hucrede ve ayni katmanda mi? */
-static uint32_t carpisma_var(void)
-{
-    uint8_t a;
-    uint8_t b;
-
-    for (a = 0U; a < w.adet; a++)
-    {
-        for (b = (uint8_t)(a + 1U); b < w.adet; b++)
-        {
-            robot_t const *ra = &w.robotlar[a];
-            robot_t const *rb = &w.robotlar[b];
-
-            if ((davranis_sabit(ra->type) == 0U) && (davranis_sabit(rb->type) == 0U) &&
-                (w.davranis[a].katman == w.davranis[b].katman) &&
-                (harita_konumdan(ra->pos) == harita_konumdan(rb->pos)))
-            {
-                printf("carpisma: %02X %02X dugum %u katman %u t=%lu\n", ra->id, rb->id,
-                       harita_konumdan(ra->pos), w.davranis[a].katman, (unsigned long)w.simdi_ms);
-                return 1U;
-            }
-        }
-    }
-    return 0U;
-}
-
 static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_t *basarisiz)
 {
     uint32_t rng = tohum * 2654435761U + 1U;
     uint32_t verilen = 0U;
     uint32_t son_siparis = 0U;
     uint32_t tutarsiz = 0U;
-    uint32_t carpisma = 0U;
     uint32_t kaynak_hatasi = 0U;
     uint32_t const askiya0 = g_is.askiya;           /* sayaclar kosular boyunca birikir */
     uint32_t const askiya_red0 = g_is.askiya_red;
@@ -281,7 +254,6 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
             {
                 tutarsiz++;
             }
-            carpisma += carpisma_var();
             if (kaynaklar_tutarli() == 0U)
             {
                 kaynak_hatasi++;
@@ -341,11 +313,10 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
         {
             dv_sayac_t const *s = &w.davranis[k].sayac;
 
-            printf("  %02X tip %u bat %3u is %lu/%lu red %lu replan %lu geri %lu sarj %lu bozuk %lu\n",
+            printf("  %02X tip %u bat %3u is %lu/%lu red %lu sarj %lu bozuk %lu\n",
                    w.robotlar[k].id, w.robotlar[k].type, w.robotlar[k].battery_pct,
                    (unsigned long)s->biten_is, (unsigned long)s->basarisiz_is,
-                   (unsigned long)s->red, (unsigned long)s->replan,
-                   (unsigned long)s->geri_cekilme, (unsigned long)s->sarj,
+                   (unsigned long)s->red, (unsigned long)s->sarj,
                    (unsigned long)s->bozuk_bildirim);
         }
         TEST_ASSERT_EQUAL_UINT32(e.sayac.gelen,
@@ -356,7 +327,6 @@ static void senaryo(uint32_t tohum, uint32_t otomatik, uint32_t *teslim, uint32_
     TEST_ASSERT_EQUAL_UINT32(SIPARIS_SAYISI, verilen);
     TEST_ASSERT_EQUAL_UINT32(SIPARIS_SAYISI, o.siparis_teslim + o.siparis_basarisiz);
     TEST_ASSERT_EQUAL_UINT32(0U, tutarsiz);
-    TEST_ASSERT_EQUAL_UINT32(0U, carpisma);
     TEST_ASSERT_EQUAL_UINT32(0U, kaynak_hatasi);
     TEST_ASSERT_EQUAL_UINT32(0U, g_kilit.sira_ihlali);
     TEST_ASSERT_EQUAL_UINT32(1U, env_tutarli());

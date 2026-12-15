@@ -27,7 +27,7 @@
 #define configUSE_TIME_SLICING                     1
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION    1         /* CLZ komutu (en fazla 32 oncelik) */
 #define configUSE_TICKLESS_IDLE                    0
-#define configMAX_PRIORITIES                       13        /* 0 = idle ... 12 = Safety */
+#define configMAX_PRIORITIES                       14        /* 0 = idle ... 13 = Safety */
 #define configMINIMAL_STACK_SIZE                   256       /* kelime (word) = 1 KB; idle yigini */
 #define configMAX_TASK_NAME_LEN                    16
 #define configTICK_TYPE_WIDTH_IN_BITS              TICK_TYPE_WIDTH_32_BITS
@@ -43,8 +43,8 @@
 
 /* ---- Yazilim zamanlayicilari ---------------------------------------------- */
 #define configUSE_TIMERS                           1
-/* Tmr Svc: oncelik 9, yigin 384 kelime (gorev_tablosu.h bunlari denetler). */
-#define configTIMER_TASK_PRIORITY                  9
+/* Tmr Svc: oncelik 7, yigin 384 kelime (gorev_tablosu.h bunlari denetler). */
+#define configTIMER_TASK_PRIORITY                  7
 #define configTIMER_TASK_STACK_DEPTH               384
 #define configTIMER_QUEUE_LENGTH                   10
 
@@ -99,8 +99,26 @@
 #define configGENERATE_RUN_TIME_STATS              1
 #define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS()
 #define portGET_RUN_TIME_COUNTER_VALUE()           ( *( ( volatile uint32_t * ) 0x40000024UL ) )
-#define configUSE_TRACE_FACILITY                   1         /* C-SPY RTOS eklentisi icin */
+#define configUSE_TRACE_FACILITY                   1         /* C-SPY RTOS eklentisi; F8 uxTaskNumber */
 #define configUSE_STATS_FORMATTING_FUNCTIONS       0
+
+/* ---- F8 WCET olcumu (App/diag/wcet.c) -------------------------------------
+ * Gorev degisiminde ve hazir listesine giriste DWT CYCCNT okunur; gorevin
+ * slotu uxTaskNumber'dadir (wcet_kaydet: slot + 1, 0 = olculmez). Makrolar
+ * yalnizca tasks.c icinde acilir (pxCurrentTCB, pxReadyTasksLists orada).
+ * Bloke: cikan gorev kendi oncelik seviyesinin hazir listesinde degil
+ * (beklemeye gecti); "otomatik" olculen kutuphane gorevlerinde isi bitirir. */
+#ifndef __IAR_SYSTEMS_ASM__
+void wcet_iz_iceri( uint32_t no );
+void wcet_iz_disari( uint32_t no, uint32_t bloke );
+void wcet_iz_hazir( uint32_t no );
+#endif
+#define traceTASK_SWITCHED_IN()                    wcet_iz_iceri( ( uint32_t ) pxCurrentTCB->uxTaskNumber )
+#define traceTASK_SWITCHED_OUT()                                                                  \
+    wcet_iz_disari( ( uint32_t ) pxCurrentTCB->uxTaskNumber,                                      \
+                    ( listLIST_ITEM_CONTAINER( &( pxCurrentTCB->xStateListItem ) ) ==             \
+                      &( pxReadyTasksLists[ pxCurrentTCB->uxPriority ] ) ) ? 0U : 1U )
+#define traceMOVED_TASK_TO_READY_STATE( pxTCB )    wcet_iz_hazir( ( uint32_t ) ( pxTCB )->uxTaskNumber )
 
 /* ---- Co-routine (kullanilmiyor, croutine.c derlenmez) ----------------------- */
 #define configUSE_CO_ROUTINES                      0

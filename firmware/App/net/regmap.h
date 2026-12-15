@@ -31,6 +31,7 @@
 #include "fault_kayit.h"
 #include "enjeksiyon.h"
 #include "kripto.h"
+#include "wcet_cekirdek.h"
 
 #define REG_FW_SURUMU               0x0200U
 
@@ -94,8 +95,37 @@
 #define REG_GV_LOG_CERCEVE          14U /* gonderilen LOG_RECORD cercevesi     */
 #define REG_GV_ENJEKSIYON           15U /* 1: FAULT_INJECT bu derlemede acik   */
 #define REG_GV_CAPS_OVERRIDE        16U /* 16-31: robot k'nin caps_override'i  */
-#define REG_IN_TIMING_TABLE         500U    /* 500-559 (F8) */
-#define REG_IN_TIMING_TABLE_BOYU    60U
+/* F8 zamanlama tablosu 1700-1819 (tek istekte okunur; ofsetler tablonun
+ * basina gore). 0-64: 13 gorev sinifi x 5 register, satir s = 5s, sira
+ * WCET_* (wcet_cekirdek.h: Safety, EMAC, IP-task, Tmr Svc, ModbusSrv,
+ * BusRouter, NetTx, Dispatcher, Robot (16 robotun en kotusu), WdgMgr, Logger,
+ * Monitor, Planlayici). 65-107 ek blok, 108-119 yol planlama. Sureler us;
+ * son ZAMANLAMA_SIFIRLA'dan beri. (Ilk surum 500-599'daydi; 13. sinif
+ * sigmadi, 600'de DSP blogu var.) */
+#define REG_IN_TIMING_TABLE         1700U
+#define REG_IN_TIMING_TABLE_BOYU    120U
+#define REG_ZT_SATIR_BOYU           5U
+#define REG_ZT_C_MAX                0U  /* C_olculen_max, us (0xFFFF'te doyar) */
+#define REG_ZT_R_MAX                1U  /* 1-2: R_olculen_max, us (32 bit)     */
+#define REG_ZT_KACIRMA              3U  /* R > D (doyar)                       */
+#define REG_ZT_ASIM                 4U  /* C > C_butce, BUDGET_OVERRUN (doyar) */
+#define REG_ZT_IS_SAYISI            65U /* 65-90: satir s: 65 + 2s, 32 bit     */
+#define REG_ZT_YIGIN                91U /* 91-103: en az bos yigin, kelime     */
+#define REG_ZT_SURE_S               104U /* sifirlamadan beri, s (doyar)       */
+#define REG_ZT_CPU_MAX              105U /* sifirlamadan beri en yuksek CPU, binde */
+#define REG_ZT_SIFIRLAMA            106U /* ZAMANLAMA_SIFIRLA sayaci           */
+#define REG_ZT_SOGUK                107U /* 1: soguk cache (WCET derlemesi)    */
+/* Yol planlama (wcet_plan_ozet_t): BFS olcumu ve planlayici sayaclari. */
+#define REG_ZT_BFS_MAX              108U /* tek BFS en kotu, us (doyar)        */
+#define REG_ZT_IS_BFS_MAX           109U /* bir isteki en cok BFS              */
+#define REG_ZT_BFS_CAGRI            110U /* 110-111: BFS sayisi, 32 bit        */
+#define REG_ZT_PLAN_SUNULAN         112U /* 112-113: planlanan istek, 32 bit   */
+#define REG_ZT_PLAN_BEKLEME_MAX     114U /* istekten sonuca en uzun, us (doyar) */
+#define REG_ZT_PLAN_BIRIKME_MAX     115U /* ayni anda bekleyen en cok istek    */
+#define REG_ZT_PLAN_BAYAT           116U /* is degismis, sonuc atildi (doyar)  */
+#define REG_ZT_PLAN_YOLSUZ          117U /* yol bulunamadi (doyar)             */
+#define REG_ZT_PLAN_GEC             118U /* bekleme > sinir (doyar)            */
+#define REG_ZT_PLAN_PARAM           119U /* ust bayt T_PLAN ms, alt bayt b; 0: yok */
 /* F7 guvenli posta kutusu yaniti 2000-2071: 2000 cerceve boyu (bayt, 0 yok),
  * 2001-2070 cerceve baytlari (buyuk uclu paketli, 140 bayt), 2071 yedek. */
 #define REG_IN_SECURE_RESP          2000U
@@ -272,7 +302,8 @@
 #define SYS_KOMUT_CAPS              4U  /* CAPS_OVERRIDE: arg1 robot k, arg2 maske */
 #define SYS_KOMUT_ENJEKSIYON        5U  /* FAULT_INJECT: arg1 ENJ_* (debug)    */
 #define SYS_KOMUT_ROBOT_ARIZA       6U  /* F6: arg1 robot k, arg2 HNG_ARIZA_* | HNG_ARIZA_KALICI (0 onar; debug, simulator) */
-#define SYS_KOMUT_SAYISI            7U
+#define SYS_KOMUT_ZAMANLAMA_SIFIRLA 7U  /* F8: zamanlama tablosunu (1700-1819) sifirla */
+#define SYS_KOMUT_SAYISI            8U
 
 #define SYS_SONUC_YOK               0U
 #define SYS_SONUC_TAMAM             1U
@@ -336,6 +367,7 @@ typedef struct
     uint16_t guvenli_yanit[REG_IN_SECURE_RESP_BOYU];
     uint16_t guvenli_sayac[REG_IN_SECURE_STAT_BOYU];
     uint16_t kripto_olcum[REG_IN_KRIPTO_OLCUM_BOYU];  /* kripto_olcum_kodla */
+    uint16_t zamanlama[REG_IN_TIMING_TABLE_BOYU];     /* regmap_zamanlama_kodla (F8) */
 } regmap_goruntu_t;
 
 /* F4 ozetinin dispatcher / envanter disindaki kaynaklari. */
@@ -412,6 +444,9 @@ reg_sonuc_t regmap_coil_yaz(regmap_ayarlar_t *a, uint16_t adres, uint8_t deger);
 /* F4 bloklarini goruntuye kodlar. t / urunler / e NULL ise ilgili blok
  * sifirlanir (kopya alinamadi). simdi_ms: siparis ve is surelerinin
  * hesaplandigi an. */
+/* F8 zamanlama tablosu (1700-1819); o NULL ise sifirlar. */
+void regmap_zamanlama_kodla(uint16_t d[REG_IN_TIMING_TABLE_BOYU], const wcet_ozet_t *o);
+
 void regmap_f4_kodla(regmap_goruntu_t *g, const dsp_ozet_t *o, const is_tablosu_t *t,
                      const urun_t urunler[ENV_URUN_AZAMI], const env_ozet_t *e,
                      const regmap_f4_ek_t *ek, uint32_t simdi_ms);

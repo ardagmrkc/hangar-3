@@ -38,7 +38,17 @@ typedef struct
 uint16_t yol_bul(dugum_t bas, dugum_t son, uint8_t ucan, const uint8_t *engel,
                  yol_calisma_t *c, dugum_t yol[YOL_AZAMI_BOY]);
 
-/* Kilitlenme cozumu (geri cekilme) icin isaretler */
+/* F8: tek aramadan birden cok hedef. yol_agac bas'tan butun ulasilabilir
+ * dugumlere en kisa yol agacini kurar (c->onceki; engel yol_bul'daki
+ * gibi). yol_cikar o agactan bas..son yolunu yazar; yol_bul(bas, son)
+ * ile ayni yolu verir (BFS kesfi ve komsu sirasi ayni). Dondurur: dugum
+ * sayisi; son ulasilamazsa ya da yol YOL_AZAMI_BOY'a sigmazsa 0. Yanasma
+ * secimi (hedefin dort komsusu) boylece tek aramayla yapilir. */
+void yol_agac(dugum_t bas, uint8_t ucan, const uint8_t *engel, yol_calisma_t *c);
+uint16_t yol_cikar(const yol_calisma_t *c, dugum_t bas, dugum_t son,
+                   dugum_t yol[YOL_AZAMI_BOY]);
+
+/* yol_en_yakin icin isaretler */
 #define YOL_ISARET_ENGEL    0x01U   /* gecilmez (baska robotun hucresi)  */
 #define YOL_ISARET_YASAK    0x02U   /* gecilir ama orada durulmaz        */
 

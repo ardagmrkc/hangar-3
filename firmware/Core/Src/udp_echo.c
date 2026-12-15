@@ -30,9 +30,9 @@ udp_echo_durumu_t g_udp_echo;
 #define AG_BEKLEME_MS           1000U
 
 /* Statik: gorev yiginini buyutmemek icin (yalnizca CPU erisir, DTCM'de durur). */
-static uint8_t echo_tamponu[UDP_ECHO_TAMPON_BOYUT];
+static uint8_t echo_tamponu[UDP_ECHO_TAMPON_BOYUT] @ ".axi_bss";  /* F8: DTCM kontrole ayrildi */
 
-static StackType_t   echo_yigini[YIGIN_UDP_ECHO];
+static StackType_t   echo_yigini[YIGIN_UDP_ECHO] @ ".axi_bss";
 static StaticTask_t  echo_tcb;
 static TaskHandle_t  echo_gorevi_h;
 

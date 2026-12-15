@@ -118,6 +118,51 @@ uint16_t yol_bul(dugum_t bas, dugum_t son, uint8_t ucan, const uint8_t *engel,
     return boy;
 }
 
+void yol_agac(dugum_t bas, uint8_t ucan, const uint8_t *engel, yol_calisma_t *c)
+{
+    if (c != NULL)
+    {
+        if (bas < HRT_DUGUM_SAYISI)
+        {
+            (void)bfs(bas, (dugum_t)HRT_YOK, ucan, engel, NULL, c);  /* hedefsiz: tam arama */
+        }
+        else
+        {
+            uint32_t i;
+
+            for (i = 0U; i < HRT_DUGUM_SAYISI; i++)
+            {
+                c->onceki[i] = (dugum_t)HRT_YOK;
+            }
+        }
+    }
+}
+
+uint16_t yol_cikar(const yol_calisma_t *c, dugum_t bas, dugum_t son,
+                   dugum_t yol[YOL_AZAMI_BOY])
+{
+    uint16_t boy = 0U;
+
+    if ((c != NULL) && (yol != NULL) && (bas < HRT_DUGUM_SAYISI) && (son < HRT_DUGUM_SAYISI) &&
+        (c->onceki[bas] == bas))
+    {
+        if (bas == son)
+        {
+            yol[0] = bas;
+            boy = 1U;
+        }
+        else if (c->onceki[son] != (dugum_t)HRT_YOK)
+        {
+            boy = yolu_yaz(bas, son, c, yol);
+        }
+        else
+        {
+            /* ulasilamaz */
+        }
+    }
+    return boy;
+}
+
 uint16_t yol_en_yakin(dugum_t bas, uint8_t ucan, const uint8_t *isaret,
                       yol_calisma_t *c, dugum_t yol[YOL_AZAMI_BOY])
 {

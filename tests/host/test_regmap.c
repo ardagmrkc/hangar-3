@@ -137,8 +137,10 @@ static void test_robot_bloklari_uc_istekte(void)
 
 static void test_sonraki_faz_bloklari_sifir_okunur(void)
 {
-    uint16_t r[REG_IN_SECURE_RESP_BOYU];
-    uint16_t sifir[REG_IN_SECURE_RESP_BOYU];
+    uint16_t r[REG_IN_TIMING_TABLE_BOYU];      /* uc blogun en buyugu */
+    uint16_t sifir[REG_IN_TIMING_TABLE_BOYU];
+
+    _Static_assert(REG_IN_TIMING_TABLE_BOYU >= REG_IN_SECURE_RESP_BOYU, "r yeterli");
 
     (void)memset(sifir, 0, sizeof(sifir));
     (void)memset(r, 0xAA, sizeof(r));
@@ -156,8 +158,8 @@ static void test_input_adres_hatalari_cikisa_dokunmaz(void)
     static const uint16_t kotu[][2] =
     {
         { 22U, 1U }, { 21U, 2U }, { 0U, 23U }, { 99U, 1U }, { 99U, 2U }, { 356U, 1U },
-        { 350U, 7U }, { 399U, 1U }, { 431U, 2U }, { 432U, 1U }, { 499U, 1U }, { 559U, 2U },
-        { 560U, 1U }, { 1999U, 1U }, { 2071U, 2U }, { 2072U, 1U }, { 0xFFFFU, 1U },
+        { 350U, 7U }, { 399U, 1U }, { 431U, 2U }, { 432U, 1U }, { 499U, 1U }, { 499U, 2U },
+        { 475U, 1U }, { 1999U, 1U }, { 2071U, 2U }, { 2072U, 1U }, { 0xFFFFU, 1U },
         { 0xFFFFU, 125U }, { 0U, 0U }
     };
     uint16_t r[4] = { 0xAAAAU, 0xAAAAU, 0xAAAAU, 0xAAAAU };
@@ -462,7 +464,14 @@ static void test_f4_bloklari(void)
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, REG_IN_IS_TABAN + 260U, 125U, r));
 
     /* bloklar arasi bosluklar */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 480U, 1U, r));
+    /* F8: zamanlama tablosu 1700-1819; 500-599 artik bos */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 500U, 1U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 599U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1699U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, 1819U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1819U, 2U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1820U, 1U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 648U, 1U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 640U, 20U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 762U, 1U, r));
@@ -584,6 +593,12 @@ static void test_sistem_komutu(void)
     /* Gecersiz maske regmap'te reddedilmez: Safety NACK eder ve sayar */
     d[0] = SYS_KOMUT_CAPS; d[1] = 3U; d[2] = 0x0018U;   /* CARRY | HEAVY, MOVE yok */
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+
+    /* F8: zamanlama tablosunu sifirla (argumansiz) */
+    a.sys_komut = SYS_KOMUT_YOK;
+    d[0] = SYS_KOMUT_ZAMANLAMA_SIFIRLA; d[1] = 0U; d[2] = 0U;
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_ZAMANLAMA_SIFIRLA, a.sys_komut);
 
     /* Gecersiz degerler: hicbiri yazilmaz */
     a.sys_komut = SYS_KOMUT_YOK;

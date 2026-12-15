@@ -15,12 +15,15 @@
 #include "net_tx.h"
 #include "frame.h"
 #include "hangar_types.h"
+#include "wcet.h"
 
 #include <string.h>
 
 logger_durumu_t g_logger;
 
-static StackType_t   logger_yigini[YIGIN_LOGGER];
+/* F8 adim 5: dusuk oncelikli servis verisi AXI SRAM'de (".axi_bss", acilista
+ * sifirlanir, onbellekli); DTCM kontrol ve planlama verisine ayrildi. */
+static StackType_t   logger_yigini[YIGIN_LOGGER] @ ".axi_bss";
 static StaticTask_t  logger_tcb;
 
 static StaticQueue_t log_kuyrugu_tcb;
@@ -42,14 +45,14 @@ static volatile uint8_t dokum_istendi;
 static uint16_t cerceve_sira;
 
 /* Akis partisi ve dokum durumu (yalnizca Logger gorevi). */
-static log_rec_t parti[LOG_CERCEVE_KAYIT];
+static log_rec_t parti[LOG_CERCEVE_KAYIT] @ ".axi_bss";
 static uint32_t parti_adet;
 static TickType_t parti_basi;
 static uint32_t dokum_halka = BB_HALKA;
 static uint32_t dokum_ind;
 static uint32_t dokum_adet;
-static log_rec_t dokum_tampon[LOG_CERCEVE_KAYIT];
-static uint8_t yuk[LOG_YUK_AZAMI];
+static log_rec_t dokum_tampon[LOG_CERCEVE_KAYIT] @ ".axi_bss";
+static uint8_t yuk[LOG_YUK_AZAMI] @ ".axi_bss";
 
 void log_olay(uint8_t src, uint8_t level, uint16_t event, const void *arg, uint32_t arg_boy)
 {
@@ -277,7 +280,9 @@ static void logger_gorevi(void *parametre)
         uint32_t n;
         log_rec_t k;
 
+        WCET_IS_BITIR(WCET_SLOT_LOGGER);
         vTaskDelayUntil(&son, pdMS_TO_TICKS(LOG_TUR_MS));
+        WCET_IS_BASLA(WCET_SLOT_LOGGER);
         wdg_checkin(WDG_LOGGER);
 
         for (n = 0U; (n < LOG_TUR_KAYIT) && (xQueueReceive(log_kuyrugu, &k, 0U) == pdPASS); n++)
@@ -321,6 +326,7 @@ void logger_init(uint32_t acilis_sayisi)
     h = xTaskCreateStatic(logger_gorevi, "Logger", YIGIN_LOGGER, NULL, ONCELIK_LOGGER,
                           logger_yigini, &logger_tcb);
     configASSERT(h != NULL);
+    wcet_kaydet(h, WCET_SLOT_LOGGER);
 }
 
 uint32_t logger_korunan(void)

@@ -78,6 +78,7 @@
 #include "posta_kutusu.h"
 #include "anahtar.h"
 #include "net_tx.h"
+#include "wcet.h"
 
 #include <string.h>
 
@@ -102,7 +103,9 @@ typedef struct
 
 modbus_durumu_t g_modbus;
 
-static StackType_t   modbus_yigini[YIGIN_MODBUS];
+/* F8 adim 5: dusuk oncelikli servis verisi AXI SRAM'de (".axi_bss", acilista
+ * sifirlanir, onbellekli); DTCM kontrol ve planlama verisine ayrildi. */
+static StackType_t   modbus_yigini[YIGIN_MODBUS] @ ".axi_bss";
 static StaticTask_t  modbus_tcb;
 static TaskHandle_t  modbus_gorevi_h;
 static volatile uint32_t ag_hazir_bayragi;
@@ -110,10 +113,10 @@ static volatile uint32_t ag_hazir_bayragi;
 static SocketSet_t   kume;
 static Socket_t      dinleyici;
 static istemci_t     istemciler[MODBUS_ISTEMCI_AZAMI];
-static uint8_t       cevap[MB_ADU_AZAMI];
+static uint8_t       cevap[MB_ADU_AZAMI] @ ".axi_bss";
 
 static kova_t            kova;
-static regmap_goruntu_t  goruntu;
+static regmap_goruntu_t  goruntu @ ".axi_bss";
 static regmap_ayarlar_t  ayarlar;
 static uint16_t          sistem_durumu = HNG_SISTEM_INIT;
 
@@ -134,8 +137,8 @@ static volatile uint16_t tlm_periyot_ms;
 
 /* F4 kopyalari (is tablosu ~3 KB): yiginda degil. Kopya alinamazsa onceki
  * deger kalir (kopyalama fonksiyonlari yalnizca basarida yazar). */
-static is_tablosu_t      is_kopya;
-static urun_t            urun_kopya[ENV_URUN_AZAMI];
+static is_tablosu_t      is_kopya @ ".axi_bss";
+static urun_t            urun_kopya[ENV_URUN_AZAMI] @ ".axi_bss";
 static env_ozet_t        env_kopya;
 static dsp_ozet_t        dsp_kopya;
 static uint32_t          komut_dusen;
@@ -289,6 +292,12 @@ static void goruntu_guncelle(uint32_t f4)
     {
         f4_guncelle();
     }
+    {
+        static wcet_ozet_t zt;      /* F8: 1700-1819 */
+
+        wcet_ozet_al(&zt);
+        regmap_zamanlama_kodla(goruntu.zamanlama, &zt);
+    }
 
     g_modbus.sistem_durumu = sistem_durumu;
     /* Soketler ve TCP akis tamponlari heap'ten: kart testinde Live Watch ile izlenir. */
@@ -296,7 +305,7 @@ static void goruntu_guncelle(uint32_t f4)
 }
 
 /* E-STOP coil'i 1 yazildi: SafetyQueue'ya bir kez konur; kuyruk doluysa
- * sonraki turda tekrar denenir. Hareketi Safety keser (oncelik 12: kuyruga
+ * sonraki turda tekrar denenir. Hareketi Safety keser (oncelik 13: kuyruga
  * konunca hemen calisir). */
 static void estop_istegi(void)
 {
@@ -340,6 +349,9 @@ static void sys_komut_isle(void)
         break;
     case SYS_KOMUT_ENJEKSIYON:
         enjeksiyon_kur((uint8_t)ayarlar.sys_arg1);
+        break;
+    case SYS_KOMUT_ZAMANLAMA_SIFIRLA:
+        wcet_sifirla();             /* F8: WCS kosusundan once */
         break;
     case SYS_KOMUT_ROBOT_ARIZA:
         /* F6: robot bir sonraki 50 ms adiminda uygular (robot_gorevi.c) */
@@ -653,7 +665,9 @@ static void modbus_gorevi(void *parametre)
             }
         }
 
+        WCET_IS_BITIR(WCET_MODBUS);
         (void)FreeRTOS_select(kume, bekleme);
+        WCET_IS_BASLA(WCET_MODBUS);
         wdg_checkin(WDG_MODBUS);
         goruntu_guncelle(0U);
         estop_istegi();
@@ -736,6 +750,7 @@ void modbus_srv_init(const acilis_bilgisi_t *a)
     modbus_gorevi_h = xTaskCreateStatic(modbus_gorevi, "ModbusSrv", YIGIN_MODBUS, NULL,
                                         ONCELIK_MODBUS, modbus_yigini, &modbus_tcb);
     configASSERT(modbus_gorevi_h != NULL);
+    wcet_kaydet(modbus_gorevi_h, WCET_MODBUS);
 }
 
 const oturum_t *modbus_srv_oturum(void)

@@ -333,6 +333,53 @@ void regmap_f4_kodla(regmap_goruntu_t *g, const dsp_ozet_t *o, const is_tablosu_
     }
 }
 
+/* Zamanlama tablosu duzeni sinif sayisiyla tutarli (ofsetler ICD'de sabit). */
+_Static_assert(REG_ZT_IS_SAYISI == (WCET_SINIF_SAYISI * REG_ZT_SATIR_BOYU), "satirlar is sayisina bitisik");
+_Static_assert(REG_ZT_YIGIN == (REG_ZT_IS_SAYISI + (2U * WCET_SINIF_SAYISI)), "is sayisi 32 bit");
+_Static_assert(REG_ZT_SURE_S == (REG_ZT_YIGIN + WCET_SINIF_SAYISI), "yigin sinif basina");
+_Static_assert(REG_ZT_PLAN_PARAM < REG_IN_TIMING_TABLE_BOYU, "tablo tek blok");
+_Static_assert(REG_IN_TIMING_TABLE_BOYU <= 125U, "tek FC04 okumasi");
+
+void regmap_zamanlama_kodla(uint16_t d[REG_IN_TIMING_TABLE_BOYU], const wcet_ozet_t *o)
+{
+    uint32_t s;
+
+    (void)memset(d, 0, REG_IN_TIMING_TABLE_BOYU * sizeof(uint16_t));
+    for (s = 0U; (o != NULL) && (s < WCET_SINIF_SAYISI); s++)
+    {
+        wcet_sinif_ozet_t const *const z = &o->sinif[s];
+        uint16_t *const b = &d[s * REG_ZT_SATIR_BOYU];
+
+        b[REG_ZT_C_MAX] = doymali16(z->c_max_us);
+        b[REG_ZT_R_MAX] = ust16(z->r_max_us);
+        b[REG_ZT_R_MAX + 1U] = alt16(z->r_max_us);
+        b[REG_ZT_KACIRMA] = z->kacirma;
+        b[REG_ZT_ASIM] = z->asim;
+        d[REG_ZT_IS_SAYISI + (2U * s)] = ust16(z->is_sayisi);
+        d[REG_ZT_IS_SAYISI + (2U * s) + 1U] = alt16(z->is_sayisi);
+        d[REG_ZT_YIGIN + s] = z->en_az_yigin;
+    }
+    if (o != NULL)
+    {
+        d[REG_ZT_SURE_S] = doymali16(o->sure_s);
+        d[REG_ZT_CPU_MAX] = o->cpu_max_binde;
+        d[REG_ZT_SIFIRLAMA] = o->sifirlama;
+        d[REG_ZT_SOGUK] = o->soguk;
+        d[REG_ZT_BFS_MAX] = doymali16(o->plan.bfs_max_us);
+        d[REG_ZT_IS_BFS_MAX] = o->plan.is_bfs_max;
+        d[REG_ZT_BFS_CAGRI] = ust16(o->plan.bfs_cagri);
+        d[REG_ZT_BFS_CAGRI + 1U] = alt16(o->plan.bfs_cagri);
+        d[REG_ZT_PLAN_SUNULAN] = ust16(o->plan.sunulan);
+        d[REG_ZT_PLAN_SUNULAN + 1U] = alt16(o->plan.sunulan);
+        d[REG_ZT_PLAN_BEKLEME_MAX] = doymali16(o->plan.bekleme_max_us);
+        d[REG_ZT_PLAN_BIRIKME_MAX] = o->plan.birikme_max;
+        d[REG_ZT_PLAN_BAYAT] = o->plan.bayat;
+        d[REG_ZT_PLAN_YOLSUZ] = o->plan.yolsuz;
+        d[REG_ZT_PLAN_GEC] = o->plan.gec;
+        d[REG_ZT_PLAN_PARAM] = (uint16_t)(((uint32_t)o->plan.t_ms << 8U) | o->plan.parti);
+    }
+}
+
 /* F4 / F5 dizi bloklarindan tek register; blokta degilse 0. */
 static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
 {
@@ -378,9 +425,13 @@ static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
     {
         d = g->kripto_olcum[a - REG_IN_KRIPTO_OLCUM];
     }
+    else if ((a >= REG_IN_TIMING_TABLE) && (a < (REG_IN_TIMING_TABLE + REG_IN_TIMING_TABLE_BOYU)))
+    {
+        d = g->zamanlama[a - REG_IN_TIMING_TABLE];
+    }
     else
     {
-        /* F8 zamanlama tablosu: henuz doldurulmuyor */
+        /* blok disi: cagiran blok tablosunu denetledi */
     }
     return d;
 }

@@ -1,5 +1,5 @@
 /*
- * robot_gorevi.h - Robot x16 gorevleri (oncelik 4, yigin 384 kelime)
+ * robot_gorevi.h - Robot x16 gorevleri (oncelik 10, yigin 384 kelime)
  *
  * Her robot kendi gorevinde calisir: KIN_ADIM_MS (2 ms, 500 Hz; dokuman
  * 50 ms der) periyotlu kinematik adim (davranis.c) ve inbox (8 x 64 B).

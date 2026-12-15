@@ -1,5 +1,5 @@
 /*
- * net_tx.h - NetTx gorevi: tek UDP soketinin sahibi (oncelik 6, yigin 768)
+ * net_tx.h - NetTx gorevi: tek UDP soketinin sahibi (oncelik 9, yigin 1024)
  *
  * Dokuman, tasarim kurali 3: UDP'ye yalnizca NetTx yazar; robotlar ve
  * diger gorevler sokete dokunmaz, gonderecekleri cerceveyi TxQueue'ya

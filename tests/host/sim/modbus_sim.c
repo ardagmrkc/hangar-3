@@ -612,6 +612,9 @@ static void sys_komut_isle(void)
             son_sys_sonuc = SYS_SONUC_RED;
         }
         break;
+    case SYS_KOMUT_ZAMANLAMA_SIFIRLA:
+        /* F8: simulatorde DWT ve FreeRTOS yok; tablo (500-599) hep 0 kalir */
+        break;
     default:
         son_sys_sonuc = SYS_SONUC_YOK;      /* ENJEKSIYON: simulatorde yok */
         break;

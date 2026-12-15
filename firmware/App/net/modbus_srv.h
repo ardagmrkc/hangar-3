@@ -3,7 +3,7 @@
  *
  * ICD: Unit ID 1, en fazla 2 istemci (GUI ve test betigi), saniyede en
  * fazla 100 istek (fazlasina exception 06, HNG-T-04). Gorev tablosunda
- * oncelik 8, yigin 1024 kelime; tetik TCP soketi (FreeRTOS_select).
+ * oncelik 6, yigin 1024 kelime; tetik TCP soketi (FreeRTOS_select).
  * Istek isleme modbus_pdu.c / regmap.c'de (PC'de test edilir); bu dosya
  * yalnizca soketleri ve register goruntusunu yonetir.
  */

@@ -1,5 +1,5 @@
 /*
- * bus_router.h - BusRouter gorevi: robot otobusu (oncelik 7, yigin 384)
+ * bus_router.h - BusRouter gorevi: robot otobusu (oncelik 5, yigin 384)
  *
  * Robotlar ve cekirdek otobus mesajlarini BusQueue'ya (64 x 64 B)
  * bloklamadan yazar (bus_gonder). BusRouter her mesaji:

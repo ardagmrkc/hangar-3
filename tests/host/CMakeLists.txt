@@ -95,7 +95,8 @@ target_compile_options(tfpsa PRIVATE ${HNG_EK_DERLEME})
 #           ozgu, PC'de kripto_cryp_host.c)
 # Firmware'e ozgu kilit ve otobus yerine PC uygulamalari baglanir:
 #   kilit_host.c (kilit.h), bus_host.c (bus_router.h: bus_gonder),
-#   log_host.c (log_kayit.h: log_olay)
+#   log_host.c (log_kayit.h: log_olay), olcum_host.c (bfs_olcum.h: F8 BFS
+#   sayaclari)
 # dunya_host.c: robot gorevleri + Dispatcher + BusRouter tek is parcaciginda
 add_library(hng_app STATIC
     ${HNG_APP_DIR}/proto/crc16.c
@@ -103,6 +104,8 @@ add_library(hng_app STATIC
     ${HNG_APP_DIR}/fleet/fleet_gen.c
     ${HNG_APP_DIR}/fleet/kinematik.c
     ${HNG_APP_DIR}/fleet/yol.c
+    ${HNG_APP_DIR}/fleet/plan_is.c
+    ${HNG_APP_DIR}/fleet/planlayici.c
     ${HNG_APP_DIR}/fleet/davranis.c
     ${HNG_APP_DIR}/fleet/harita.c
     ${HNG_APP_DIR}/fleet/rezervasyon.c
@@ -119,12 +122,14 @@ add_library(hng_app STATIC
     ${HNG_APP_DIR}/diag/fault_kayit.c
     ${HNG_APP_DIR}/diag/log_kayit.c
     ${HNG_APP_DIR}/diag/wdg.c
+    ${HNG_APP_DIR}/diag/wcet_cekirdek.c
     ${HNG_APP_DIR}/safety/modlar.c
     ${HNG_APP_DIR}/sec/kripto.c
     ${HNG_APP_DIR}/sec/oturum.c
     ${HNG_APP_DIR}/sec/posta_kutusu.c
     kripto_cryp_host.c
     kilit_host.c
+    olcum_host.c
     log_host.c
     bus_host.c
     dunya_host.c
@@ -168,6 +173,7 @@ hng_test(test_policer test_policer.c)
 hng_test(test_reset_nedeni test_reset_nedeni.c)
 hng_test(test_kinematik test_kinematik.c)
 hng_test(test_yol test_yol.c)
+hng_test(test_plan_is test_plan_is.c)
 hng_test(test_davranis test_davranis.c)
 hng_test(test_telemetri test_telemetri.c)
 hng_test(test_harita test_harita.c)
@@ -183,6 +189,7 @@ hng_test(test_wdg test_wdg.c)
 hng_test(test_modlar test_modlar.c)
 hng_test(test_devir test_devir.c)
 hng_test(test_kripto test_kripto.c)
+hng_test(test_wcet test_wcet.c)
 hng_test(test_posta test_posta.c)
 
 # ---- Kartsiz Modbus TCP simulatoru (tools/modbus_test.py, GUI, NUnit) -------

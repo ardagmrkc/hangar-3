@@ -21,13 +21,16 @@
 #include "safety.h"
 #include "wdg.h"
 #include "enjeksiyon.h"
+#include "wcet.h"
 
 #define KOMUT_YUK_BOYU      4U      /* komut, sku, km (16 bit) */
 #define YIGIN_OLCUM_TURU    20U     /* her 1 s'de bir yigin dip olcumu */
 
 dsp_gorev_sayac_t g_dsp_gorev;
 
-static StackType_t   dsp_yigini[YIGIN_DISPATCHER];
+/* F8 adim 5: dusuk oncelikli servis verisi AXI SRAM'de (".axi_bss", acilista
+ * sifirlanir, onbellekli); DTCM kontrol ve planlama verisine ayrildi. */
+static StackType_t   dsp_yigini[YIGIN_DISPATCHER] @ ".axi_bss";
 static StaticTask_t  dsp_tcb;
 
 static StaticQueue_t komut_kuyrugu_tcb;
@@ -95,7 +98,9 @@ static void dispatcher_gorevi(void *parametre)
 
         wdg_checkin(WDG_DISPATCHER);
         kilit_bekleme_denetimi();
+        WCET_IS_BITIR(WCET_DISPATCHER);
         alindi = (xQueueReceive(komut_kuyrugu, &m, bekleme) == pdPASS) ? 1U : 0U;
+        WCET_IS_BASLA(WCET_DISPATCHER);
 
         if (filo_durakta_mi(FILO_DURAK_DISPATCHER) != 0U)
         {
@@ -160,6 +165,7 @@ void dispatcher_gorevi_init(void)
     h = xTaskCreateStatic(dispatcher_gorevi, "Dispatcher", YIGIN_DISPATCHER, NULL,
                           ONCELIK_DISPATCHER, dsp_yigini, &dsp_tcb);
     configASSERT(h != NULL);
+    wcet_kaydet(h, WCET_DISPATCHER);
 }
 
 uint32_t dispatcher_komut_gonder(uint8_t komut, uint8_t sku, uint16_t km)

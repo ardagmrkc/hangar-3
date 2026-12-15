@@ -2,7 +2,7 @@
  * dispatcher.h - Dispatcher cekirdegi (karar agaci, atama, is takibi)
  *
  * Kaynak: tasarim dokumani "Is tablosu ve siparis akisi", "Robot secimi",
- * "Gorev tasarimi" (Dispatcher: oncelik 5, 50 ms, CmdQueue 16 x 64 B).
+ * "Gorev tasarimi" (Dispatcher: F8 oncelik 4, 50 ms, CmdQueue 16 x 64 B).
  *
  * Her 50 ms'de bir dispatcher_adim():
  *  1. biten / basarisiz / cevapsiz isleri toplar (ACK 500 ms icinde

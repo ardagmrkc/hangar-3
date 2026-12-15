@@ -110,7 +110,7 @@ static posta_sonuc_t komut_uygula(regmap_ayarlar_t *a, const uint8_t *duz, uint3
             r[1] = be16(&y[1]);
             r[2] = be16(&y[3]);
             if ((r[0] != SYS_KOMUT_KARA_KUTU) && (r[0] != SYS_KOMUT_ENJEKSIYON) &&
-                (r[0] != SYS_KOMUT_ROBOT_ARIZA))
+                (r[0] != SYS_KOMUT_ROBOT_ARIZA) && (r[0] != SYS_KOMUT_ZAMANLAMA_SIFIRLA))
             {
                 s = POSTA_TIP;      /* ESTOP / MOD / CAPS kendi tipleriyle gelir */
             }

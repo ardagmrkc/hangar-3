@@ -300,6 +300,14 @@ static void test_komutlar(void)
         a.sys_komut = SYS_KOMUT_YOK;
         s++;
     }
+    {
+        /* F8: zamanlama tablosunu sifirla (izin bayragi gerekmez) */
+        static const uint8_t d[6] = { HNG_TIP_SISTEM, SYS_KOMUT_ZAMANLAMA_SIFIRLA, 0U, 0U, 0U, 0U };
+        TEST_ASSERT_EQUAL(POSTA_TAMAM, gonder(s, d, 6U));
+        TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_ZAMANLAMA_SIFIRLA, a.sys_komut);
+        a.sys_komut = SYS_KOMUT_YOK;
+        s++;
+    }
     /* Reddedilenler: dogrulanmis NACK, sayac tuketilir, alan degismez */
     {
         static const uint8_t d[3] = { HNG_TIP_MODE_SET, 3U, 0U };      /* depo 3 */
@@ -363,7 +371,7 @@ static void test_komutlar(void)
         TEST_ASSERT_EQUAL_UINT32(73U, a.rng_tohumu);
         s++;
     }
-    TEST_ASSERT_EQUAL_UINT32(7U, p.kabul);
+    TEST_ASSERT_EQUAL_UINT32(8U, p.kabul);
     TEST_ASSERT_EQUAL_UINT32(s - 1U, p.son_sayac);
     TEST_ASSERT_EQUAL_UINT32(0U, p.etiket_hatasi);
 }

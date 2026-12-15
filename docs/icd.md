@@ -188,7 +188,7 @@ Sayaçlar açılıştan (ya da filo yeniden üretiminden) beri, 16 bit, 0xFFFF't
 | 634 / 635 | kilit zaman aşımı / **kilit sırası ihlali** | 10 ms'de alınamayan kilit; sıra ihlali her zaman 0 olmalı |
 | 636 | kaynak red | semafor boş: alınamadı (bloklamaz, sonra yeniden) |
 | 637 | fencing red | epoch uyuşmadı: robotun eski işe yazması reddedildi |
-| 638 | rezervasyon engellenen | başka robotun hücresine takılan deneme |
+| 638 | rezervasyon engellenen | başka robotun ayırdığı park / şarj yerini alamayan deneme (F8'den beri robotlar yolda hücre ayırmaz) |
 | 639 | askıya alınan | robotun preemption isteğini kabul edip SUSPENDED yaptığı iş |
 | 640–645 | stok | çeşit başına siparişe verilebilir ürün (raf + kapı) |
 | 646 | yaşlanma | bekleyen işlerin yaşlanmayla kazandığı öncelik kademesi (toplam) |
@@ -334,11 +334,57 @@ okunur. Kurallar: "Arıza devri (F6)".
 | 1615 | `EN_UZUN_SERVIS_DS` | talepten onarıma en uzun süre, 0,1 s |
 | 1616–1631 | `ROBOT_ARIZA_K` | robot *k*: üst bayt tespit (YOK 0, HEARTBEAT 1, RAPOR 2, KIRA 3), alt bayt arıza kodu |
 
-### Sonraki fazın bloğu (okunabilir, hepsi 0)
+### Zamanlama tablosu 1700–1819 (F8, `TIMING_TABLE`)
 
-| Adres | Ad | Faz |
+Ölçüme dayalı WCET (`firmware/App/diag/wcet*.c`): DWT CYCCNT ile, son `ZAMANLAMA_SIFIRLA`'dan
+(sistem komutu 7) beri. **C** = görevin kendi çalıştığı süre (görev değişiminde durur), **R** = hazır
+olmasından işin bitişine. Süreler µs; 16 bit alanlar 0xFFFF'te doyar. Tek istekte okunur (FC04 1700 120).
+İlk sürüm 500–599'daydı; 13. sınıf (planlayıcı) sığmadı (600'de DSP bloğu var), tablo buraya taşındı
+ve 500–599 artık boştur (exception 02).
+
+| Adres | Ad | İçerik |
 |---|---|---|
-| 500–559 | `TIMING_TABLE` | F8 |
+| 1700 + 5·*s* | `C_MAX` | sınıf *s*'nin en uzun C'si |
+| 1701 + 5·*s* – 1702 + 5·*s* | `R_MAX` | en uzun R (u32, üst önce) |
+| 1703 + 5·*s* | `KACIRMA` | R > D sayısı |
+| 1704 + 5·*s* | `ASIM` | C > C_bütçe sayısı (`BUDGET_OVERRUN`) |
+| 1765 + 2·*s* – 1766 + 2·*s* | `IS_SAYISI` | ölçülen iş sayısı (u32) |
+| 1791 + *s* | `YIGIN` | en az boş yığın, kelime (`uxTaskGetStackHighWaterMark`; 0xFFFF = henüz ölçülmedi) |
+| 1804 | `SURE_S` | sıfırlamadan beri geçen süre, s |
+| 1805 | `CPU_MAX` | sıfırlamadan beri en yüksek CPU yükü, binde |
+| 1806 | `SIFIRLAMA` | `ZAMANLAMA_SIFIRLA` sayacı |
+| 1807 | `SOGUK` | 1: IAR "WCET" derlemesi (`HNG_WCET_SOGUK`, her iş başında I/D önbelleği boşaltılır; boşaltma C'ye dahil) |
+| 1808 | `BFS_MAX` | tek yol araması (BFS: `yol_bul` / `yol_en_yakin`) en kötü süre, µs; görevin kendi çalışması |
+| 1809 | `IS_BFS_MAX` | bir planlayıcı işinde (robotun bir yol isteği) yapılan en çok arama |
+| 1810–1811 | `BFS_CAGRI` | toplam arama (u32) |
+| 1812–1813 | `PLAN_SUNULAN` | planlayıcının sonuçlandırdığı istek (u32) |
+| 1814 | `PLAN_BEKLEME_MAX` | istekten sonuca en uzun bekleme, µs (65535'te doyar) |
+| 1815 | `PLAN_BIRIKME_MAX` | aynı anda bekleyen en çok istek (*N*) |
+| 1816 | `PLAN_BAYAT` | robotun programı değiştiği için atılan sonuç |
+| 1817 | `PLAN_YOLSUZ` | yol bulunamayan istek |
+| 1818 | `PLAN_GEC` | bekleme sınırını aşan istek |
+| 1819 | `PLAN_PARAM` | üst bayt çerçeve periyodu (ms), alt bayt çerçeve başına en çok arama (*b*); 0 = planlayıcı yok |
+
+| *s* | Görev | Öncelik | C_bütçe µs | D µs | Yığın (kelime) | İş sınırı |
+|---|---|---|---|---|---|---|
+| 0 | Safety | 13 | 60 | 2000 | 256 | `xQueueSelectFromSet` dönüşü |
+| 1 | EMAC | 12 | 60 | 1000 | 1024 | otomatik: hazır → bloke |
+| 2 | IP-task | 11 | 60 | 1000 | 768 | otomatik |
+| 3 | Tmr Svc | 7 | 10 | 5000 | 384 | otomatik |
+| 4 | ModbusSrv | 6 | 250 | 10000 | 1024 | `FreeRTOS_select` dönüşü |
+| 5 | BusRouter | 5 | 50 | 10000 | 384 | `xQueueReceive` dönüşü |
+| 6 | NetTx | 9 | 700 | 2000 | 1024 | `vTaskDelay` dönüşü (500 Hz telemetri: D = T = 2 ms) |
+| 7 | Dispatcher | 4 | 400 | 20000 | 768 | `xQueueReceive` dönüşü |
+| 8 | Robot (16'nın en kötüsü) | 10 | 40 | 2000 | 384 | `xQueueReceive` dönüşü (mesaj ya da 2 ms adım) |
+| 9 | WdgMgr | 3 | 20 | 100000 | 256 | `vTaskDelayUntil` dönüşü |
+| 10 | Logger | 2 | 500 | 100000 | 512 | `vTaskDelayUntil` dönüşü |
+| 11 | Monitor | 1 | 300 | 1000000 | 256 | `vTaskDelayUntil` dönüşü |
+| 12 | Planlayıcı | 8 | 600 | 2000 | 256 | `xTaskDelayUntil` dönüşü (F8: 2 ms çerçeve, en çok 4 arama) |
+
+C_bütçe ve D tasarım dokümanındandır (s. 26–27); robot ve NetTx, F8 öncesi hızlanmayla
+2 ms'de bir uyandığı için D = 2 ms. Öncelikler F8'de deadline-monotonic sıraya dizildi
+(kısa D üstte; eşit D'de Robot > NetTx > Planlayıcı). Simülatörde DWT ve FreeRTOS yoktur: tablo hep 0 okunur.
+RTA ve rapor: `tools/rta.py`, WCS koşusu: `tools/wcs.py` (README "F8").
 
 F7 blokları (2000–2071 yanıt, 2080–2095 sayaçlar, 2096–2127 kripto ölçümü):
 [Güvenli posta kutusu (F7)](#güvenli-posta-kutusu-f7).
@@ -386,8 +432,9 @@ F7 blokları (2000–2071 yanıt, 2080–2095 sayaçlar, 2096–2127 kripto öl�
 | 4 | `CAPS_OVERRIDE` | robot *k* (0..15) | maske | Safety; `caps_valid` bozuksa RED + `CAPS_NACK` logu |
 | 5 | `FAULT_INJECT` | tür (1..11, aşağıda) | — | yalnızca IAR Debug (`HNG_FAULT_INJECT=1`); Release'te ve simülatörde exception 03 |
 | 6 | `ROBOT_ARIZA` | robot *k* (0..15) | arıza kodu (YOK 0 = onar, MOTOR 1, BATARYA 2, COMM 3, TAKILI 4); **F6:** \| 0x40 = kalıcı (kendini toparlayamaz, servis gerekir; 0x40 tek başına geçersiz) | **F6**; robot görevi bir sonraki adımında (2 ms) uygular. IAR Debug'da ve simülatörde açık (1611 = 1), Release'te exception 03; filoda olmayan robot: RED |
+| 7 | `ZAMANLAMA_SIFIRLA` | — | — | **F8**; ModbusSrv zamanlama tablosunu (1700–1819) sıfırlar (WCS koşusundan önce). Her derlemede açık; simülatörde etkisiz |
 
-- **F7:** sistem komutu da posta kutusundan gider: 1 / 5 / 6 → `SISTEM` (A0), 2 → `ESTOP` (7F)
+- **F7:** sistem komutu da posta kutusundan gider: 1 / 5 / 6 / 7 → `SISTEM` (A0), 2 → `ESTOP` (7F)
   işlem 0, 3 → `MODE_SET` (40), 4 → `CAPS_OVERRIDE` (41). Sonuç yine güvenlik bloğundadır
   (441–442); posta kutusunun kendi sonucu doğrulanmış yanıttadır.
 - Değerler RAM'dedir; kart resetlenince açılış değerlerine döner.
@@ -448,7 +495,7 @@ doğrulanmış yanıttadır.
 | 40 | `MODE_SET` | depo u8, mod u8 | sistem komutu 3 |
 | 41 | `CAPS_OVERRIDE` | robot u8, maske u16 | sistem komutu 4 |
 | 10 | `ORDER_NEW` | komut u8 (1 sipariş, 2 ürün getir), sku u8, km u16 | HR 10–12 |
-| A0 | `SISTEM` | komut u8 (1 `BLACKBOX_DUMP`, 5 `FAULT_INJECT`, 6 `ROBOT_ARIZA`), arg1 u16, arg2 u16 | HR 20–22 |
+| A0 | `SISTEM` | komut u8 (1 `BLACKBOX_DUMP`, 5 `FAULT_INJECT`, 6 `ROBOT_ARIZA`, 7 `ZAMANLAMA_SIFIRLA`), arg1 u16, arg2 u16 | HR 20–22 |
 | A1 | `FILO_URET` | tohum u32 (0: donanım RNG) | HR 2–3 |
 
 `FAULT_INJECT`, `ROBOT_ARIZA` ve `FILO_URET` yalnızca IAR Debug derlemesinde ve simülatörde; değilse
@@ -714,7 +761,8 @@ Argümanlar little-endian; boş bırakılan baytlar 0.
 | 0023 | POS | robot | x i32, y i32, z i32, durum u8 @12, batarya u8 @13, iş u16 @14 (robot başına 1 Hz) |
 | 0024 | ROBOT_ARIZA | robot | arıza kodu u8 (0 = onarıldı, INFO; değilse WARN), durum u8, iş u16 @2, epoch u16 @4, ürün u16 @6, onaran u8 @8 (ELLE 0, KENDI 1, SERVIS 2) (F6, robotun kendi kaydı) |
 | 0025 | SERVIS | servis robotu | işlem u8 (USTLEN 1, BASLA 2, BITTI 3, BIRAK 4), robot id u8, arıza kodu u8, —, talepten beri süre u16 @4 (0,1 s), servis robotunun düğümü u16 @6 (F6, INFO) |
-| 0030–0032 | BUDGET_OVERRUN, LOCK_TIMEOUT, QUEUE_FULL | — | F8 (LOCK_TIMEOUT: kilit u8, QUEUE_FULL: kuyruk u8) |
+| 0030 | BUDGET_OVERRUN | Monitor (09) | **F8**, WARN: slot u8, sınıf u8 (zamanlama tablosu satırı), olay u8 (1 bütçe aşımı, 2 deadline kaçırma, 3 ikisi), 0, C µs u32 @4, R µs u32 @8. Görev öldürülmez; aynı görevin 1., 2., 4., 8. ... olayı yazılır (log seli olmasın) |
+| 0031–0032 | LOCK_TIMEOUT, QUEUE_FULL | — | F8 (LOCK_TIMEOUT: kilit u8, QUEUE_FULL: kuyruk u8) |
 | 0040 / 0041 | SEC_TAG_FAIL / SEC_REPLAY | MODBUS | reddedilen posta kutusu isteğinin CTR'ı u32 (WARN, F7). Toplamlar 2084–2087'de |
 | 0042 | NET_POLICED | — | ayrılmış (hız sınırı redleri şimdilik yalnızca `NET_POLICED_DROPS` sayacında) |
 
@@ -775,13 +823,13 @@ kez biter. Dispatcher her 50 ms'lik turunun başında robotları denetler:
 
 ## Watchdog (F5)
 
-24 check-in slotu, 32 bitlik maske (fault kaydı 14–15, `WDG_STUCK`). GUI'deki adlar `wdg.c` ile
+25 check-in slotu, 32 bitlik maske (fault kaydı 14–15, `WDG_STUCK`). GUI'deki adlar `wdg.c` ile
 aynıdır (NUnit testi denetler).
 
 | Bit | Slot | Bit | Slot |
 |---|---|---|---|
 | 0 | Safety | 8–23 | Robot10 … Robot1F (robot *k* → bit 8 + *k*) |
-| 1 | TmrSvc (100 ms yazılım zamanlayıcısı) | | |
+| 1 | TmrSvc (100 ms yazılım zamanlayıcısı) | 24 | Planlayici (F8 yol planlayıcı, 2 ms) |
 | 2 | ModbusSrv | | |
 | 3 | BusRouter | | |
 | 4 | NetTx | | |
@@ -817,7 +865,7 @@ loglanır ama reset olmaz.
 | Sıklık | İstekler | İstek/s |
 |---|---|---|
 | 5 Hz | FC04 0–21 (1) + robot blokları (3) | 20 |
-| 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 440–471 (F5), FC04 500–559, FC04 2080–2095 (F7) | 7 |
+| 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 440–471 (F5), FC04 1700–1819 (F8), FC04 2080–2095 (F7) | 7 |
 | oturum başına (F7) | FC04 2096–2127 (açılışta bir kez dolar; `SESSION_ID` değişince yeniden) | — |
 | 2 Hz (F4) | FC04 600–647, 650–761, ürünler 800–899 + 900–999 + 1000–1099 + 1100–1199, iş tablosu 1200–1324 (+ en çok 3), 1600–1631 (F6) | 16–22 |
 | yazmadan sonra | coil: sistem bloğu + coil + DI (3); ayar: FC03 0–3 (1); **F7 posta kutusu:** FC04 2080–2081 (sayaç), FC16 1000–…, FC04 2000–2071 (doğrulanmış yanıt); sipariş: ardından 600–647 (1); sistem komutu: önce ve sonra 440–471 (sonuç gelene kadar 20 ms arayla en çok 10), sonra sistem bloğu | — |

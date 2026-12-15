@@ -257,6 +257,64 @@ static void test_engeller(void)
     }
 }
 
+/* F8: yol_agac + yol_cikar, butun dugum ciftlerinde yol_bul ile ayni yolu
+ * verir (engelsiz ve rastgele engelli, yer robotu ve drone); gecilmeyen
+ * hedef, engelli hedef ve gecersiz girdiler 0. */
+static void test_agac_yol_bul_ile_ayni(void)
+{
+    static yol_calisma_t agac;
+    uint32_t tur;
+
+    srand(8U);
+    for (tur = 0U; tur < 4U; tur++)
+    {
+        uint8_t const ucan = (uint8_t)(tur & 1U);
+        uint8_t const *const eng = (tur < 2U) ? NULL : engel;
+        uint32_t a;
+
+        (void)memset(engel, 0, sizeof(engel));
+        if (eng != NULL)
+        {
+            uint32_t i;
+
+            for (i = 0U; i < 60U; i++)
+            {
+                engel[(uint32_t)rand() % HRT_DUGUM_SAYISI] = 1U;
+            }
+        }
+        for (a = 0U; a < HRT_DUGUM_SAYISI; a++)
+        {
+            uint32_t b;
+
+            yol_agac((dugum_t)a, ucan, eng, &agac);
+            for (b = 0U; b < HRT_DUGUM_SAYISI; b++)
+            {
+                uint16_t const n1 = yol_bul((dugum_t)a, (dugum_t)b, ucan, eng, &cal, yol);
+                uint16_t const n2 = yol_cikar(&agac, (dugum_t)a, (dugum_t)b, ikinci);
+
+                if (n1 != n2)
+                {
+                    TEST_FAIL_MESSAGE("yol_cikar boyu yol_bul'dan farkli");
+                }
+                if ((n1 != 0U) && (memcmp(yol, ikinci, n1 * sizeof(dugum_t)) != 0))
+                {
+                    TEST_FAIL_MESSAGE("yol_cikar yolu yol_bul'dan farkli");
+                }
+            }
+        }
+    }
+
+    /* Gecersiz girdiler */
+    yol_agac((dugum_t)HRT_DUGUM_SAYISI, 0U, NULL, &agac);
+    TEST_ASSERT_EQUAL_UINT16(0U, yol_cikar(&agac, H(0, 1), H(0, 1), yol));
+    yol_agac(H(0, 1), 0U, NULL, &agac);
+    TEST_ASSERT_EQUAL_UINT16(0U, yol_cikar(&agac, H(0, 2), H(0, 1), yol));   /* baska kok */
+    TEST_ASSERT_EQUAL_UINT16(0U, yol_cikar(&agac, H(0, 1), (dugum_t)HRT_DUGUM_SAYISI, yol));
+    TEST_ASSERT_EQUAL_UINT16(0U, yol_cikar(NULL, H(0, 1), H(0, 1), yol));
+    TEST_ASSERT_EQUAL_UINT16(1U, yol_cikar(&agac, H(0, 1), H(0, 1), yol));
+    yol_agac(H(0, 1), 0U, NULL, NULL);                                      /* cokmez */
+}
+
 /* Geri cekilme: engelli hucrelerden gecmeden, yasak olmayan en yakin
  * hucreye. */
 static void test_en_yakin_serbest_hucre(void)
@@ -343,6 +401,7 @@ int main(void)
     RUN_TEST(test_drone_raf_ustunden_gecer_disari_cikmaz);
     RUN_TEST(test_engeller);
     RUN_TEST(test_en_yakin_serbest_hucre);
+    RUN_TEST(test_agac_yol_bul_ile_ayni);
     RUN_TEST(test_deterministik_ve_gecersiz_girdiler);
     return UNITY_END();
 }

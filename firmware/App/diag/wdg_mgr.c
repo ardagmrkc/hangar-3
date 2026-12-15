@@ -12,6 +12,7 @@
 #include "zaman.h"
 #include "log_kayit.h"
 #include "hangar_types.h"
+#include "wcet.h"
 
 #include <string.h>
 
@@ -88,7 +89,9 @@ static void wdg_mgr_gorevi(void *parametre)
     {
         uint32_t takilan;
 
+        WCET_IS_BITIR(WCET_SLOT_WDGMGR);
         vTaskDelayUntil(&son, pdMS_TO_TICKS(WDG_TUR_MS));
+        WCET_IS_BASLA(WCET_SLOT_WDGMGR);
         son_tur_us = zaman_us();
         g_wdg_mgr.tur++;
         if ((aclik_kaydedildi != 0U) && (g_wdg_mgr.takilan == 0U))
@@ -165,6 +168,7 @@ void wdg_mgr_init(void)
     h = xTaskCreateStatic(wdg_mgr_gorevi, "WdgMgr", YIGIN_WDGMGR, NULL, ONCELIK_WDGMGR,
                           wdg_yigini, &wdg_tcb);
     configASSERT(h != NULL);
+    wcet_kaydet(h, WCET_SLOT_WDGMGR);
 
     /* TIM2 CC1: 50 ms'de bir aclik denetimi (TIM2 zaman_baslat ile calisiyor). */
     TIM2->CCR1 = zaman_us() + WDG_ACLIK_PERIYOT_US;

@@ -84,7 +84,8 @@ uint32_t filo_yeniden_uret(uint32_t tohum)
 
     /* Katilimcilar en gec bir sonraki periyot sinirinda (robotlar 2 ms,
      * Dispatcher 50 ms) durur. Cagiran
-     * (ModbusSrv, oncelik 8) beklerken dusuk oncelikli gorevler calisir. */
+     * (ModbusSrv, oncelik 6) beklerken Dispatcher gibi dusuk oncelikliler
+     * de calisir (vTaskDelay). */
     while ((hepsi == 0U) && ((xTaskGetTickCount() - bas) < pdMS_TO_TICKS(FILO_DURAK_BEKLEME_MS)))
     {
         kilit_bekleme_denetimi();

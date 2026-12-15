@@ -84,6 +84,24 @@ public class LogTestleri
     }
 
     [Test]
+    public void F8_butce_asimi_aciklanir()
+    {
+        // wcet.c: [slot, sinif, olay (1 asim, 2 kacirma), 0, C us u32, R us u32]
+        byte[] b = new byte[20];
+        b[0] = 9;
+        b[1] = 8;
+        b[2] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(4), 57);
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(8), 130);
+        LogKaydi k = LogKaydi.Coz(LogKaydi.Kodla(0, 0, 0x09, LogSeviyesi.Warn, OlayKodu.BudgetOverrun, b))!;
+        Assert.That(LogBicim.Aciklama(k), Is.EqualTo("Robot (16): bütçe aşımı, C 57 µs, R 130 µs"));
+        b[1] = 0;
+        b[2] = 3;
+        k = LogKaydi.Coz(LogKaydi.Kodla(0, 0, 0x09, LogSeviyesi.Warn, OlayKodu.BudgetOverrun, b))!;
+        Assert.That(LogBicim.Aciklama(k), Is.EqualTo("Safety: deadline kaçırma ve bütçe aşımı, C 57 µs, R 130 µs"));
+    }
+
+    [Test]
     public void F6_ariza_ve_devir_olaylari_aciklanir()
     {
         byte[] r = new byte[20];

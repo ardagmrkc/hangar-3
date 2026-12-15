@@ -5,12 +5,14 @@
  * Adresler linker dosyasiyla ayni olmalidir: EWARM/stm32h753zi_flash.icf.
  *
  *   Adres       Boyut   Bellek        Kullanim                          Onbellek
- *   0x00000000   64 KB  ITCM          .textrw (ileride ISR / sicak yol)  yok (TCM)
+ *   0x00000000   64 KB  ITCM          .textrw, F8 kontrol/planlama kodu  yok (TCM)
  *                       ilk 1 KB      NULL korumasi (MPU: erisim yok)
  *   0x08000000    2 MB  Flash         kod, sabitler, vektor tablosu      I + D
  *   0x20000000  128 KB  DTCM          degiskenler, statik gorev          yok (TCM)
- *                                     yiginlari, CSTACK
+ *                                     yiginlari, CSTACK, robot baglami
+ *                                     ve planlayici yuvalari (F8)
  *   0x24000000  512 KB  AXI SRAM      FreeRTOS heap (.axi_sram), tablolar WB-WA
+ *                                     servis yiginlari (.axi_bss, F8)
  *   0x30000000  128 KB  SRAM1 (D2)    DMA bolgesi (MPU: onbelleksiz)
  *                       ilk 1 KB      ETH DMA tanimlayicilari (MPU: Device)
  *                       sonrasi       ETH paket tamponlari, .dma_buffer

@@ -32,6 +32,7 @@ public enum SistemKomutTuru : ushort
     Caps = 4,           // CAPS_OVERRIDE: arg1 robot k, arg2 maske
     Enjeksiyon = 5,     // FAULT_INJECT: arg1 tur (yalnizca debug)
     RobotAriza = 6,     // F6: arg1 robot k, arg2 ArizaKodu | ArizaKalici (0 onar; debug / simulator)
+    ZamanlamaSifirla = 7, // F8: zamanlama tablosunu (1700-1819) sifirla
 }
 
 /// <summary>Robot arizasi (HNG_ARIZA_*).</summary>
@@ -139,6 +140,73 @@ public sealed record GuvenlikOzeti(
     ushort LogCerceve,
     bool EnjeksiyonAcik,
     IReadOnlyList<Yetenek> CapsOverride);
+
+/// <summary>F8 gorev sinifi (wcet_cekirdek.c wcet_siniflar, gorev_tablosu.h).</summary>
+public sealed record ZamanlamaSinifi(string Ad, int Oncelik, uint ButceUs, uint DUs, uint YiginKelime);
+
+/// <summary>F8 zamanlama tablosunun bir satiri; sureler us, son sifirlamadan beri.</summary>
+public sealed record ZamanlamaSatiri(
+    ZamanlamaSinifi Sinif,
+    uint CMaxUs,
+    uint RMaxUs,
+    ushort Kacirma,
+    ushort Asim,
+    uint IsSayisi,
+    ushort EnAzBosYigin)
+{
+    /// <summary>En az bos yigin / yigin boyu; olculmediyse null.</summary>
+    public double? YiginPayi => EnAzBosYigin == 0xFFFF ? null : (double)EnAzBosYigin / Sinif.YiginKelime;
+}
+
+/// <summary>F8 yol planlama olcumu (input 1808-1819): BFS suresi ve planlayici sayaclari.</summary>
+public sealed record PlanOzeti(
+    ushort BfsMaxUs,
+    ushort IsBfsMax,
+    uint BfsCagri,
+    uint Sunulan,
+    ushort BeklemeMaxUs,
+    ushort BirikmeMax,
+    ushort Bayat,
+    ushort Yolsuz,
+    ushort Gec,
+    int PeriyotMs,
+    int Parti)
+{
+    /// <summary>Planlayici calisiyor mu (T_PLAN bildirildi).</summary>
+    public bool PlanlayiciVar => PeriyotMs > 0;
+}
+
+/// <summary>F8 zamanlama tablosu (input 1700-1819).</summary>
+public sealed record ZamanlamaOzeti(
+    IReadOnlyList<ZamanlamaSatiri> Satirlar,
+    ushort SureS,
+    ushort CpuMaxBinde,
+    ushort Sifirlama,
+    bool Soguk,
+    PlanOzeti Plan);
+
+/// <summary>F8 zamanlama tablosunun satir sirasi (WCET_*); butce ve D dokumandan,
+/// robot ve NetTx icin D = T = 2 ms (500 Hz adim ve telemetri). Oncelikler
+/// deadline-monotonic (gorev_tablosu.h).</summary>
+public static class ZamanlamaSiniflari
+{
+    public static readonly ZamanlamaSinifi[] Tablo =
+    [
+        new("Safety", 13, 60, 2000, 256),
+        new("EMAC", 12, 60, 1000, 1024),
+        new("IP-task", 11, 60, 1000, 768),
+        new("Tmr Svc", 7, 10, 5000, 384),
+        new("ModbusSrv", 6, 250, 10000, 1024),
+        new("BusRouter", 5, 50, 10000, 384),
+        new("NetTx", 9, 700, 2000, 1024),
+        new("Dispatcher", 4, 400, 20000, 768),
+        new("Robot (16)", 10, 40, 2000, 384),
+        new("WdgMgr", 3, 20, 100000, 256),
+        new("Logger", 2, 500, 100000, 512),
+        new("Monitor", 1, 300, 1000000, 256),
+        new("Planlayıcı", 8, 600, 2000, 256),
+    ];
+}
 
 /// <summary>F7 kripto arka ucu (input 2093).</summary>
 public enum KriptoArkaUcu : ushort
@@ -311,6 +379,42 @@ public static class TaniCozucu
             ArkaUc: (KriptoArkaUcu)r[Icd.GsArkaUc]);
     }
 
+    public static ZamanlamaOzeti? Zamanlama(IReadOnlyList<ushort>? r)
+    {
+        if ((r is null) || (r.Count < Icd.InTimingTableBoyu))
+        {
+            return null;
+        }
+        ZamanlamaSatiri[] satirlar = new ZamanlamaSatiri[Icd.WcetSinifSayisi];
+        for (int s = 0; s < satirlar.Length; s++)
+        {
+            int b = s * Icd.ZtSatirBoyu;
+            int n = Icd.ZtIsSayisi + (2 * s);
+            satirlar[s] = new ZamanlamaSatiri(
+                ZamanlamaSiniflari.Tablo[s],
+                CMaxUs: r[b + Icd.ZtCMax],
+                RMaxUs: Cozucu.U32(r[b + Icd.ZtRMax], r[b + Icd.ZtRMax + 1]),
+                Kacirma: r[b + Icd.ZtKacirma],
+                Asim: r[b + Icd.ZtAsim],
+                IsSayisi: Cozucu.U32(r[n], r[n + 1]),
+                EnAzBosYigin: r[Icd.ZtYigin + s]);
+        }
+        PlanOzeti plan = new(
+            BfsMaxUs: r[Icd.ZtBfsMax],
+            IsBfsMax: r[Icd.ZtIsBfsMax],
+            BfsCagri: Cozucu.U32(r[Icd.ZtBfsCagri], r[Icd.ZtBfsCagri + 1]),
+            Sunulan: Cozucu.U32(r[Icd.ZtPlanSunulan], r[Icd.ZtPlanSunulan + 1]),
+            BeklemeMaxUs: r[Icd.ZtPlanBeklemeMax],
+            BirikmeMax: r[Icd.ZtPlanBirikmeMax],
+            Bayat: r[Icd.ZtPlanBayat],
+            Yolsuz: r[Icd.ZtPlanYolsuz],
+            Gec: r[Icd.ZtPlanGec],
+            PeriyotMs: r[Icd.ZtPlanParam] >> 8,
+            Parti: r[Icd.ZtPlanParam] & 0xFF);
+        return new ZamanlamaOzeti(satirlar, r[Icd.ZtSureS], r[Icd.ZtCpuMax], r[Icd.ZtSifirlama],
+                                  r[Icd.ZtSoguk] != 0, plan);
+    }
+
     public static KriptoOlcumu? KriptoOlcumu(IReadOnlyList<ushort>? r)
     {
         if ((r is null) || (r.Count < Icd.InKriptoOlcumBoyu))
@@ -476,6 +580,7 @@ public static class TaniAdlari
         "Safety", "TmrSvc", "ModbusSrv", "BusRouter", "NetTx", "Dispatcher", "Logger", "Monitor",
         "Robot10", "Robot11", "Robot12", "Robot13", "Robot14", "Robot15", "Robot16", "Robot17",
         "Robot18", "Robot19", "Robot1A", "Robot1B", "Robot1C", "Robot1D", "Robot1E", "Robot1F",
+        "Planlayici",
     ];
 
     /// <summary>Enjeksiyon turu: (kisa ad, beklenen sonuc).</summary>

@@ -19,6 +19,7 @@ wdg_slot_t g_wdg[WDG_SLOT];
  *  Logger      100 ms                   -> 300
  *  Monitor     1 s                      -> 3000
  *  Robot       2 ms (500 Hz)            -> 150
+ *  Planlayici  2 ms (F8)                -> 150
  * 50 ms'lik bir gorev son check-in'inden (c) sonra takilirsa: degisimi
  * goren tarama s1 <= c + 100, takilma s1 + 200'de (> 150) gorulur; IWDG son
  * kez s1 + 100 <= c + 200'de beslenmistir ve ondan 250 ms (LSI 28 kHz'de
@@ -39,6 +40,7 @@ static const char *const robot_adi[16] =
     "Robot10", "Robot11", "Robot12", "Robot13", "Robot14", "Robot15", "Robot16", "Robot17",
     "Robot18", "Robot19", "Robot1A", "Robot1B", "Robot1C", "Robot1D", "Robot1E", "Robot1F"
 };
+static const char planlayici_adi[] = "Planlayici";
 
 void wdg_checkin(wdg_id_t id)
 {
@@ -117,9 +119,13 @@ const char *wdg_slot_adi(uint32_t slot)
     {
         ad = gorev_adi[slot];
     }
-    else if (slot < (uint32_t)WDG_SLOT)
+    else if (slot < (uint32_t)WDG_PLANLAYICI)
     {
         ad = robot_adi[slot - (uint32_t)WDG_ROBOT0];
+    }
+    else if (slot == (uint32_t)WDG_PLANLAYICI)
+    {
+        ad = planlayici_adi;
     }
     else
     {

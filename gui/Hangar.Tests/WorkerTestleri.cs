@@ -61,7 +61,7 @@ public class WorkerTestleri
         Assert.That(Say("FC01 0 4"), Is.EqualTo(2));
         Assert.That(Say("FC02 0 4"), Is.EqualTo(2));
         Assert.That(Say("FC04 400 32"), Is.EqualTo(2));
-        Assert.That(Say("FC04 500 60"), Is.EqualTo(2));
+        Assert.That(Say("FC04 1700 120"), Is.EqualTo(2));
         Assert.That(Say("FC04 440 32"), Is.EqualTo(2));
         Assert.That(Say("FC04 2080 16"), Is.EqualTo(2));       // F7 guvenlik sayaclari
         Assert.That(Say("FC04 2096 32"), Is.EqualTo(1));       // kripto olcumu: oturum basina bir kez

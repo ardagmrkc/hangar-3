@@ -14,6 +14,7 @@
 #include "filo.h"
 #include "robot_gorevi.h"
 #include "wdg.h"
+#include "wcet.h"
 
 #define BEKLEME_MS          100U    /* WDG_BUSROUTER zaman asimi 300 ms */
 #define YIGIN_OLCUM_MESAJI  256U
@@ -86,8 +87,13 @@ static void bus_router_gorevi(void *parametre)
     {
         bus_mesaj_t m;
 
+        uint32_t alindi;
+
         wdg_checkin(WDG_BUSROUTER);
-        if (xQueueReceive(bus_kuyrugu, &m, pdMS_TO_TICKS(BEKLEME_MS)) == pdPASS)
+        WCET_IS_BITIR(WCET_BUSROUTER);
+        alindi = (xQueueReceive(bus_kuyrugu, &m, pdMS_TO_TICKS(BEKLEME_MS)) == pdPASS) ? 1U : 0U;
+        WCET_IS_BASLA(WCET_BUSROUTER);
+        if (alindi != 0U)
         {
             g_bus.alinan++;
             dagit(&m);
@@ -113,6 +119,7 @@ void bus_router_init(void)
     h = xTaskCreateStatic(bus_router_gorevi, "BusRouter", YIGIN_BUSROUTER, NULL,
                           ONCELIK_BUSROUTER, bus_yigini, &bus_tcb);
     configASSERT(h != NULL);
+    wcet_kaydet(h, WCET_BUSROUTER);
 }
 
 uint32_t bus_gonder(const bus_mesaj_t *m)

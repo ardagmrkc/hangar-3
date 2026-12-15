@@ -37,7 +37,7 @@ HANGAR-3 sistem tasarım dokümanının ilk sekiz fazı:
 
 F0 donanımı:
 
-- Çekirdek **480 MHz**, **orijinal FreeRTOS-Kernel V11.3.3** (13 öncelik, uygulama nesneleri statik)
+- Çekirdek **480 MHz**, **orijinal FreeRTOS-Kernel V11.3.3** (14 öncelik, uygulama nesneleri statik)
 - **Orijinal FreeRTOS-Plus-TCP V4.4.2**: IPv4 + UDP, **192.168.10.2/24**, MAC **02:48:4E:47:00:01**
 - MPU: NULL koruması, arka plan koruması, **SRAM1 = önbelleksiz DMA bölgesi**; ardından I/D cache
 - Debug derlemesinde **UDP 5000** echo (ICD: PC → STM32 portu yalnızca debug'da açık)
@@ -467,11 +467,11 @@ robotlar arası otobüs mesajları (heartbeat, E-STOP) yayınla Wireshark'a ve G
 telemetri kaydı, otobüs mesajları ve yönlendirme kuralı: [docs/icd.md](docs/icd.md#udp-akışları-f3).
 
 ```
-Robot10 .. Robot1F (öncelik 4)      bus_gonder (beklemesiz)
+Robot10 .. Robot1F (öncelik 10)     bus_gonder (beklemesiz)
   2 ms adım, 100 ms heartbeat   ───────────────────────────►  BusQueue (64 × 64 B)
         ▲  inbox (8 × 64 B)                                           │
         │                                                             ▼
-        └──────────── DST'ye göre kopya (FF, FA/FB/FC, 10–1F) ── BusRouter (7) ── heartbeat zamanı
+        └──────────── DST'ye göre kopya (FF, FA/FB/FC, 10–1F) ── BusRouter (5) ── heartbeat zamanı
                                                                       │ ayna
 SysEvents (ESTOP biti) ◄── ModbusSrv (coil 0)                         ▼
 filo tablosu (kritik bölüm) ─── 500 Hz ──►  NetTx (6) ◄──── TxQueue (32 × 128 B)
@@ -794,7 +794,7 @@ Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sı
 | Kaynak | Tür | Koruduğu | Kural |
 |---|---|---|---|
 | `JobTableMutex` | mutex, sıra 1 | iş ve sipariş tablosu | Dispatcher tablonun tamamına; robot yalnızca kendi işine |
-| `ReservationMutex` | mutex, sıra 2 | hücre rezervasyon tablosu (yer + hava katmanı) | robot önündeki düz parçanın hücrelerini tek kilitte ayırır |
+| `ReservationMutex` | mutex, sıra 2 | hücre rezervasyon tablosu (yer + hava katmanı) | F8'den beri yalnızca durulan yerler: robotun gidip duracağı park / şarj hücresi, drone'un katman değişimi |
 | `InventoryMutex` | mutex, sıra 3 | ürünler, raf / K / rampa / kapı tabloları | bu tutulurken başka kilit alınmaz |
 | `ChargeSem[3]` | sayan semafor, başlangıç 2 | her depoda 2 şarj istasyonu | alma bloklamaz; robot sonraki adımda yeniden dener |
 | `DockSem` | sayan semafor, başlangıç 2 | iki rampa yuvası | TRANSFER rampaya 3 hücre kala ayırır |
@@ -808,9 +808,10 @@ Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sı
 - **Mutex tutarken bloklama yok:** bloklayan her kuyruk / semafor beklemesinden önce
   `kilit_bekleme_denetimi()`; TASK_ASSIGN'lar kilit içinde hazırlanır, kilit bırakıldıktan sonra
   beklemeden gönderilir. ModbusSrv tabloları tek tek, kendi kilitleriyle kopyalar.
-- **Çarpışma ve kilitlenme:** robot girmeden önce hücreyi rezerve eder; 2 s alamazsa başkalarının
+- **Çarpışma ve kilitlenme (F4–F7):** robot girmeden önce hücreyi rezerve eder; 2 s alamazsa başkalarının
   hücrelerini engel sayıp yeniden planlar. Karşılıklı bekleme döngüsünde sıra kimliğe göredir: en büyük
   kimlik çevre yol arar, yoksa diğerinin yolu dışındaki en yakın boş hücreye çekilip 1–3 s bekler.
+  **F8'de kaldırıldı:** robotlar birbirinin üzerinden geçer (bkz. "F8: Hareket modeli").
 
 ### Firmware (F4)
 
@@ -818,8 +819,8 @@ Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sı
 |---|---|
 | `App/fleet/harita.c/.h` | F4 haritası: 384 düğüm, hücre türleri, geçitler, raflar, cep hücreleri |
 | `App/fleet/yol.c/.h` | BFS en kısa yol yer ve hava için; engel listesi, en yakın serbest hücre |
-| `App/fleet/rezervasyon.c/.h` | hücre rezervasyonu (iki katman), "kimi bekliyorum" kayıtları |
-| `App/fleet/davranis.c/.h` | iş yürütme (işlem programı: git, z, al, bırak, kontrol, sevk, şarj), şarj ve park, tarama, geri çekilme |
+| `App/fleet/rezervasyon.c/.h` | hücre rezervasyonu (iki katman); F8'den beri yalnızca park / şarj yeri ve drone katmanı |
+| `App/fleet/davranis.c/.h` | iş yürütme (işlem programı: git, z, al, bırak, kontrol, sevk, şarj), şarj ve park, tarama (F8 öncesi: geri çekilme) |
 | `App/dispatch/siparis_agaci.c/.h` | sipariş karar ağacı (saf fonksiyon) |
 | `App/dispatch/is_tablosu.c/.h` | iş ve sipariş tabloları, fencing (epoch) |
 | `App/dispatch/envanter.c/.h` | ürünler, raf doluluğu, sayaçlar, tutarlılık |
@@ -1010,7 +1011,7 @@ log_olay() (timeout 0) ─► LogQueue 128 ─► Logger (2, 100 ms) ─► kara
                                                                    └─ BLACKBOX_DUMP ─► REPLAY cerceveleri
 
 PC13 EXTI ─► sem ─┐
-SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable, SysEvents, BusQueue E-STOP / MODE_SET, log
+SafetyQueue ──────┴► Safety (13, queue set) ─► motion_enable, SysEvents, BusQueue E-STOP / MODE_SET, log
      ▲ ModbusSrv: HR 20-22 (MODE_SET, CAPS_OVERRIDE, ESTOP_RELEASE, BLACKBOX_DUMP, FAULT_INJECT)
 ```
 
@@ -1094,7 +1095,7 @@ SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable
 
 ### F5: Safety, E-STOP butonu ve modlar
 
-- **Safety** (öncelik 12, 256 kelime) `configUSE_QUEUE_SETS = 1` ile buton semaforunu ve SafetyQueue'yu
+- **Safety** (öncelik 13, 256 kelime) `configUSE_QUEUE_SETS = 1` ile buton semaforunu ve SafetyQueue'yu
   (8 öğe) birlikte, en çok 50 ms bekler. PC13 (mavi B1) EXTI kesmesi semaforu verir ve kendini kapatır;
   50 ms'lik tek atımlık zamanlayıcı geri açar (sekme bastırma).
 - `estop_engage` sırası: `g_motion_enable = 0` (tek bayt) → SysEvents ESTOP biti → otobüse FF hedefli
@@ -1348,7 +1349,7 @@ Dokümanda arızalı robotun onarımı yok: robot arızalandığı yerde kalır.
   arızada (`ROBOT_ARIZA` arg2 | 0x40) iki deneme başarısız olur:
   - TAKILI robot FAULT'a geçer ve rapor gönderir,
   - İLETİŞİM robotu sessiz kalır; servis robotları 12 s sessizlikten sonra gelir.
-- **Hareketsiz robot:** Arızalı robotun hücreleri rezervasyonda kalıcı engel sayılır. Diğer robotlar
+- **Hareketsiz robot (F8'de kaldırıldı: robotlar birbirinin üzerinden geçer, arızalı robot engel değil):** Arızalı robotun hücreleri rezervasyonda kalıcı engel sayılır. Diğer robotlar
   arızalı robotun çekilmesini beklemez, etrafından dolaşır. Arızalı robot yalnızca bulunduğu hücreyi
   (ve yarım kalan adımın önündeki hücreyi) tutar. Yol bulamayan servis robotu o talebi 10 s atlar;
   haritada sağ taraf sola yalnızca 2. satırdan bağlanır ve o koridordaki arızalı robot yolu kesebilir.
@@ -1765,6 +1766,8 @@ durabilir**, ayrılmamış hücreye hiç girmez; önündeki hücre doluysa (baş
 gerçek sistemde bir insanın girdiği alan da ancak bu yollardan biriyle (hücreyi kapatma, mod) robota
 bildirilirse bu güvence geçerli olur. 2,5 m/s'de fren yolu ~3,1 m: robot önünden en çok ~2 hücre tutar.
 Rampa hücresine yuva (DockSem) alınmadan uzatılmaz. Dönüşlerde robot hâlâ tam durur (köşe hızı yok).
+F8'de hücre ayırma kalktı (robotlar birbirinin üzerinden geçer); parça uzatma ve ivme sınırı aynen
+kaldı, yalnızca "önündeki hücre doluysa durur" güvencesi artık yok.
 
 Kartta 2 ms'ye bağlı olanlar: robot görevleri 1 ms tick'te yarısı tek, yarısı çift tick'te uyanır;
 heartbeat 50 adımda, POS log kaydı 500 adımda bir (`pos_sayac` uint8_t'den uint16_t'ye); yığın ölçümü
@@ -1837,6 +1840,215 @@ Release 0 hata / 0 uyarı. Simülatör: `modbus_test.py` 111/111, `siparis_test.
 envanter tutarlı. Kart: `modbus_test.py --hiz` 111/111; aynı deneme 80 komut + 3 otomatik ürün,
 kapılar 28 / 28 / 27, envanter tutarlı; CPU 60 s ortalama %17,1 (en çok %17,7).
 
+## F8: Zamanlama analizi (WCET ve RTA)
+
+Doküman (s. 26–27 ve WCS bölümü): ölçüme dayalı WCET + %20 pay, sabit öncelikli RTA, 30 dakikalık en
+kötü durum koşusu (WCS). Bu bölüm ölçüm altyapısını, robot kontrolü ile yol planlamanın ayrılmasını,
+hareket modelini ve kabul koşusunun sonuçlarını anlatır (bkz. "Kabul koşusu: 30 dakikalık WCS").
+
+### Ölçüm (firmware)
+
+- `App/diag/wcet_cekirdek.c` (donanımdan bağımsız, host'ta test edilir) ve `wcet.c` (DWT CYCCNT,
+  FreeRTOS kancaları). Her görev `wcet_kaydet(h, slot)` ile kaydedilir; slot numarası görevin
+  `uxTaskNumber`'ında durur (`configUSE_TRACE_FACILITY`).
+- `FreeRTOSConfig.h` kancaları: `traceTASK_SWITCHED_IN/OUT` C'yi biriktirir (görev değişiminde durur),
+  `traceMOVED_TASK_TO_READY_STATE` işin serbest bırakılma anını kaydeder. **C** = görevin kendi
+  çalıştığı süre, **R** = hazır olmasından işin bitişine.
+- İş sınırları: her görevin bloke çağrısından hemen önce `WCET_IS_BITIR`, hemen sonra `WCET_IS_BASLA`
+  (robotlarda her mesaj ya da 2 ms adım bir iştir). Kütüphane görevleri (EMAC, IP-task, Tmr Svc)
+  koda dokunulmadan "otomatik" ölçülür: iş, hazır olmasından bloke olmasına kadardır.
+- C > dokümandaki bütçe: `BUDGET_OVERRUN` log olayı (görev öldürülmez; aynı görevin 1., 2., 4., 8. ...
+  olayı yazılır). R > D: deadline kaçırma sayacı.
+- Yığınlar: Monitor her 1 s turunda 4 görevin `uxTaskGetStackHighWaterMark`'ını okur (27 görev 7 s'de;
+  hepsi birden okununca Monitor'un 300 µs bütçesi aşılıyordu).
+- Sonuç Modbus'ta **IN 1700–1819** (`TIMING_TABLE`, ICD); sistem komutu 7 `ZAMANLAMA_SIFIRLA` (posta
+  kutusundan) tabloyu sıfırlar.
+- **Soğuk önbellek:** IAR'da yeni **WCET** yapılandırması (Debug + `HNG_WCET_SOGUK=1`, çıktı
+  `EWARM/WCET/`). Her iş başında `SCB_InvalidateICache` + `SCB_CleanInvalidateDCache`; boşaltma C'ye
+  sayılır (dışarıda kalırsa hiçbir görevin C'sinde görünmeyen yük olur, RTA tutmaz). Debug tabanlıdır:
+  `FAULT_INJECT` / `ROBOT_ARIZA` açık, optimizasyon düşük (kötümser taraf).
+- DTCM'de ~1 KB yer aldı (boş ~2,1 KB).
+
+### Araçlar
+
+| Araç | Ne yapar |
+|---|---|
+| `tools/rta.py --dokuman` | Doküman tablosunu yeniden üretir: R = 77 … 3334 µs, U = %30,5, kırılma çarpanı 3,39 ≈ 3,4 (en dar görev Logger). Kendi kendini denetler |
+| `tools/rta.py --kart IP [--rapor X.md]` | Tabloyu okur; C_bütçe = ⌈1,2 × C_ölçülen⌉ + 3 µs bağlam değişimi ile RTA; robotlar tek grup (16 × C, T = D = 2 ms). Denetler: kaçırma 0, R_ölçülen ≤ R_RTA ≤ D, CPU ≤ %60, yığın payı ≥ %25, ≥ 10⁵ iş |
+| `tools/rta.py --kart IP --sifirla` | Tabloyu sıfırlar |
+| `tools/flood.py` | 1000 paket/s UDP seli (varsayılan kapalı port 5009) |
+| `tools/wcs.py` | WCS koşusu: tabloyu sıfırlar; 100 Modbus istek/s (azami boy okumalar + saniyede 10 posta kutusu komutu), UDP seli, LOG DEBUG + log akışı, sipariş yükü, her 2 dk E-STOP + kaldırırken 2 robota arıza, istenen dakikada fiziksel buton çağrısı (her basış ekrana yazılır, 20 sayılır); sonda `rta.py` raporu (`build/wcs_rapor.md`). E-STOP kalkmazsa 1,5 s'de bir yeniden dener; kova reddini (06) sayar, çökmez. Konsolda QuickEdit'i koşu boyunca kapatır; PC 2 s'den uzun durursa yazar ve koşuyu geçersiz sayar, kaçan istekleri telafi etmeye çalışmaz |
+
+GUI'de yeni **Zamanlama (F8)** sekmesi tabloyu gösterir (bütçe aşımı turuncu, R > D ve yığın payı
+< %25 kırmızı) ve "Tabloyu sıfırla" düğmesi vardır. Log sekmesinde `BUDGET_OVERRUN` açıklanır.
+
+### Testler
+
+Host 27/27 (yeni `test_wcet.c`: C ve R ayrımı, araya giren görev, otomatik görev, bütçe aşımı ve
+kaçırma, robot satırı, sıfırlama, sayaç taşması, tablo kodlaması; yeni `test_plan_is.c`: iş
+aşamaları, çerçeve sınırı b, döngüsel adalet, bayat sonucun atılması; `test_regmap` ve `test_posta`
+genişletildi), NUnit 118 + 7 atlanan, IAR Debug / Release / WCET 0 hata / 0 uyarı.
+
+### Robot kontrolü ile yol planlamanın ayrılması
+
+İlk kart ölçümlerinde (aşağıda) robotun en kötü adımı 400–700 µs'ydi: BFS yol aramaları kontrol
+adımının içindeydi (bir adımda 8'e kadar arama) ve E-STOP kalkınca 16 robot aynı anda yeniden
+planlıyordu. Çözüm, kontrol ile planlamayı ayırmak:
+
+- **Robot (öncelik 10, 2 ms):** BFS yapmaz. Yol gerektiğinde kendi yuvasına istek bırakır, sonuç
+  gelene kadar hücre merkezinde durur (yol isteği yalnızca robot dururken doğar).
+- **Planlayıcı (`App/fleet/planlayici.c`, öncelik 8):** `xTaskDelayUntil` ile 2 ms'de bir uyanan
+  periyodik görev; iş olmasa da uyanır, RTA'da sıradan bir periyodik görevdir. Her çerçevede yuvaları
+  kaldığı yerden döngüsel tarar, **en çok b = 4 arama** yapar; sığmayan iş bir sonraki çerçevede
+  kaldığı aşamadan sürer. Kuyruk ve bekleme yok (0 tick).
+- **Yuva (`App/fleet/plan_is.h`):** robot başına bir tane, tek yazan / tek okuyan; durum baytı
+  BOŞ → İSTEK (robot) → HAZIR (planlayıcı) → BOŞ (robot), her geçişten önce `__DMB()`. Yol tamponu
+  çifttir: planlayıcı robotun kullanmadığı tampona yazar, robot sonucu alınca tamponunu değiştirir
+  (kopya yok). Her isteğin sıra numarası vardır; arada program değiştiyse (iptal, arıza, mod) gelen
+  sonuç atılır ve **bayat** sayılır.
+- **Tek aramayla yanaşma:** `yol_agac` tam BFS ağacını kurar, `yol_cikar` yolu ağaçtan çıkarır;
+  yanaşma hedefi 4 arama yerine 1 aramayla seçilir. Bir planlama işi en çok 2 arama.
+- **Sınır, derlemede denetlenir:** en uzun bekleme W ≤ φ + (⌈U / b⌉ − 1) × T, φ ≤ T. En kötüsü 16
+  robotun hepsinin 2 aramalık iş istemesi: U = 32, W ≤ 2 + 7 × 2 = **16 ms** (`_Static_assert`, sınır
+  dokümandaki eski robot periyodu 50 ms). b, kartta ölçülen tek arama en kötüsüne göre seçildi
+  (125 µs, soğuk önbellek): 4 × 125 = 500 µs = T'nin %25'i (kural: ≤ %30).
+- **Sayaçlar (sessiz kayıp yok):** planlanan, en uzun bekleme (µs), en büyük birikme, bayat, yolsuz,
+  geç (W sınırı aşıldı); Modbus zamanlama tablosunda (IN 1700–1819), `rta.py` raporunda görünür.
+
+**Öncelikler deadline-monotonic** sıraya dizildi (gerekçe ve tablo: "Görevler ve kesmeler"):
+dokümandaki tablo robotu 50 ms periyotla 4'e koyuyordu; 2 ms'lik robot daha uzun D'li TmrSvc,
+Modbus, BusRouter, NetTx ve Dispatcher'ın altında kalıyordu.
+
+**Bellek yerleşimi:**
+
+- Robot kontrol yolu ve planlayıcı kodu (`robot_gorevi`, `davranis`, `kinematik`, `rezervasyon`,
+  `harita`, `yol`, `plan_is`, `planlayici`) **ITCM**'den çalışır: ICF'te `KONTROL_KODU` bloğu,
+  açılışta flash'tan kopyalanır (WCET derlemesinde 0x505E bayt, ~20 KB / 64 KB). ITCM önbellek
+  dışıdır, WCET derlemesindeki I-cache boşaltmasından etkilenmez.
+- Robot bağlamları ve planlayıcı yuvaları **DTCM**'de (`.dtcm_ram`; BFS çalışma alanı robottan
+  planlayıcıya geçince robot bağlamları küçüldü). DTCM'de ~5,4 KB boş kalır.
+- Düşük öncelikli servislerin yığınları ve tamponları (Logger, Monitor, Dispatcher, ModbusSrv,
+  UDP echo) **AXI SRAM**'e taşındı (`.axi_bss`, açılışta sıfırlanır).
+
+### Hareket modeli: robotlar birbirinin üzerinden geçer
+
+Kullanıcı kararı: "robotlar birbirinin üzerinden geçebilsin çünkü biz burada robotların nasıl
+davranması gerektiğinden çok gömülü bir sistemde rtos ile uğraşmaktayız". Tek hücre genişliğindeki
+koridorlarda üç robot sıkışınca çıkış, doğru geri çekilme sırasının denk gelmesine kalıyordu; ürün
+gecikmesini bu belirliyordu.
+
+- **Kaldırılanlar:** yol boyunca hücre ayırma (`rez_yol_al`), "kimi bekliyorum" kayıtları ve bekleme
+  zinciri, 2 s'de yeniden planlama, tıkanma çözümü (çevre yol, geri çekilme, rastgele mola), arızalı
+  robotun kalıcı engel sayılması. Planlayıcı işi en çok **2 arama** (yanaşma + yol; önce 5), işin
+  aşamaları HEDEF → YOL. En kötü plan beklemesi ⌈16 × 2 / 4⌉ × 2 ms = **16 ms** (önce 40 ms; derlemede
+  `_Static_assert`). `plan_calisma_t` 384 bayt küçüldü.
+- **Kalanlar:** rezervasyon tablosu yalnızca durulan yerleri tutar (park ve şarj hücresi: iki boş
+  robot aynı yeri seçmez; drone kalkış / inişte iki katmanda kendi hücresi). Rampa yuvası (DockSem) ve
+  şarj (ChargeSem) semaforları aynen: yuvası olmayan robot rampa önünde bekler. Kilit sırası, mutex'ler,
+  ivme sınırı ve duraksız düz gidiş değişmedi. Modbus 638 (rezervasyon engellenen) artık başka robotun
+  ayırdığı park / şarj yerini alamayan denemeleri sayar.
+- **Testler:** çarpışma denetimleri (`test_senaryo`, `test_devir`) kaldırıldı; `test_rezervasyon` 6
+  test; `test_plan_is` 2 aramalık işle; `test_davranis`'taki senkron planlayıcı izi yeni davranışın izi
+  (tohum 73: 0x8F61A592, 286 arama; tohum 1: 0x3C17E210, 302 arama).
+
+PC trafik ölçümü (tam dünya, 16 robot, 20 dk, sürekli 12 açık sipariş, arıza yok; "yolda duran":
+GIT işinde, plan beklemeden, hücre merkezinde durup ilerleyemeyen robot-saniye):
+
+| Tohum | Teslim (önce → sonra) | Biten iş | Yolda duran robot-s | ≥ 10 s duruş | En uzun duruş |
+|---|---|---|---|---|---|
+| 73 | 19 → **31** | 196 → 261 | 1439 → **2** | 37 → 0 | 48,5 s → 4 ms |
+| 1 | 20 → **28** | 238 → 279 | 714 → **8** | 9 → 0 | 14,8 s → 6,5 s (rampa yuvası) |
+| 7 | 24 → **31** | 192 → 243 | 917 → **2** | 11 → 0 | 17,9 s → 4 ms |
+| 2 / 3 / 4 / 5 | 21 / 16 / 22 / 17 → **27 / 22 / 25 / 25** | | | | |
+
+En uzun PENDING süresi (işin atanmayı beklemesi) iki sürümde aynı ölçekte (ör. tohum 3'te ikisi de
+1194 s): stok ve uygun tipte robot beklemesinden gelir, hareketten değil. Alarm sayısı teslimatla
+birlikte artar.
+
+### Geliştirme sırasındaki ilk kart ölçümleri (WCET derlemesi, kabul değil)
+
+- Yüksüz, 40 s: kaçırma yok; Robot C_max ~400–700 µs (bütçe 40), R_max ~1,9 ms (D 2 ms); Monitor
+  yığın taraması dağıtılınca 348 → ~105 µs. CPU %30–32 (soğuk önbellek; Debug sıcakta %17).
+- `wcs.py --sure 90` (100 istek/s, 1000 paket/s, 2 E-STOP + 4 arıza): CPU en çok %40; **Robot 13
+  deadline kaçırma** (R_max 2,8 ms), Dispatcher C_max 680 µs (bütçe 400), ModbusSrv R_ölçülen 873 µs >
+  R_RTA 539 µs (sel paketleri 1 ms'de bir değil, kümeler hâlinde geliyor). Robot grubunun bütçe modeli
+  U'yu %600'ün üstüne çıkarıyor: her robot işinin en kötü (yol planlamalı) süreyle her 2 ms'de
+  geldiğini varsayan model geçemez. Bunlar F8 tartışmasının konusu.
+- Planlayıcı ayrımı, deadline-monotonic öncelikler ve ITCM / DTCM yerleşiminden sonra
+  `wcs.py --sure 300 --ariza-aralik 30 --buton-dk 0`: kaçırma 0, CPU en çok %38,1, Robot C_max 59 µs,
+  en uzun plan beklemesi 1,5 ms.
+
+### Kabul koşusu: 30 dakikalık WCS (16.12.2026)
+
+WCET derlemesi (soğuk önbellek), 15 robot, `python tools/wcs.py` (varsayılanlar): 1800 s, ~100 Modbus
+istek/s (saniyede 10'u posta kutusu komutu), 1000 paket/s UDP seli, LOG DEBUG, her 120 s E-STOP +
+kaldırırken 2 robota arıza, 10. dakikada fiziksel E-STOP butonu. Rapor: `build/wcs_rapor.md`.
+
+**Yük:** 180017 Modbus isteği (poliçe reddi 0, posta reddi 0, exception 0), 15827 sipariş komutu
+(en çok 10 PENDING iş), 1.799.987 sel paketi, **38 E-STOP** (24'ü butondan), **28 arıza
+enjeksiyonu**, PC duraklaması 0, kart yeniden başlamadı.
+
+| Görev | C_ölç | C_bütçe | C_dok | R_ölç | R_RTA | D | İş | Kaçırma | Bütçe aşımı | Yığın payı |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Safety | 22 | 27 | 60 | 25 | 44 | 2000 | 36501 | 0 | 0 | %70 |
+| EMAC | 33 | 40 | 60 | 53 | 87 | 1000 | 3420487 | 0 | 0 | %92 |
+| IP-task | 87 | 105 | 60 | 162 | 195 | 1000 | 3558764 | 0 | 661 | %76 |
+| TmrSvc | 13 | 16 | 10 | 442 | 79662 | 5000 | 18048 | 0 | 24 | %89 |
+| ModbusSrv | 285 | 342 | 250 | 1472 | 168560 | 10000 | 180008 | 0 | 14002 | %79 |
+| BusRouter | 66 | 80 | 50 | 1587 | 175219 | 10000 | 298186 | 0 | 38 | %77 |
+| NetTx | 135 | 162 | 700 | 1255 | 21759 | 2000 | 900015 | 0 | 0 | %84 |
+| Dispatcher | 755 | 906 | 400 | 3913 | 293540 | 20000 | 51828 | 0 | 34590 | %79 |
+| Robot | 142 | 171 | 40 | 949 | 3468 | 2000 | 15158551 | 0 | 229 | %67 |
+| WdgMgr | 27 | 33 | 20 | 3932 | 1815212 | 100000 | 18000 | 0 | 17 | %76 |
+| Logger | 132 | 159 | 500 | 825 | 1039173 | 100000 | 18000 | 0 | 0 | %83 |
+| Monitor | 125 | 150 | 300 | 921 | 17150903 | 1000000 | 1800 | 0 | 0 | %84 |
+| Planlayıcı | 166 | 200 | 600 | 1305 | 23110 | 2000 | 900015 | 0 | 0 | %68 |
+
+Süreler µs. Planlayıcı: 558 iş planlandı, en uzun bekleme **1709 µs** (sınır 16 ms), aynı anda en
+çok 2 istek, bayat / yolsuz / geç 0; tek arama en kötü 133 µs, bir işte en çok 2 arama.
+
+**Dokümandaki kabul ölçütleri:**
+
+| Ölçüt | Sonuç | |
+|---|---|---|
+| Deadline kaçırma 0 | 24.560.203 işte 0 | geçti |
+| R_ölç ≤ D | her görevde; en dar oranlar Planlayıcı 1305 / 2000, NetTx 1255 / 2000, Robot 949 / 2000 µs | geçti |
+| R_ölç ≤ R_RTA | her görevde | geçti |
+| R_RTA ≤ D | 10 görevde aşıyor; bütçe modeli U = %201,4 | **kaldı (analiz)** |
+| CPU ≤ %60 (HNG-T-02) | ölçülen en çok **%37,2** | geçti (test) |
+| Yığın payı ≥ %25 | en az %67 (Robot) | geçti |
+| IWDG reset 0 | kart yeniden başlamadı | geçti |
+| ≥ 10⁵ iş | 24,5 milyon | geçti |
+
+**Wireshark ile bağımsız denetim.** Koşu boyunca PC'nin Ethernet arayüzünde alınan kayıt (1859 s,
+3,58 milyon paket) wcs.py'nin sayaçlarından ayrı çözüldü: 180017 Modbus isteğinin hepsine yanıt
+geldi (yanıtsız 0, exception 0); yanıt süresi medyan **0,63 ms**, p99 1,06 ms, p99,9 1,40 ms, en
+kötü **2,57 ms**. Tek TCP bağlantısı, hiç RST yok. Kayıtta 1.799.987 sel paketi var: wcs.py'nin
+saydığıyla aynı. Kayıt dosyası repoya konmadı.
+
+**Sonuç: ölçüm geçti, dokümanın analiz modeli geçmedi.** HNG-T-02 "analiz + test" ister; test tarafı
+(ölçülen CPU %37, sıfır kaçırma) tuttu, analiz tarafı dokümanın yöntemiyle tutmadı. Nedeni yazılımın
+çalışma anı değil, modelin varsayımları ile F8'de bilerek kısaltılan periyotların birleşimi:
+
+- **Periyotlar 25 kat kısaldı.** Dokümanın modeli robotu 50 ms, telemetriyi 10 Hz varsayar; robot
+  artık 2 ms'de bir adım atar, telemetri 500 Hz'dir ve 2 ms'lik planlayıcı eklendi.
+- **Robot grubu 16 × C_max, her 2 ms.** Model, 16 robotun her birinin her 2 ms'de en kötü süreyi aynı
+  anda harcadığını varsayar: 16 × (171 + 3) / 2000 = **%139,2**; U'nun geri kalanı %62,2. Gerçekte
+  15,2 milyon robot işinin yalnızca 229'u (yüz binde 1,5) 40 µs bütçesini aştı.
+- **Her iş soğuk önbellekle ölçüldü** (WCET derlemesi) ve bu en kötü değer her periyoda yazılır.
+
+Doküman da ölçüme dayalı WCET'in kesin üst sınır değil, güçlü bir tahmin olduğunu söyler. Modeli
+ölçümle inceltmek (robot grubunun 2 ms penceredeki gerçek talebi, Dispatcher turu ile mesajlarının
+ayrılması) ileriye kaldı.
+
+**İleride düzeltilecekler** (kaçırmaya yol açmadı, ama bütçe aşımı):
+
+1. **Dispatcher:** 51828 işin 34590'ında bütçeyi aştı (C_max 755 µs, bütçe 400).
+2. **ModbusSrv:** isteklerin ~%8'inde aştı (C_max 285 µs, bütçe 250).
+3. **Robot:** seyrek 142 µs tepesi (5 dakikalık, butonsuz koşuda 59 µs). Hangi yoldan geldiği henüz
+   bilinmiyor; E-STOP butonuyla ilgili olabilir, doğrulanmadı.
+4. **IP-task:** 661 aşım (C_max 87 µs, bütçe 60).
+
 ## Bellek haritası ve MPU
 
 Tek kaynak `firmware/Core/Inc/mpu_config.h`; linker dosyası aynı adresleri kullanır.
@@ -1888,9 +2100,11 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 
 ## Görevler ve kesmeler
 
-Öncelikler ve yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
-(`configMAX_PRIORITIES = 13`). F0–F7'de bulunanlar (F6 ve F7 yeni görev eklemedi; GCM, çağıran
-`ModbusSrv` ve `NetTx` görevlerinde `KILIT_KRIPTO` altında çalışır):
+Yığınlar dokümandaki görev tablosundan, tek kaynak `firmware/Core/Inc/gorev_tablosu.h`
+(`configMAX_PRIORITIES = 14`). Öncelikler F8'de **deadline-monotonic** sıraya dizildi: dokümandaki
+tablo robotu 50 ms periyotla 4'e koyuyordu, robot artık 2 ms'de bir adım attığı için (D = 2 ms) kısa
+D'li görevler üste toplandı; eşit D'de kritiklik sırası Robot > NetTx > Planlayıcı. F6 ve F7 yeni
+görev eklemedi (GCM, çağıran `ModbusSrv` ve `NetTx` görevlerinde `KILIT_KRIPTO` altında çalışır):
 
 | Ad | Tür | Öncelik | Yığın (kelime) | Görevi |
 |---|---|---|---|---|
@@ -1898,17 +2112,18 @@ tamponları (ör. echo tamponu) DTCM'de durabilir, çünkü Plus-TCP verilerini 
 | `ETH_IRQHandler` | kesme | NVIC 5 | — | Ethernet DMA, `EMAC_STM32`'yi uyandırır |
 | `TIM2_IRQHandler` | kesme | NVIC 4 | — | açlık denetçisi, 25 ms (TIM2 CC1); FreeRTOS API'si çağırmaz (F5) |
 | `EXTI15_10_IRQHandler` | kesme | NVIC 6 | — | PC13 E-STOP butonu → Safety semaforu, PE13 ölçüm kenarı (F5) |
-| `Safety` | görev | 12 | 256 | E-STOP, depo modları, CAPS_OVERRIDE; queue set (buton + SafetyQueue), 50 ms (F5) |
-| `EMAC_STM32` | görev | 11 | 1024 | Ethernet sürücüsü, PHY bağlantısını izler |
-| `IP-task` | görev | 10 | 768 | Plus-TCP: ARP, IPv4, ICMP, UDP |
-| `Tmr Svc` | görev | 9 | 384 | FreeRTOS yazılım zamanlayıcıları |
-| `ModbusSrv` | görev | 8 | 1024 | Modbus TCP sunucusu, port 502, en fazla 2 istemci (F2) |
-| `BusRouter` | görev | 7 | 384 | otobüs: DST'ye göre inbox'lara dağıtım, heartbeat kaydı, 5002 aynası (F3) |
-| `NetTx` | görev | 6 | 768 | tek UDP soketi: telemetri 5001, otobüs aynası 5002 (F3) |
-| `UdpEcho` | görev | 6 | 512 | UDP 5000 echo (yalnızca Debug) |
-| `Dispatcher` | görev | 5 | 768 | siparişler, karar ağacı, iş atama; 50 ms tur + CmdQueue (16 × 64 B) (F4) |
-| `Robot10` .. `Robot1F` | görev × 16 | 4 | 384 | robot: 50 ms adım, 100 ms heartbeat (F3); F4'te iş yürütme, şarj, park |
-| `WdgMgr` | görev | 3 | 256 | 24 slotu 100 ms'de tarar, IWDG1'i besler (F5) |
+| `Safety` | görev | 13 | 256 | E-STOP, depo modları, CAPS_OVERRIDE; queue set (buton + SafetyQueue), 50 ms (F5) |
+| `EMAC_STM32` | görev | 12 | 1024 | Ethernet sürücüsü, PHY bağlantısını izler |
+| `IP-task` | görev | 11 | 768 | Plus-TCP: ARP, IPv4, ICMP, UDP |
+| `Robot10` .. `Robot1F` | görev × 16 | 10 | 384 | robot: 2 ms adım, 100 ms heartbeat (F3); F4'te iş yürütme, şarj, park; F8'de yol aramaz |
+| `NetTx` | görev | 9 | 1024 | tek UDP soketi: telemetri 5001, otobüs aynası 5002 (F3) |
+| `UdpEcho` | görev | 9 | 512 | UDP 5000 echo (yalnızca Debug) |
+| `Planlayici` | görev | 8 | 256 | yol planlama: 2 ms çerçeve, çerçevede en çok 4 arama (F8) |
+| `Tmr Svc` | görev | 7 | 384 | FreeRTOS yazılım zamanlayıcıları |
+| `ModbusSrv` | görev | 6 | 1024 | Modbus TCP sunucusu, port 502, en fazla 2 istemci (F2) |
+| `BusRouter` | görev | 5 | 384 | otobüs: DST'ye göre inbox'lara dağıtım, heartbeat kaydı, 5002 aynası (F3) |
+| `Dispatcher` | görev | 4 | 768 | siparişler, karar ağacı, iş atama; 50 ms tur + CmdQueue (16 × 64 B) (F4) |
+| `WdgMgr` | görev | 3 | 256 | 25 slotu 100 ms'de tarar, IWDG1'i besler (F5) |
 | `Logger` | görev | 2 | 512 | LogQueue → kara kutu → UDP 5003, 100 ms (F5) |
 | `Monitor` | görev | 1 | 256 | CPU yükü, en az yığın, boot sayacı sıfırlama, 1 s (F5) |
 | `Mesgul10` | görev | 10 | 128 | yalnızca Debug: askıda; FAULT_INJECT 8 ile CPU'yu yer (F5) |
@@ -1964,6 +2179,7 @@ firmware/
   App/diag/                               reset_nedeni (RCC_RSR -> LAST_RESET_CAUSE); F4: kilit (sıra denetimli mutex, semafor)
                                           F5: fault + fault_kayit + fault_isleyiciler.s, log_kayit + logger (kara kutu),
                                           wdg + wdg_mgr (IWDG, açlık), monitor, zaman (TIM2), enjeksiyon, surum (BUILD_HASH)
+                                          F8: wcet_cekirdek (C / R hesabı, host'ta test), wcet (DWT, FreeRTOS kancaları, tablo)
   App/sec/                                F7: kripto (PSA sarıcısı, öz test, ölçüm), kripto_cryp (CRYP + DWT), kripto_rng,
                                           oturum (SESSION_ID, HKDF, nonce, telemetri GMAC), posta_kutusu,
                                           hng_kripto_config.h, anahtar.h, secrets.example.h (secrets.h git'e girmez)
@@ -2006,10 +2222,12 @@ tools/siparis_test.py                     F4 kabul: 50 sipariş, envanter tutarl
 tools/hangar_guvenli.py                   F7: posta kutusu istemcisi, telemetri GMAC doğrulama, ölçüm tablosu (cryptography)
 tools/guvenlik_deneyi.py                  F7: deney 11 (replay), reset sonrası oynatma, deney 12 (kurcalama), CRYP ölçümü
 tools/failover_test.py                    F6 kabul: dört arıza türü, devir süresi, tam bir kez teslim
+tools/rta.py                              F8: RTA (doküman modeli ve karttan ölçülen WCET), rapor
+tools/wcs.py, tools/flood.py              F8: en kötü durum koşusu (yük, sel, E-STOP, arıza) ve UDP seli
 tools/saat_olcumu.py                      kart saatinin sapması: heartbeat SEQ'leri, yakalama zamanı ve NTP'ye karşı
 wireshark/hangar.lua                      Wireshark Lua dissector (UDP 5001-5003; F7: Modbus TCP üstünde posta kutusu, hangar_posta)
 wireshark/test_dissector.py               dissector testi: altın çerçevelerden pcap, tshark ile denetim
-docs/icd.md                               Modbus register haritası ve UDP akışları (ICD); zamanlama raporu, MISRA sapmaları da buraya gelecek
+docs/icd.md                               Modbus register haritası ve UDP akışları (ICD; F8 zamanlama tablosu 1700–1819); MISRA sapmaları da buraya gelecek
 ```
 
 ## Kaynaklar (hepsi değiştirilmeden kopyalandı)
@@ -2072,9 +2290,9 @@ dosyaları konmadı. Kopyalanan her dosya arşivdekiyle bayt bayt aynıdır (`cm
   kullanan başka kod yoktu (`cmsis_armcc.h`, `core_cmFunc.h` vb.); ST HAL ve cmsis-device-h7 6.4 ile
   uyarısız derleniyor.
 - **EMAC önceliği:** Plus-TCP V4.4.2 STM32 sürücüsü EMAC görevini sabit olarak
-  `configMAX_PRIORITIES - 1` (= 12) ile oluşturur (`#ifndef` koruması yok). Dokümanda 12 Safety'nin
+  `configMAX_PRIORITIES - 1` (= 13) ile oluşturur (`#ifndef` koruması yok). 13 Safety'nin
   olduğu için `ag.c`, sürücünün `pfInitialise` fonksiyonunu sarmalar ve görev oluştuğu çağrı biter
-  bitmez önceliği 11'e indirir. Kütüphane değiştirilmedi; `pfInitialise` Plus-TCP'nin açık arayüzüdür.
+  bitmez önceliği 12'ye indirir. Kütüphane değiştirilmedi; `pfInitialise` Plus-TCP'nin açık arayüzüdür.
 - **"Kart bağlı değilken robotlar neden hareket ediyor?" (F4 sırasında görüldü).** Arka planda
   unutulmuş bir `modbus_sim` 127.0.0.1:5001'e telemetri gönderiyordu; GUI kaynağa bakmadan her paketi
   kabul ettiği için haritada simülatörün robotları göründü. Kartın paketleri ise gelmiyordu: "Ethernet 2"

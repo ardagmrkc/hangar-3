@@ -347,6 +347,50 @@ static void test_raf_seviyeleri(void)
     TEST_ASSERT_EQUAL_INT32(0, harita_raf_z((dugum_t)HRT_YOK));
 }
 
+/* F8: tablodan okunan komsular tanimla (gecis var ve hucre gecilir) ayni,
+ * sira +x, -x, +y, -y; her dugum, yer robotu ve drone. */
+static void test_komsu_tablosu_tanimla_ayni(void)
+{
+    static const int32_t dsu[4] = { 1, -1, 0, 0 };
+    static const int32_t dsa[4] = { 0, 0, 1, -1 };
+    uint32_t d;
+    uint8_t ucan;
+    uint32_t toplam = 0U;
+
+    for (ucan = 0U; ucan < 2U; ucan++)
+    {
+        for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
+        {
+            dugum_t beklenen[4];
+            dugum_t komsu[4];
+            uint8_t adet = 0U;
+            uint8_t i;
+            int32_t const su = harita_sutun((dugum_t)d);
+            int32_t const sa = harita_satir((dugum_t)d);
+
+            for (i = 0U; i < 4U; i++)
+            {
+                dugum_t const n = harita_dugum(su + dsu[i], sa + dsa[i]);
+
+                if ((n != (dugum_t)HRT_YOK) && (harita_gecis_var((dugum_t)d, n) != 0U) &&
+                    (harita_gecilir(n, ucan) != 0U))
+                {
+                    beklenen[adet] = n;
+                    adet++;
+                }
+            }
+            TEST_ASSERT_EQUAL_UINT8(adet, harita_komsular((dugum_t)d, ucan, komsu));
+            if (adet > 0U)
+            {
+                TEST_ASSERT_EQUAL_HEX16_ARRAY(beklenen, komsu, adet);
+            }
+            toplam += adet;
+        }
+    }
+    TEST_ASSERT_TRUE(toplam > 1000U);
+    TEST_ASSERT_EQUAL_UINT8(0U, harita_komsular((dugum_t)HRT_DUGUM_SAYISI, 0U, NULL));
+}
+
 static void test_baslat_tekrarlanabilir(void)
 {
     dugum_t ilk[HRT_RAF_AZAMI];
@@ -403,6 +447,7 @@ int main(void)
     RUN_TEST(test_her_is_hucresine_yanasilir);
     RUN_TEST(test_raf_seviyeleri);
     RUN_TEST(test_baslat_tekrarlanabilir);
+    RUN_TEST(test_komsu_tablosu_tanimla_ayni);
     RUN_TEST(test_servis_parklari);
     return UNITY_END();
 }

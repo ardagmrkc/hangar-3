@@ -19,6 +19,7 @@
 #include "net_tx.h"
 #include "log_kayit.h"
 #include "hangar_types.h"
+#include "wcet.h"
 #include <string.h>
 
 /* STM32 NetworkInterface.c icinde tanimli; Plus-TCP basliklarinda bildirimi yok. */
@@ -136,6 +137,7 @@ static void emac_onceligini_ayarla(void)
         {
             vTaskPrioritySet(emac, ONCELIK_EMAC);
             g_ag_durumu.emac_onceligi = (uint32_t)uxTaskPriorityGet(emac);
+            wcet_kaydet(emac, WCET_EMAC);       /* F8: otomatik olcum */
         }
     }
 }
@@ -182,6 +184,7 @@ void ag_init(void)
      * zamanlayici baslayinca IP gorevinde acilir. */
     sonuc = FreeRTOS_IPInit_Multi();
     configASSERT(sonuc == pdPASS);
+    wcet_kaydet(FreeRTOS_GetIPTaskHandle(), WCET_IP);   /* F8: otomatik olcum */
 }
 
 /* ------------------------------------------------------------------------- */

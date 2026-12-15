@@ -277,6 +277,48 @@ public class TaniTestleri
         Assert.That(TaniCozucu.KriptoOlcumu(null), Is.Null);
         Assert.That(TaniCozucu.KriptoOlcumu(new ushort[31]), Is.Null);
 
+        // F8 zamanlama tablosu (test_wcet.c test_tablo_kodlama ile ayni ornek)
+        ushort[] z = new ushort[Icd.InTimingTableBoyu];
+        int rb = 8 * Icd.ZtSatirBoyu;
+        z[rb + Icd.ZtCMax] = 0xFFFF;
+        z[rb + Icd.ZtRMax] = 0x0001;
+        z[rb + Icd.ZtRMax + 1] = 0x2345;
+        z[rb + Icd.ZtKacirma] = 3;
+        z[rb + Icd.ZtAsim] = 4;
+        z[Icd.ZtIsSayisi + 16] = 0x0001;
+        z[Icd.ZtIsSayisi + 17] = 0x86A0;
+        z[Icd.ZtYigin + 8] = 96;
+        z[Icd.ZtYigin + 0] = 0xFFFF;
+        z[Icd.ZtSureS] = 1800;
+        z[Icd.ZtCpuMax] = 171;
+        z[Icd.ZtSifirlama] = 2;
+        z[Icd.ZtSoguk] = 1;
+        z[Icd.ZtBfsMax] = 180;
+        z[Icd.ZtIsBfsMax] = 5;
+        z[Icd.ZtBfsCagri] = 0x0001;
+        z[Icd.ZtBfsCagri + 1] = 0x0002;
+        z[Icd.ZtPlanSunulan + 1] = 40;
+        z[Icd.ZtPlanBeklemeMax] = 0xFFFF;
+        z[Icd.ZtPlanBirikmeMax] = 16;
+        z[Icd.ZtPlanBayat] = 7;
+        z[Icd.ZtPlanYolsuz] = 8;
+        z[Icd.ZtPlanGec] = 9;
+        z[Icd.ZtPlanParam] = 0x0203;
+        ZamanlamaOzeti zo = TaniCozucu.Zamanlama(z)!;
+        ZamanlamaSatiri robot = zo.Satirlar[8];
+        Assert.That((robot.Sinif.Ad, robot.CMaxUs, robot.RMaxUs, robot.Kacirma, robot.Asim, robot.IsSayisi),
+                    Is.EqualTo(("Robot (16)", 0xFFFFu, 0x00012345u, (ushort)3, (ushort)4, 100000u)));
+        Assert.That(robot.YiginPayi, Is.EqualTo(0.25));
+        Assert.That(zo.Satirlar[0].YiginPayi, Is.Null);
+        Assert.That((zo.SureS, zo.CpuMaxBinde, zo.Sifirlama, zo.Soguk),
+                    Is.EqualTo(((ushort)1800, (ushort)171, (ushort)2, true)));
+        Assert.That(zo.Satirlar.Count, Is.EqualTo(Icd.WcetSinifSayisi));
+        Assert.That(ZamanlamaSiniflari.Tablo.Length, Is.EqualTo(Icd.WcetSinifSayisi));
+        Assert.That(zo.Plan, Is.EqualTo(new PlanOzeti(180, 5, 0x00010002u, 40u, 0xFFFF, 16, 7, 8, 9, 2, 3)));
+        Assert.That(zo.Plan.PlanlayiciVar, Is.True);
+        Assert.That(zo.Satirlar[Icd.WcetSinifSayisi - 1].Sinif.Ad, Is.EqualTo("Planlayıcı"));
+        Assert.That(TaniCozucu.Zamanlama(new ushort[100]), Is.Null);
+
         // Simulator: CRYP yok, oz test denenmedi, olcum yok
         ushort[] sim = new ushort[Icd.InKriptoOlcumBoyu];
         sim[Icd.KoOzTest] = KriptoOlcumu.OzTestYok;

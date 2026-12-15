@@ -59,6 +59,18 @@ static dugum_t  kontrol_d;
 static dugum_t  iade_d;
 static dugum_t  girisler[HRT_GIRIS_SAYISI];
 static uint8_t  kuruldu;
+/* F8: gecilebilir komsular, dugum basina 4 bit (+x, -x, +y, -y), yer
+ * robotu [0] ve ucan [1]. Acilista bir kez hesaplanir; BFS her dugumde
+ * duvar, gecit ve hucre turu denetimini yeniden yapmaz (tek arama ~4 kat
+ * kisalir). Komsu sirasi ayni: aramalar ayni yolu verir. 768 bayt. */
+static uint8_t  komsu_maske[2][HRT_DUGUM_SAYISI];
+
+static const int8_t komsu_dsu[4] = { 1, -1, 0, 0 };
+static const int8_t komsu_dsa[4] = { 0, 0, 1, -1 };
+/* Dugum numarasi dogrusal (satir x HRT_GSUTUN + sutun): komsu = d + fark */
+static const int32_t komsu_fark[4] = { 1, -1, (int32_t)HRT_GSUTUN, -(int32_t)HRT_GSUTUN };
+
+static void komsu_maskelerini_kur(void);
 
 dugum_t harita_dugum(int32_t sutun, int32_t satir)
 {
@@ -177,6 +189,7 @@ void harita_baslat(void)
     hucre_turu[teslimler[0]] = HRT_TESLIM;
     hucre_turu[teslimler[1]] = HRT_TESLIM;
 
+    komsu_maskelerini_kur();       /* hucre turleri tamamlandiktan sonra */
     kuruldu = 1U;
 }
 
@@ -335,26 +348,52 @@ uint8_t harita_gecis_var(dugum_t a, dugum_t b)
     return var;
 }
 
+/* Tanim geregi komsuluk (duvar, gecit, hucre turu); maske bundan kurulur. */
+static uint8_t komsu_maskesi_hesapla(dugum_t d, uint8_t ucan)
+{
+    int32_t const su = harita_sutun(d);
+    int32_t const sa = harita_satir(d);
+    uint8_t maske = 0U;
+    uint8_t i;
+
+    for (i = 0U; i < 4U; i++)
+    {
+        dugum_t const n = harita_dugum(su + komsu_dsu[i], sa + komsu_dsa[i]);
+
+        if ((n != (dugum_t)HRT_YOK) && (harita_gecis_var(d, n) != 0U) &&
+            (harita_gecilir(n, ucan) != 0U))
+        {
+            maske |= (uint8_t)(1U << i);
+        }
+    }
+    return maske;
+}
+
+static void komsu_maskelerini_kur(void)
+{
+    uint32_t d;
+
+    for (d = 0U; d < HRT_DUGUM_SAYISI; d++)
+    {
+        komsu_maske[0][d] = komsu_maskesi_hesapla((dugum_t)d, 0U);
+        komsu_maske[1][d] = komsu_maskesi_hesapla((dugum_t)d, 1U);
+    }
+}
+
 uint8_t harita_komsular(dugum_t d, uint8_t ucan, dugum_t komsu[4])
 {
-    static const int8_t dsu[4] = { 1, -1, 0, 0 };
-    static const int8_t dsa[4] = { 0, 0, 1, -1 };
     uint8_t adet = 0U;
     uint8_t i;
 
     if (d < HRT_DUGUM_SAYISI)
     {
-        int32_t const su = harita_sutun(d);
-        int32_t const sa = harita_satir(d);
+        uint8_t const maske = komsu_maske[(ucan != 0U) ? 1U : 0U][d];
 
         for (i = 0U; i < 4U; i++)
         {
-            dugum_t const n = harita_dugum(su + dsu[i], sa + dsa[i]);
-
-            if ((n != (dugum_t)HRT_YOK) && (harita_gecis_var(d, n) != 0U) &&
-                (harita_gecilir(n, ucan) != 0U))
+            if ((maske & (uint8_t)(1U << i)) != 0U)
             {
-                komsu[adet] = n;
+                komsu[adet] = (dugum_t)((int32_t)d + komsu_fark[i]);
                 adet++;
             }
         }

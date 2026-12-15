@@ -60,6 +60,7 @@
 #include "enjeksiyon.h"
 #include "surum.h"
 #include "log_kayit.h"
+#include "wcet.h"
 
 #include <string.h>
 
@@ -161,6 +162,7 @@ int main(void)
     /* Butun gorevler zamanlayicidan once, statik olusturulur (HNG-R-02).
      * IP ve EMAC gorevlerini Plus-TCP olusturur. */
     zaman_baslat();                 /* TIM2 1 MHz: log ts, CPU yuku, aclik denetcisi */
+    wcet_init();                    /* F8: DWT CYCCNT; gorevler olusmadan once */
     nefes_led_init();
     ag_init();                      /* donanim RNG de burada acilir */
     sys_olaylar_init();

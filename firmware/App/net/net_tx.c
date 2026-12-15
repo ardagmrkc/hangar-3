@@ -19,6 +19,7 @@
 #include "filo.h"
 #include "logger.h"
 #include "wdg.h"
+#include "wcet.h"
 
 #include <string.h>
 
@@ -273,10 +274,12 @@ static void net_tx_gorevi(void *parametre)
             hedef = tlm;
         }
         simdi = xTaskGetTickCount();
+        WCET_IS_BITIR(WCET_NETTX);
         if (fark(hedef, simdi) > 0)
         {
             vTaskDelay(hedef - simdi);
         }
+        WCET_IS_BASLA(WCET_NETTX);
     }
 }
 
@@ -290,6 +293,7 @@ void net_tx_init(void)
     net_tx_gorevi_h = xTaskCreateStatic(net_tx_gorevi, "NetTx", YIGIN_NETTX, NULL,
                                         ONCELIK_NETTX, net_tx_yigini, &net_tx_tcb);
     configASSERT(net_tx_gorevi_h != NULL);
+    wcet_kaydet(net_tx_gorevi_h, WCET_NETTX);
 }
 
 void net_tx_ag_hazir(void)
