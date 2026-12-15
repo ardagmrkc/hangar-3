@@ -65,15 +65,17 @@ public class WorkerTestleri
         Assert.That(Say("FC04 440 32"), Is.EqualTo(2));
         Assert.That(Say("FC04 2080 16"), Is.EqualTo(2));       // F7 guvenlik sayaclari
         Assert.That(Say("FC04 2096 32"), Is.EqualTo(1));       // kripto olcumu: oturum basina bir kez
-        // 4 F4 turu (150, 650, 1150, 1650): ozet, F6 devir blogu, siparisler, urunler (2), isler
+        // 4 F4 turu (150, 650, 1150, 1650): ozet, F6 devir blogu, siparisler, urunler (4 x 100), isler
         Assert.That(Say("FC04 600 48"), Is.EqualTo(4));
         Assert.That(Say("FC04 1600 32"), Is.EqualTo(4));
         Assert.That(Say("FC04 650 112"), Is.EqualTo(4));
-        Assert.That(Say("FC04 800 64"), Is.EqualTo(4));
-        Assert.That(Say("FC04 864 64"), Is.EqualTo(4));
+        Assert.That(Say("FC04 800 100"), Is.EqualTo(4));
+        Assert.That(Say("FC04 900 100"), Is.EqualTo(4));
+        Assert.That(Say("FC04 1000 100"), Is.EqualTo(4));
+        Assert.That(Say("FC04 1100 100"), Is.EqualTo(4));
         Assert.That(Say("FC04 1200 125"), Is.EqualTo(4));
-        // Saniyede ~37 istek: kartin 100/s sinirinin cok altinda
-        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 14 + 1 + 24));
+        // Saniyede ~44 istek: kartin 100/s sinirinin altinda
+        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 14 + 1 + 32));
         Assert.That(Son.IstekSayisi, Is.EqualTo(sahte.Istekler.Count));
     }
 
@@ -370,7 +372,7 @@ public class WorkerTestleri
         Assert.That(Son.Urunler, Has.Count.EqualTo(1));
 
         sahte.Input[Icd.InUrunTaban + Icd.UrunBlokBoyu + Icd.UrunId] = 2;
-        sahte.Hata = k => k == "FC04 864 64" ? new ModbusIstisnasi(0x04, Icd.HataMesgul) : null;
+        sahte.Hata = k => k == "FC04 1100 100" ? new ModbusIstisnasi(0x04, Icd.HataMesgul) : null;
         Calistir(160, 650);
 
         Assert.That(Son.Urunler, Has.Count.EqualTo(1), "yarim tablo gosterilmez");

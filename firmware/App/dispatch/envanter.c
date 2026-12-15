@@ -172,14 +172,15 @@ static uint32_t k_yuku(void)
     return n;
 }
 
-static uint32_t durumdaki(uint8_t durum)
+/* Bir giris kapisinda bekleyen urun sayisi. */
+static uint32_t kapidaki(dugum_t kapi)
 {
     uint32_t i;
     uint32_t n = 0U;
 
     for (i = 0U; i < ENV_URUN_AZAMI; i++)
     {
-        if ((urunler[i].id != 0U) && (urunler[i].durum == durum))
+        if ((urunler[i].id != 0U) && (urunler[i].durum == URUN_GIRISTE) && (urunler[i].dugum == kapi))
         {
             n++;
         }
@@ -248,7 +249,7 @@ static uint32_t tutarlilik(void)
             }
             break;
         case URUN_GIRISTE:
-            if (u->dugum != harita_giris())
+            if (harita_giris_indeksi(u->dugum) == 0xFFU)
             {
                 ok = 0U;
             }
@@ -310,9 +311,16 @@ static uint32_t tutarlilik(void)
         }
     }
 
-    if ((k_yuku() > ENV_K_KAPASITE) || (durumdaki(URUN_GIRISTE) > ENV_GIRIS_KAPASITE))
+    if (k_yuku() > ENV_K_KAPASITE)
     {
         ok = 0U;
+    }
+    for (i = 0U; i < HRT_GIRIS_SAYISI; i++)
+    {
+        if (kapidaki(harita_giris((uint8_t)i)) > ENV_GIRIS_KAPASITE)
+        {
+            ok = 0U;
+        }
     }
     if (g_env.gelen != (aktif + g_env.sevk_arda + g_env.sevk_baska + g_env.iade))
     {
@@ -411,8 +419,22 @@ uint16_t env_giris_ekle(uint8_t sku, uint8_t bozuk)
     if ((sku < ENV_SKU_SAYISI) && (kilitle() != 0U))
     {
         uint32_t const i = bos_slot();
+        dugum_t kapi = (dugum_t)HRT_YOK;
+        uint32_t en_az = ENV_GIRIS_KAPASITE;
+        uint8_t g;
 
-        if ((i < ENV_URUN_AZAMI) && (durumdaki(URUN_GIRISTE) < ENV_GIRIS_KAPASITE))
+        /* En bos kapi (esitlikte kucuk indeks); hepsi doluysa urun gelmez. */
+        for (g = 0U; g < HRT_GIRIS_SAYISI; g++)
+        {
+            uint32_t const n = kapidaki(harita_giris(g));
+
+            if (n < en_az)
+            {
+                en_az = n;
+                kapi = harita_giris(g);
+            }
+        }
+        if ((i < ENV_URUN_AZAMI) && (kapi != (dugum_t)HRT_YOK))
         {
             urun_t *u = &urunler[i];
 
@@ -420,7 +442,7 @@ uint16_t env_giris_ekle(uint8_t sku, uint8_t bozuk)
             u->id = yeni_id();
             u->sku = sku;
             u->durum = URUN_GIRISTE;
-            u->dugum = harita_giris();
+            u->dugum = kapi;
             u->bayrak = (bozuk != 0U) ? ENV_B_BOZUK : 0U;
             g_env.gelen++;
             id = u->id;
@@ -603,6 +625,8 @@ dugum_t env_raf_ayir(uint16_t urun)
         if ((i < ENV_URUN_AZAMI) && (urunler[i].hedef_raf == (dugum_t)HRT_YOK))
         {
             uint8_t const adet = harita_raf_sayisi();
+            /* kapidaki urun kendi kapisina, digerleri orta kapiya yakin raf */
+            dugum_t const cikis = (urunler[i].durum == URUN_GIRISTE) ? urunler[i].dugum : harita_giris(1U);
             uint8_t r;
             uint8_t en_iyi = 0xFFU;
             int32_t en_iyi_u = 0x7FFFFFFF;
@@ -611,7 +635,7 @@ dugum_t env_raf_ayir(uint16_t urun)
             {
                 if (raf_uygun(r, urunler[i].sku) != 0U)
                 {
-                    int32_t const u = harita_uzaklik_mm(harita_raf(r), harita_giris());
+                    int32_t const u = harita_uzaklik_mm(harita_raf(r), cikis);
 
                     if (u < en_iyi_u)
                     {

@@ -9,7 +9,8 @@
  *  - Her raf hucresinde en fazla bir urun durur (ya da bir urun icin
  *    ayrilmistir). Agir (> 25 kg) ve tehlikeli urunler en fazla 3000 mm
  *    seviyesine konur (AGIR ve HAZMAT robotlarinin catal siniri).
- *  - Urunler GIRIS kapisindan gelir, TESLIM yerinden gider (YUKLEYICI
+ *  - Urunler uc GIRIS kapisindan gelir (en bos kapiya; kapi basina en
+ *    fazla ENV_GIRIS_KAPASITE urun), TESLIM yerinden gider (YUKLEYICI
  *    yukler, urun envanterden silinir). Bozuk urun teslim edilemez: iade
  *    rafina gider ve silinir.
  *  - "bozuk" urunun gercek durumudur; arayuz yalnizca "bozuk_bilinen"i
@@ -31,12 +32,13 @@
 #include <stdint.h>
 #include "harita.h"
 
-#define ENV_URUN_AZAMI          32U
+#define ENV_URUN_AZAMI          100U    /* IN 800-1199 (4 register / urun)  */
 #define ENV_SKU_SAYISI          6U
 #define ENV_BASLANGIC_URUN      16U
 #define ENV_BASLANGIC_BOZUK     2U
 #define ENV_K_KAPASITE          4U      /* kontrol istasyonu tablasi        */
-#define ENV_GIRIS_KAPASITE      4U      /* kapida bekleyebilen urun         */
+#define ENV_GIRIS_KAPASITE      30U     /* bir giris kapisinda bekleyebilen */
+                                        /* urun (HRT_GIRIS_SAYISI kapi)     */
 #define ENV_AGIR_KG             25U     /* bundan agir: HEAVY ister         */
 #define ENV_AGIR_Z_AZAMI        3000    /* agir/tehlikeli urunun raf siniri */
 #define ENV_ARDA_KM_AZAMI       50U     /* <= 50 km: ArdaKargo              */
@@ -125,7 +127,8 @@ uint32_t env_sku_kisitli(uint8_t sku);
  * bozuk. harita_baslat'tan sonra. */
 void env_baslat(uint32_t tohum);
 
-/* Kapiya yeni urun gelir. Dondurur: urun kimligi, 0: kapi ya da slotlar dolu. */
+/* En bos giris kapisina yeni urun gelir. Dondurur: urun kimligi, 0: uc kapi
+ * da dolu ya da urun slotlari dolu. */
 uint16_t env_giris_ekle(uint8_t sku, uint8_t bozuk);
 
 /* Anlik kopya (urunler + ozet). Ikisinden biri NULL olabilir. */

@@ -28,6 +28,7 @@
 
 _Static_assert(DSP_DEVRIYE_BATARYA <= DV_SARJ_ESIGI,
                "bos tarayici ya devriyeye ya sarja gidebilmeli (arada bekleyen kalmasin)");
+_Static_assert(HRT_GIRIS_SAYISI <= 8U, "giris_acil kapi basina bir bit (uint8_t)");
 
 #define GIDEN_AZAMI             24U
 #define XORSHIFT_SIFIR_YERINE   0x9E3779B9U
@@ -55,7 +56,7 @@ static const robot_t *tur_robot;                /* turun robot kopyasi */
 static uint8_t      tur_adet;
 static uint8_t      k_sku[ENV_SKU_SAYISI];      /* tablada yeri ayrili siparis urunu */
 static uint8_t      k_bu_tur;                   /* bu turda ayrilan tabla yeri */
-static uint8_t      giris_acil;                 /* kapi doluyor: kapidan rafa isler once */
+static uint8_t      giris_acil;                 /* bit g: kapi g doluyor, oradan rafa isler once */
 static uint8_t      uyarilacak[HNG_AZAMI_ROBOT];    /* isini birakmasi istenen robotlar */
 static uint8_t      uyari_adet;
 
@@ -1115,12 +1116,43 @@ static void yaslandir(is_tablosu_t *t, uint32_t simdi)
     }
 }
 
-/* Kapi doluyorsa kapidan rafa yerlestirme isi siparis isi kadar oncelikli:
- * kapi tikanirsa hicbir cesidin stogu gelemez. */
+/* Bir kapi doluyorsa o kapidan rafa yerlestirme isi siparis isi kadar
+ * oncelikli: kapilar tikanirsa hicbir cesidin stogu gelemez. */
 static uint32_t kapi_isi(const is_t *j)
 {
-    return ((giris_acil != 0U) && (j->tur == IS_TUR_YERLESTIR) &&
-            (j->kaynak == harita_giris())) ? 1U : 0U;
+    uint8_t const g = harita_giris_indeksi(j->kaynak);
+
+    return ((j->tur == IS_TUR_YERLESTIR) && (g < HRT_GIRIS_SAYISI) &&
+            ((giris_acil & (uint8_t)(1U << g)) != 0U)) ? 1U : 0U;
+}
+
+/* Dolmak uzere olan (en az ENV_GIRIS_KAPASITE - 1 urun) kapilarin maskesi. */
+static uint8_t dolan_kapilar(void)
+{
+    uint8_t sayi[HRT_GIRIS_SAYISI] = { 0U };
+    uint8_t maske = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < ENV_URUN_AZAMI; i++)
+    {
+        if ((urunler[i].id != 0U) && (urunler[i].durum == URUN_GIRISTE))
+        {
+            uint8_t const g = harita_giris_indeksi(urunler[i].dugum);
+
+            if (g < HRT_GIRIS_SAYISI)
+            {
+                sayi[g]++;
+            }
+        }
+    }
+    for (i = 0U; i < HRT_GIRIS_SAYISI; i++)
+    {
+        if (sayi[i] >= (ENV_GIRIS_KAPASITE - 1U))
+        {
+            maske |= (uint8_t)(1U << i);
+        }
+    }
+    return maske;
 }
 
 /* Atama sirasi (once gelen 1):
@@ -1913,7 +1945,7 @@ void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint
         (void)env_kopyala(urunler, &env);
         (void)memset(k_sku, 0, sizeof(k_sku));
         k_bu_tur = 0U;
-        giris_acil = (env.giriste >= (ENV_GIRIS_KAPASITE - 1U)) ? 1U : 0U;
+        giris_acil = dolan_kapilar();
         for (i = 0U; i < ENV_URUN_AZAMI; i++)
         {
             if ((urunler[i].id != 0U) && (urunler[i].k_ayrildi != 0U) &&

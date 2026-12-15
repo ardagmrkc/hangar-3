@@ -1,15 +1,15 @@
 /*
  * robot_gorevi.h - Robot x16 gorevleri (oncelik 4, yigin 384 kelime)
  *
- * Her robot kendi gorevinde calisir: 50 ms periyotlu kinematik adim
- * (davranis.c) ve inbox (8 x 64 B). Dokuman, tasarim kurali 2: bir sonraki
- * 50 ms sinirina kalan sure hesaplanir ve xQueueReceive(inbox, &m, kalan)
+ * Her robot kendi gorevinde calisir: KIN_ADIM_MS (2 ms, 500 Hz; dokuman
+ * 50 ms der) periyotlu kinematik adim (davranis.c) ve inbox (8 x 64 B).
+ * Dokuman, tasarim kurali 2: bir sonraki adim sinirina kalan sure hesaplanir ve xQueueReceive(inbox, &m, kalan)
  * ile beklenir. Mesaj gelirse islenir, sure dolarsa adim atilir; periyot
  * kaymaz (drift yok).
  *
  * Hareket kurali (dokuman): SysEvents ESTOP biti kuruluysa ya da robotun
  * etkin yeteneklerinde MOVE yoksa hareket uygulanmaz. E-STOP mesaji robotu
- * 50 ms sinirini beklemeden uyandirir: robot mesaji aldigi anda durur.
+ * adim sinirini beklemeden uyandirir: robot mesaji aldigi anda durur.
  *
  * Her 100 ms'de robot otobuse HEARTBEAT (DST 01) yazar.
  *
@@ -42,7 +42,7 @@
 /* Debugger'da (Live Watch) izlemek icin. Robot k yalnizca kendi satirini yazar. */
 typedef struct
 {
-    uint32_t adim;          /* atilan 50 ms adimi                          */
+    uint32_t adim;          /* atilan adim (KIN_ADIM_MS)                  */
     uint32_t mesaj;         /* inbox'tan alinan mesaj                      */
     uint32_t estop;         /* E-STOP mesajiyla aninda durma               */
     uint32_t gorev;         /* islenen TASK_ASSIGN (F4)                    */

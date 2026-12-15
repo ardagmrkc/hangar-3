@@ -3,10 +3,11 @@
  *
  * Kartta robot gorevleri, Dispatcher gorevi ve BusRouter ayri FreeRTOS
  * gorevleridir. PC'de (host testleri, modbus_sim) ayni sira tek is
- * parcaciginda 50 ms'lik adimlarla calistirilir:
+ * parcaciginda KIN_ADIM_MS'lik (2 ms) adimlarla calistirilir:
  *   1. her robot davranis_adim,
  *   2. otobus: robota giden mesaj davranis_mesaj'a, digerleri aynaya,
- *   3. dispatcher_adim (ayni anlik robot kopyasiyla),
+ *   3. dispatcher_adim (ayni anlik robot kopyasiyla), kartta oldugu gibi
+ *      DSP_PERIYOT_MS'de (50 ms) bir,
  *   4. otobus tekrar.
  * F5: depo modlari (kartta Safety -> SysEvents) dunya_t.depo_modu'dadir;
  * robotun efektif yetenegi kartta oldugu gibi caps & caps_override &
@@ -16,7 +17,7 @@
  * gorur (kartta da bir sonraki 50 ms adiminda).
  * F6: Dispatcher kartta oldugu gibi filonun "gorunen" kopyasini alir: COMM
  * arizasindaki robotun kaydi donar (robot filo kaydini yazmaz) ve
- * heartbeat'i kesilir (kartta 100 ms'de bir; burada da 2 adimda bir).
+ * heartbeat'i kesilir (kartta 100 ms'de bir; burada da).
  */
 #ifndef DUNYA_HOST_H
 #define DUNYA_HOST_H
@@ -40,13 +41,14 @@ typedef struct
     uint8_t    depo_modu[HNG_DEPO_SAYISI];  /* HNG_MOD_* (F5)      */
     robot_t    gorunen[HNG_AZAMI_ROBOT];    /* F6: Dispatcher'in gordugu (filo tablosu) */
     uint32_t   son_hb_ms[HNG_AZAMI_ROBOT];  /* F6: son heartbeat   */
-    uint8_t    hb_sayac;
+    uint8_t    hb_sayac;        /* 0 .. HB adimi - 1                    */
+    uint8_t    dsp_sayac;       /* 0 .. DSP_PERIYOT_MS / KIN_ADIM_MS - 1 */
 } dunya_t;
 
 /* Paylasilan tablolar, filo ve davranislar bastan (ayni tohum, ayni dunya). */
 void dunya_kur(dunya_t *w, uint32_t tohum);
 
-/* 50 ms. izin: 0 ise robotlar durur (E-STOP). ayna NULL olabilir. */
+/* KIN_ADIM_MS (2 ms). izin: 0 ise robotlar durur (E-STOP). ayna NULL olabilir. */
 void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna);
 
 /* F6: robot k'ye ariza (HNG_ARIZA_*) ya da onarim (HNG_ARIZA_YOK). Kartta

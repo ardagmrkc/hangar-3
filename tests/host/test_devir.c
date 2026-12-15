@@ -39,7 +39,10 @@
 #include <string.h>
 
 #define BEKLEME_AZAMI_MS    (1800U * 1000U)     /* bir olayi en fazla 30 dk bekle */
-#define TESPIT_HB_AZAMI_MS  (DSP_HB_OLU_MS + BUS_HB_PERIYOT_MS + KIN_ADIM_MS)
+/* Dispatcher (DSP_PERIYOT_MS'de bir) heartbeat yasini, raporu ve kirayi
+ * kendi turunda gorur; robot adimi (KIN_ADIM_MS) ondan kisadir. */
+#define TESPIT_HB_AZAMI_MS  (DSP_HB_OLU_MS + BUS_HB_PERIYOT_MS + DSP_PERIYOT_MS)
+#define ADIM(ms)            ((ms) / KIN_ADIM_MS)
 #define DEVIR_AZAMI_MS      500U                /* dokuman HNG-F-04 */
 
 static dunya_t w;
@@ -428,7 +431,7 @@ static void zombi_denetle(uint8_t k, uint32_t donen0)
     TEST_ASSERT_TRUE((w.davranis[k].is_var == 0U) || (w.davranis[k].is.is_id != iz.is));
     TEST_ASSERT_EQUAL_UINT8(HNG_ARIZA_YOK, w.robotlar[k].fault_code);
     TEST_ASSERT_TRUE(w.davranis[k].sayac.zombi >= 1U);
-    for (n = 0U; (n < 20U) && (ozet().robot_donen == donen0); n++)
+    for (n = 0U; (n < ADIM(1000U)) && (ozet().robot_donen == donen0); n++)
     {
         adim();
     }
@@ -499,7 +502,7 @@ static void test_motor_hemen_onarim(void)
 
     dunya_ariza(&w, k, HNG_ARIZA_MOTOR);
     TEST_ASSERT_EQUAL_UINT8(HNG_RDURUM_FAULT, w.robotlar[k].state);
-    tespit_bekle(t0, 2U * KIN_ADIM_MS);
+    tespit_bekle(t0, DSP_PERIYOT_MS + KIN_ADIM_MS);
     TEST_ASSERT_EQUAL_UINT8(DSP_TESPIT_RAPOR, iz.tespit_turu);
     TEST_ASSERT_EQUAL_UINT32(1U, iz.ariza_raporu);
     devir_bekle();
@@ -534,7 +537,7 @@ static void test_motor_servis(void)
     uint32_t sure;
 
     dunya_ariza(&w, k, HNG_ARIZA_MOTOR);
-    tespit_bekle(t0, 2U * KIN_ADIM_MS);
+    tespit_bekle(t0, DSP_PERIYOT_MS + KIN_ADIM_MS);
     devir_bekle();
     donen0 = ozet().robot_donen;
     sure = onarim_bekle(k, t0, 180000U);
@@ -565,7 +568,7 @@ static void test_takili_kira(void)
     uint32_t sure;
 
     dunya_ariza(&w, k, HNG_ARIZA_TAKILI);
-    tespit_bekle(t0, DSP_KIRA_MS + KIN_ADIM_MS);
+    tespit_bekle(t0, DSP_KIRA_MS + DSP_PERIYOT_MS);
     TEST_ASSERT_EQUAL_UINT8(DSP_TESPIT_KIRA, iz.tespit_turu);
     TEST_ASSERT_TRUE((iz.t_tespit_ms - t0) >= (DSP_KIRA_MS - DV_KIRA_YENILEME_MS));
     TEST_ASSERT_EQUAL_UINT32(0U, iz.ariza_raporu);
@@ -598,7 +601,7 @@ static void test_batarya(void)
     dunya_ariza(&w, k, HNG_ARIZA_BATARYA);
     TEST_ASSERT_EQUAL_UINT8(0U, w.robotlar[k].battery_pct);
     TEST_ASSERT_EQUAL_UINT8(HNG_ARIZA_BATARYA, w.robotlar[k].fault_code);
-    tespit_bekle(t0, 2U * KIN_ADIM_MS);
+    tespit_bekle(t0, DSP_PERIYOT_MS + KIN_ADIM_MS);
     TEST_ASSERT_EQUAL_UINT8(DSP_TESPIT_RAPOR, iz.tespit_turu);
     devir_bekle();
     donen0 = ozet().robot_donen;
@@ -623,7 +626,7 @@ static void test_kisa_kesinti_devir_yok(void)
     uint32_t n;
 
     dunya_ariza(&w, k, HNG_ARIZA_COMM);
-    for (n = 0U; n < 4U; n++)       /* 200 ms */
+    for (n = 0U; n < ADIM(200U); n++)
     {
         adim();
     }
@@ -726,7 +729,7 @@ static void test_kalici_takili_servis(void)
     uint32_t sure;
 
     dunya_ariza(&w, k, (uint8_t)(HNG_ARIZA_TAKILI | HNG_ARIZA_KALICI));
-    tespit_bekle(t0, DSP_KIRA_MS + KIN_ADIM_MS);
+    tespit_bekle(t0, DSP_KIRA_MS + DSP_PERIYOT_MS);
     TEST_ASSERT_EQUAL_UINT8(DSP_TESPIT_KIRA, iz.tespit_turu);
     while ((w.simdi_ms - t0) < ((DV_TOPARLA_DENEME * DV_TAKILI_TOPARLA_MS) + KIN_ADIM_MS))
     {

@@ -177,10 +177,10 @@
 #define REG_SIPARIS_KARGO_HASAR     5U  /* kargo (ust), bozuk cikan urun (alt) */
 #define REG_SIPARIS_SURE_S          6U  /* alindigindan beri / toplam sure, s  */
 
-/* Urun tablosu 800-927: slot i = 800 + 4i, i = 0..31 (iki istek). */
+/* Urun tablosu 800-1199: slot i = 800 + 4i, i = 0..99 (dort istek, 4 x 100). */
 #define REG_IN_URUN_TABAN           800U
 #define REG_URUN_BLOK_BOYU          4U
-#define REG_IN_URUN_BOYU            (REG_URUN_BLOK_BOYU * ENV_URUN_AZAMI)  /* 128 */
+#define REG_IN_URUN_BOYU            (REG_URUN_BLOK_BOYU * ENV_URUN_AZAMI)  /* 400 */
 #define REG_URUN_ID                 0U  /* 0: bos slot                         */
 #define REG_URUN_SKU_DURUM          1U  /* sku (ust), URUN_* (alt)             */
 #define REG_URUN_DUGUM              2U  /* hucre; tasinirken 0xFFFF            */
@@ -243,7 +243,7 @@
 #define REG_ROBOT_HEDEF             15U /* gidilen hucre (0xFFFF yok), F4 */
 
 /* ---- Holding register'lar (FC03, FC06, FC16) ----------------------------- */
-#define REG_HR_TELEM_PERIOD_MS      0U  /* 50-1000 */
+#define REG_HR_TELEM_PERIOD_MS      0U  /* 2-1000 */
 #define REG_HR_LOG_LEVEL            1U  /* HNG_LOG_* */
 #define REG_HR_RNG_SEED             2U  /* 2-3, uint32; 0 = donanim RNG */
 #define REG_HR_SAYISI               4U
@@ -286,9 +286,13 @@
 #define REG_HR_SECURE_REQ           1000U
 #define REG_HR_SECURE_REQ_BOYU      71U
 
-#define REG_TELEM_PERIYOT_ASGARI    50U
+/* Dokuman (HNG-F-02) 10 Hz der; robot adimi 2 ms oldugundan telemetri de
+ * varsayilan 500 Hz'dir (kullanici karari 15.12.2026): harita her robot
+ * adimini gorur. 16 robotta 446 B (12 + 416 + 2 + 16 etiket) x 500
+ * = ~223 kB/s. */
+#define REG_TELEM_PERIYOT_ASGARI    2U
 #define REG_TELEM_PERIYOT_AZAMI     1000U
-#define REG_TELEM_PERIYOT_VARSAYILAN 100U   /* 10 Hz (HNG-F-02) */
+#define REG_TELEM_PERIYOT_VARSAYILAN 2U     /* 500 Hz */
 
 /* Sonuc kodlari Modbus exception kodlariyla aynidir. */
 typedef enum

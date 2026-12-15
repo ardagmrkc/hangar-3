@@ -54,7 +54,9 @@ HR_ORDER_SKU, HR_ORDER_KM, HR_COMMAND = 10, 11, 12
 COIL_ESTOP, COIL_TELEM, COIL_LOG, COIL_AUTO_RESTOCK = 0, 1, 2, 3
 # F4 bloklari (regmap.h): ozet, siparis, urun, is tablosu
 IN_DSP, IN_SIPARIS, IN_URUN, IN_IS = 600, 650, 800, 1200
-DSP_BOYU, SIPARIS_BOYU, URUN_BOYU, IS_BOYU = 48, 112, 128, 385
+DSP_BOYU, SIPARIS_BOYU, URUN_BOYU, IS_BOYU = 48, 112, 400, 385   # urun: 100 yuva x 4
+GIRIS_DUGUMLERI = (96, 192, 288)        # uc GIRIS kapisi (-1, 2/5/8): (satir + 1) * 32
+GIRIS_KAPASITE = 30                     # kapi basina bekleyen urun
 DSP_KOMUT_SAYACI, DSP_OTOMATIK_STOK, DSP_ENV_TUTARLI = 14, 17, 30
 # F4 haritasi (harita.h): hucre 2500 mm, sutun -1..30, satir -1..10
 HUCRE_MM, DUGUM_SAYISI, DUGUM_YOK = 2500, 384, 0xFFFF
@@ -291,8 +293,8 @@ def yazma_testi(m, gv, r):
         r.denetle("FC16 2 register yazildi, geri okundu", m.holding_oku(0, 2) == [250, 3])
         m.tek_register_yaz(HR_TELEM, 150)
         r.denetle("FC06 TELEM_PERIOD_MS = 150", m.holding_oku(HR_TELEM, 1) == [150])
-        r.hata_bekle("FC06 TELEM_PERIOD_MS = 49 -> exception 03", 3,
-                     lambda: m.tek_register_yaz(HR_TELEM, 49))
+        r.hata_bekle("FC06 TELEM_PERIOD_MS = 1 -> exception 03", 3,
+                     lambda: m.tek_register_yaz(HR_TELEM, 1))
         r.hata_bekle("FC16 karisik (biri gecersiz) -> 03", 3,
                      lambda: m.registerler_yaz(0, [500, 9]))
         r.hata_bekle("FC16 0-3 (RNG_SEED duz yoldan, F7) -> 02", 2,
@@ -353,27 +355,33 @@ def hata_testi(m, r):
 
 
 def f4_testi(m, gv, r):
-    print("F4: siparis ozeti 600-647, siparisler 650-761, urunler 800-927, isler 1200-1584")
+    print("F4: siparis ozeti 600-647, siparisler 650-761, urunler 800-1199, isler 1200-1584")
     ozet = m.input_oku(IN_DSP, DSP_BOYU)
     siparis = m.input_oku(IN_SIPARIS, SIPARIS_BOYU)
-    urun = m.input_oku(IN_URUN, 125) + m.input_oku(IN_URUN + 125, URUN_BOYU - 125)
+    urun = []
+    for adres in range(IN_URUN, IN_URUN + URUN_BOYU, 100):
+        urun += m.input_oku(adres, 100)
     isler = []
     for adres in range(IN_IS, IN_IS + IS_BOYU, 125):
         isler += m.input_oku(adres, min(125, IN_IS + IS_BOYU - adres))
     print(f"    siparis alinan {ozet[0]}, teslim {ozet[1]}, basarisiz {ozet[2]}, aktif {ozet[6]}; "
           f"urun {ozet[23]}, stok {ozet[40:46]}, is {isler[0]}")
-    r.denetle("F4 bloklari okundu (48 + 112 + 128 + 385)",
-              (len(ozet), len(siparis), len(urun), len(isler)) == (48, 112, 128, 385))
+    r.denetle("F4 bloklari okundu (48 + 112 + 400 + 385)",
+              (len(ozet), len(siparis), len(urun), len(isler)) == (48, 112, 400, 385))
     r.denetle("ENV_TUTARLI = 1", ozet[DSP_ENV_TUTARLI] == 1)
     n = isler[0]
     r.denetle("is listesi: sayi <= 64, listenin otesi 0", n <= 64 and not any(isler[1 + 6 * n:]),
               f"({n})")
-    urunler = [urun[i:i + 4] for i in range(0, 128, 4) if urun[i]]
+    urunler = [urun[i:i + 4] for i in range(0, URUN_BOYU, 4) if urun[i]]
     r.denetle("urun sayisi ozetteki aktif urunle ayni", len(urunler) == ozet[23],
               f"({len(urunler)} / {ozet[23]})")
     r.denetle("urun kayitlari: sku 0-5, durum 1-5, dugum gecerli",
               all((u[1] >> 8) < 6 and 1 <= (u[1] & 0xFF) <= 5 and (u[2] < DUGUM_SAYISI or u[2] == DUGUM_YOK)
                   for u in urunler))
+    kapida = [sum(1 for u in urunler if (u[1] & 0xFF) == 5 and u[2] == d) for d in GIRIS_DUGUMLERI]
+    r.denetle("GIRISTE urunler uc kapidan birinde, kapi basina <= 30",
+              sum(kapida) == sum(1 for u in urunler if (u[1] & 0xFF) == 5) and max(kapida) <= GIRIS_KAPASITE,
+              f"({kapida})")
     r.denetle("COMMAND her zaman 0 okunur", m.holding_oku(HR_COMMAND, 1) == [0])
 
     print("F4: siparis komutu register'lari (10-12) ve AUTO_RESTOCK (coil 3)")
@@ -388,7 +396,7 @@ def f4_testi(m, gv, r):
     r.denetle("ORDER_NEW komut 3 -> DEGER", gv.siparis(3, 0, 10) == hg.DEGER)
     r.hata_bekle("FC03 adres 13 -> 02", 2, lambda: m.holding_oku(13, 1))
     r.hata_bekle("FC04 adres 648 (bosluk) -> 02", 2, lambda: m.input_oku(648, 1))
-    r.hata_bekle("FC04 adres 928 -> 02", 2, lambda: m.input_oku(928, 1))
+    r.hata_bekle("FC04 1199-1200 (urun|is siniri) -> 02", 2, lambda: m.input_oku(1199, 2))
     r.hata_bekle("FC04 adres 1585 -> 02", 2, lambda: m.input_oku(1585, 1))
     time.sleep(0.1)
     r.denetle("gecersiz komutlar Dispatcher'a gitmedi, ayarlar degismedi",

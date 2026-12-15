@@ -39,7 +39,7 @@ static const char harita_metni[HRT_SATIR][HRT_SUTUN + 1] =
 /* Depo duvarlarindaki gecitler (acik satirlar) */
 static const int32_t gecit_ab[HRT_GECIT_AB_SAYISI] = { 1, 4, 8 };
 static const int32_t gecit_bc[HRT_GECIT_BC_SAYISI] = { 2, 7 };
-#define GIRIS_SATIRI        5
+static const int32_t giris_satiri[HRT_GIRIS_SAYISI] = { 2, 5, 8 };    /* G1, G2, G3 */
 #define TESLIM_SUTUNU_0     24
 #define TESLIM_SUTUNU_1     25
 
@@ -57,7 +57,7 @@ static dugum_t  rampalar[HRT_RAMPA_SAYISI];
 static dugum_t  teslimler[HRT_RAMPA_SAYISI];
 static dugum_t  kontrol_d;
 static dugum_t  iade_d;
-static dugum_t  giris_d;
+static dugum_t  girisler[HRT_GIRIS_SAYISI];
 static uint8_t  kuruldu;
 
 dugum_t harita_dugum(int32_t sutun, int32_t satir)
@@ -167,8 +167,11 @@ void harita_baslat(void)
         }
     }
 
-    giris_d = harita_dugum(-1, GIRIS_SATIRI);
-    hucre_turu[giris_d] = HRT_GIRIS;
+    for (d = 0U; d < HRT_GIRIS_SAYISI; d++)
+    {
+        girisler[d] = harita_dugum(-1, giris_satiri[d]);
+        hucre_turu[girisler[d]] = HRT_GIRIS;
+    }
     teslimler[0] = harita_dugum(TESLIM_SUTUNU_0, -1);
     teslimler[1] = harita_dugum(TESLIM_SUTUNU_1, -1);
     hucre_turu[teslimler[0]] = HRT_TESLIM;
@@ -486,9 +489,24 @@ dugum_t harita_iade(void)
     return iade_d;
 }
 
-dugum_t harita_giris(void)
+dugum_t harita_giris(uint8_t i)
 {
-    return giris_d;
+    return (i < HRT_GIRIS_SAYISI) ? girisler[i] : (dugum_t)HRT_YOK;
+}
+
+uint8_t harita_giris_indeksi(dugum_t d)
+{
+    uint8_t sonuc = 0xFFU;
+    uint8_t i;
+
+    for (i = 0U; i < HRT_GIRIS_SAYISI; i++)
+    {
+        if ((d != (dugum_t)HRT_YOK) && (girisler[i] == d))
+        {
+            sonuc = i;
+        }
+    }
+    return sonuc;
 }
 
 dugum_t harita_rampa(uint8_t i)

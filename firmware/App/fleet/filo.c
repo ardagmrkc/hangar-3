@@ -82,7 +82,8 @@ uint32_t filo_yeniden_uret(uint32_t tohum)
     durak_istegi = 1U;
     taskEXIT_CRITICAL();
 
-    /* Katilimcilar en gec bir sonraki 50 ms sinirinda durur. Cagiran
+    /* Katilimcilar en gec bir sonraki periyot sinirinda (robotlar 2 ms,
+     * Dispatcher 50 ms) durur. Cagiran
      * (ModbusSrv, oncelik 8) beklerken dusuk oncelikli gorevler calisir. */
     while ((hepsi == 0U) && ((xTaskGetTickCount() - bas) < pdMS_TO_TICKS(FILO_DURAK_BEKLEME_MS)))
     {

@@ -82,7 +82,7 @@ static void test_depo_degisimi_yalnizca_gecitten(void)
 
     {
         /* Giristen (A'nin solu) rampaya (C'nin alti): iki duvari da asar. */
-        dugum_t const bas = harita_giris();
+        dugum_t const bas = harita_giris(1U);
         dugum_t const son = harita_rampa(0U);
         uint16_t const n = yol_bul(bas, son, 0U, NULL, &cal, yol);
         uint16_t k;
@@ -195,8 +195,8 @@ static void test_drone_raf_ustunden_gecer_disari_cikmaz(void)
     TEST_ASSERT_TRUE(yol_bul(H(0, 0), H(0, 9), 0U, NULL, &cal, yol) >= 10U);
 
     /* Dis halka (giris, teslim) yalnizca yer robotu icin; drone depodan cikmaz. */
-    TEST_ASSERT_EQUAL_UINT16(0U, yol_bul(H(0, 5), harita_giris(), 1U, NULL, &cal, yol));
-    TEST_ASSERT_TRUE(yol_bul(H(0, 5), harita_giris(), 0U, NULL, &cal, yol) == 2U);
+    TEST_ASSERT_EQUAL_UINT16(0U, yol_bul(H(0, 5), harita_giris(1U), 1U, NULL, &cal, yol));
+    TEST_ASSERT_TRUE(yol_bul(H(0, 5), harita_giris(1U), 0U, NULL, &cal, yol) == 2U);
 }
 
 static void test_engeller(void)
@@ -311,7 +311,7 @@ static void test_en_yakin_serbest_hucre(void)
 
 static void test_deterministik_ve_gecersiz_girdiler(void)
 {
-    dugum_t const bas = harita_giris();
+    dugum_t const bas = harita_giris(1U);
     dugum_t const son = harita_park(5U);
     uint16_t const n1 = yol_bul(bas, son, 0U, NULL, &cal, yol);
     uint16_t const n2 = yol_bul(bas, son, 0U, NULL, &cal, ikinci);

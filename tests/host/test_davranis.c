@@ -25,6 +25,7 @@ void tearDown(void) {}
 
 #define DT              KIN_ADIM_MS
 #define DV              ((KIN_A_MAX * KIN_ADIM_MS) / 1000U)
+#define ADIM(ms)        ((ms) / DT)     /* ms'lik sure kac adim */
 #define SIPARIS_ARALIK  3000U
 #define AKTIF_AZAMI     8U
 
@@ -135,9 +136,11 @@ static void adim(uint32_t izin)
         sinir(yatay <= t.v_yatay, o, r, "yatay hiz");
         sinir((uint32_t)abs(r->vz) <= t.v_dikey, o, r, "dikey hiz");
 
-        /* a_max: her bilesen adim basina en fazla dv (+1 yuvarlama). */
-        sinir(((uint32_t)abs(r->vx - o->vx) <= (DV + 1U)) && ((uint32_t)abs(r->vy - o->vy) <= (DV + 1U)) &&
-              ((uint32_t)abs(r->vz - o->vz) <= (DV + 1U)), o, r, "ivme");
+        /* a_max: her bilesen adim basina en fazla dv (+1 yuvarlama). E-STOP
+         * haric: sanal motor surucusu hizi aninda sifirlar (asagida). */
+        sinir((izin == 0U) ||
+              (((uint32_t)abs(r->vx - o->vx) <= (DV + 1U)) && ((uint32_t)abs(r->vy - o->vy) <= (DV + 1U)) &&
+               ((uint32_t)abs(r->vz - o->vz) <= (DV + 1U))), o, r, "ivme");
 
         /* Konum degisimi hizla tutarli. */
         dx = abs(r->pos.x_mm - o->pos.x_mm);
@@ -239,7 +242,7 @@ static void test_estop_ayni_adimda_durdurur(void)
 
     kur(73U);
     /* Robotlar hareket halindeyken yakala. */
-    for (i = 0U; (i < 4000U) && (hareketli < 3U); i++)
+    for (i = 0U; (i < ADIM(200000U)) && (hareketli < 3U); i++)
     {
         siparis_ver();
         adim(1U);
@@ -259,7 +262,7 @@ static void test_estop_ayni_adimda_durdurur(void)
     {
         donmus[k] = w.robotlar[k].pos;
     }
-    for (i = 0U; i < 200U; i++)
+    for (i = 0U; i < ADIM(10000U); i++)
     {
         adim(0U);
     }
@@ -270,7 +273,7 @@ static void test_estop_ayni_adimda_durdurur(void)
 
     /* Izin donunce (F7: guvenli E-STOP kaldirma) sifir hizdan devam. */
     hareketli = 0U;
-    for (i = 0U; (i < 400U) && (hareketli == 0U); i++)
+    for (i = 0U; (i < ADIM(20000U)) && (hareketli == 0U); i++)
     {
         adim(1U);
         for (k = 0U; k < w.adet; k++)
@@ -383,7 +386,7 @@ static void test_dusuk_bataryali_bos_robot_sarja_gider(void)
     kur(73U);
     k = ilk_tasiyici();
     w.robotlar[k].battery_pct = (uint8_t)(DV_SARJ_ESIGI - 5U);
-    for (i = 0U; (i < 4800U) && (w.robotlar[k].battery_pct < 100U); i++)
+    for (i = 0U; (i < ADIM(240000U)) && (w.robotlar[k].battery_pct < 100U); i++)
     {
         adim(1U);
         if (w.robotlar[k].state == HNG_RDURUM_CHARGING)

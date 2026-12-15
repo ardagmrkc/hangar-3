@@ -230,6 +230,13 @@ public class CozucuTestleri
         Assert.That(hepsi, Is.EqualTo(new[] { (1325, 125), (1450, 125), (1575, 10) }));
         Assert.That(hepsi[^1].Adres + hepsi[^1].Adet, Is.EqualTo(Icd.InIsTaban + Icd.InIsBoyu));
         Assert.That(Icd.UrunOkumalari.Sum(o => o.Adet), Is.EqualTo(Icd.InUrunBoyu));
+        Assert.That(Icd.UrunOkumalari.All(o => o.Adet <= Icd.RegOkumaAzami), Is.True);
+        for (int i = 1; i < Icd.UrunOkumalari.Length; i++)
+        {
+            Assert.That(Icd.UrunOkumalari[i].Adres,
+                Is.EqualTo(Icd.UrunOkumalari[i - 1].Adres + Icd.UrunOkumalari[i - 1].Adet));
+        }
+        Assert.That(Icd.InUrunTaban + Icd.InUrunBoyu, Is.EqualTo(Icd.InIsTaban));
     }
 
     [Test]

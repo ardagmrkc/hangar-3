@@ -11,7 +11,7 @@
  * birebir aynidir.
  *
  * Kartla ayni kurallar:
- *  - robotlar 50 ms adimla devriye gezer, her 100 ms heartbeat yayinlar,
+ *  - robotlar 2 ms adimla devriye gezer, her 100 ms heartbeat yayinlar,
  *  - TELEMETRY_ENABLE aciksa her TELEM_PERIOD_MS'de TELEMETRY (0x02),
  *  - ESTOP_ENGAGE yazilinca robotlar aninda durur, E-STOP (0x7F) yayinlanir,
  *  - RNG_SEED yazilan tohum farkliysa filo ve dunya yeniden uretilir
@@ -51,7 +51,7 @@
  *   --fault TIP  kartsiz GUI denemesi: acilista TIP (1-7, FAULT_*) tipinde
  *          ornek bir fault kaydi (400-431) ve korunmus bir kara kutu
  *          (onceki "calismanin" 50 kaydi) varmis gibi baslar
- *   --hiz  simulasyon hizi 1-100, varsayilan 1: her 50 ms'de N robot adimi
+ *   --hiz  simulasyon hizi 1-100, varsayilan 1: her 2 ms'de N robot adimi
  *          (robotlar, Dispatcher ve siparis sureleri N kat hizli; uptime,
  *          telemetri periyodu ve Modbus hiz siniri gercek zamanda kalir).
  *          tools/siparis_test.py'nin 50 siparisi kartta ~1 saat surer;
@@ -996,7 +996,7 @@ int main(int argc, char **argv)
         /* Log zaman damgasi: kartta TIM2 (1 MHz), burada calisma suresi. */
         log_host_saat_us((uint32_t)((simdi - baslangic_ms) * 1000U));
 
-        /* Zamanli isler: 50 ms robot adimi, TELEM_PERIOD_MS telemetri. */
+        /* Zamanli isler: KIN_ADIM_MS (2 ms) robot adimi, TELEM_PERIOD_MS telemetri. */
         if (simdi >= (sonraki_adim + GERIDE_AZAMI_MS))
         {
             sonraki_adim = simdi;                   /* cok geride (uyku): atla */

@@ -11,10 +11,12 @@ namespace Hangar.Gui;
 /// istasyonu (K), iade rafi (I), rampalar (R), GIRIS kapisi ve TESLIM
 /// yuvalari cizilir. Urunler hucrelerinde (cesidine gore renkli kare),
 /// tasinan urun robotun ustunde gosterilir. Robot konumu telemetriden
-/// (UDP 5001, 10 Hz) gelir; telemetri yoksa Modbus robot bloklari (5 Hz)
-/// kullanilir. Robotun gittigi hucre kesikli cizgiyle gosterilir.
-/// Fare bir hucrenin ustundeyken o hucrenin bilgisi alt satirda yazar.
-/// Cizim GDI+ ile, cift tamponlu (titremez).
+/// (UDP 5001, varsayilan 500 Hz: robotun her 2 ms'lik adimi) gelir; panel
+/// ekran hizinda (~60 Hz) en son konumu cizer. Telemetri yoksa Modbus robot
+/// bloklari (5 Hz) kullanilir. Robotun gittigi hucre kesikli cizgiyle
+/// gosterilir. Fare bir hucrenin ustundeyken o hucrenin bilgisi alt satirda
+/// yazar. Cizim GDI+ ile, cift tamponlu (titremez); degismeyen katman
+/// (depolar, hucreler, duvarlar) boyut degisene kadar bir bitmapte tutulur.
 /// </summary>
 internal sealed class HaritaPaneli : Control
 {
@@ -80,6 +82,7 @@ internal sealed class HaritaPaneli : Control
     private float olcek = 1f;
     private PointF koken;
     private (int Sutun, int Satir)? fareHucresi;
+    private Bitmap? zemin;      // statik katman (OnPaint'teki olcek ve kokenle)
 
     public HaritaPaneli()
     {
@@ -119,6 +122,7 @@ internal sealed class HaritaPaneli : Control
             kucukYazi.Dispose();
             baslikYazi.Dispose();
             hucreYazisi.Dispose();
+            zemin?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -165,9 +169,7 @@ internal sealed class HaritaPaneli : Control
         float yukseklik = (DunyaYMax - DunyaYMin) * olcek;
         koken = new PointF(alan.X + ((alan.Width - genislik) / 2), alan.Y + ((alan.Height - yukseklik) / 2));
 
-        DepolariCiz(g);
-        HucreleriCiz(g);
-        DuvarlariCiz(g);
+        ZeminiCiz(g);
         Dictionary<byte, ushort> tasinan = UrunleriCiz(g);
         HedefleriCiz(g);
         foreach (RobotCizim r in robotlar)
@@ -191,6 +193,30 @@ internal sealed class HaritaPaneli : Control
             g.FillRectangle(perde, kutu);
             g.DrawString("Telemetri bekleniyor (UDP 5001)…", baslikYazi, SystemBrushes.GrayText, kutu, orta);
         }
+    }
+
+    /// <summary>
+    /// Depolar, hucreler ve duvarlar her karede ayni: panel boyutu degisene
+    /// kadar bitmapte tutulur, karede yalnizca kopyalanir (60 Hz'de GDI+
+    /// yukunun cogu buydu). Bitmap ekranla ayni DPI'da (yazilar ayni boyda).
+    /// </summary>
+    private void ZeminiCiz(Graphics g)
+    {
+        Size boy = new(Math.Max(1, Width), Math.Max(1, Height));
+        if ((zemin is null) || (zemin.Size != boy) || (zemin.HorizontalResolution != g.DpiX))
+        {
+            zemin?.Dispose();
+            zemin = new Bitmap(boy.Width, boy.Height);
+            zemin.SetResolution(g.DpiX, g.DpiY);
+            using Graphics z = Graphics.FromImage(zemin);
+            z.SmoothingMode = SmoothingMode.AntiAlias;
+            z.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            z.Clear(BackColor);
+            DepolariCiz(z);
+            HucreleriCiz(z);
+            DuvarlariCiz(z);
+        }
+        g.DrawImageUnscaled(zemin, 0, 0);
     }
 
     // Dunya (mm, y yukari) -> ekran (piksel, y asagi)
@@ -266,11 +292,19 @@ internal sealed class HaritaPaneli : Control
         int xSag = Harita.Sutun * h;
         int yUst = Harita.Satir * h;
 
-        // Ust duvar tam; sol duvarda GIRIS, alt duvarda TESLIM acikligi var.
+        // Ust duvar tam; sol duvarda uc GIRIS, alt duvarda TESLIM acikligi var.
         g.DrawLine(duvar, Ekran(0, yUst), Ekran(xSag, yUst));
         g.DrawLine(duvar, Ekran(xSag, 0), Ekran(xSag, yUst));
-        g.DrawLine(duvar, Ekran(0, 0), Ekran(0, Harita.GirisSatiri * h));
-        g.DrawLine(duvar, Ekran(0, (Harita.GirisSatiri + 1) * h), Ekran(0, yUst));
+        int yAlt = 0;
+        foreach (int satir in Harita.GirisSatirlari.Order())
+        {
+            if (satir * h > yAlt)
+            {
+                g.DrawLine(duvar, Ekran(0, yAlt), Ekran(0, satir * h));
+            }
+            yAlt = (satir + 1) * h;
+        }
+        g.DrawLine(duvar, Ekran(0, yAlt), Ekran(0, yUst));
         g.DrawLine(duvar, Ekran(0, 0), Ekran(Harita.TeslimSutunu0 * h, 0));
         g.DrawLine(duvar, Ekran((Harita.TeslimSutunu1 + 1) * h, 0), Ekran(xSag, 0));
 

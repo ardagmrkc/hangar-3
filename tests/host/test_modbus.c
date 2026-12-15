@@ -159,7 +159,8 @@ static void test_fc04_125_register(void)
 static void test_fc03_holding(void)
 {
     uint8_t const pdu[] = { 0x03U, 0x00U, 0x00U, 0x00U, 0x04U };
-    uint8_t const beklenen[] = { 0x03U, 0x08U, 0x00U, 0x64U, 0x00U, 0x02U, 0x00U, 0x00U, 0x00U, 0x00U };
+    /* TELEM 2 (500 Hz), LOG_LEVEL 2, RNG_SEED 0 */
+    uint8_t const beklenen[] = { 0x03U, 0x08U, 0x00U, 0x02U, 0x00U, 0x02U, 0x00U, 0x00U, 0x00U, 0x00U };
 
     TEST_ASSERT_EQUAL_size_t(17U, isle(pdu, sizeof(pdu)));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(beklenen, &cevap[7], sizeof(beklenen));
@@ -267,7 +268,7 @@ static void test_adet_ve_uzunluk_hatalari(void)
     uint8_t const fc01_uzun[] = { 0x01U, 0x00U, 0x00U, 0x00U, 0x01U, 0x00U };
     uint8_t const fc05_kisa[] = { 0x05U, 0x00U, 0x01U, 0xFFU };
     uint8_t const fc05_deger[] = { 0x05U, 0x00U, 0x01U, 0x12U, 0x34U };
-    uint8_t const fc06_deger[] = { 0x06U, 0x00U, 0x00U, 0x00U, 0x31U };    /* TELEM 49 */
+    uint8_t const fc06_deger[] = { 0x06U, 0x00U, 0x00U, 0x00U, 0x01U };    /* TELEM 1 */
     uint8_t const fc16_0[] = { 0x10U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U };
     uint8_t const fc16_kisa[] = { 0x10U, 0x00U, 0x00U, 0x00U, 0x01U };
     uint8_t const fc16_bayt[] = { 0x10U, 0x00U, 0x00U, 0x00U, 0x01U, 0x04U, 0x00U, 0x64U };
@@ -292,7 +293,7 @@ static void test_adet_ve_uzunluk_hatalari(void)
     /* FC16 en fazla 123 register: 124'luk istek (veri gelmeden) adet
      * denetiminde reddedilir. 124 register zaten 253 baytlik PDU'ya sigmaz. */
     hata_bekle(fc16_124, sizeof(fc16_124), MB_HATA_DEGER);
-    TEST_ASSERT_EQUAL_UINT16(100U, a.telem_periyot_ms);    /* hicbiri yazilmadi */
+    TEST_ASSERT_EQUAL_UINT16(REG_TELEM_PERIYOT_VARSAYILAN, a.telem_periyot_ms);    /* hicbiri yazilmadi */
 }
 
 static void test_adres_hatalari(void)

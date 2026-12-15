@@ -50,12 +50,12 @@ static void sifirla(void)
     simdi = T0_MS;
     son_id = 1000U;
 
-    yerler[YER_YAKIN] = harita_giris();
-    TEST_ASSERT_TRUE(harita_komsular(harita_giris(), 0U, komsu) > 0U);
+    yerler[YER_YAKIN] = harita_giris(1U);
+    TEST_ASSERT_TRUE(harita_komsular(harita_giris(1U), 0U, komsu) > 0U);
     yerler[YER_KOMSU] = komsu[0];
     for (i = 0U; i < harita_park_sayisi(); i++)
     {
-        int32_t const d = harita_uzaklik_mm(harita_giris(), harita_park(i));
+        int32_t const d = harita_uzaklik_mm(harita_giris(1U), harita_park(i));
 
         if (d > en_uzak)
         {
@@ -119,7 +119,7 @@ static uint16_t is_ekle(uint8_t tur, uint8_t oncelik, uint16_t caps, uint16_t si
             j->etkin_oncelik = oncelik;
             j->req_caps = caps;
             j->siparis_id = siparis;
-            j->kaynak = harita_giris();
+            j->kaynak = harita_giris(1U);
             j->hedef = harita_kontrol();
             j->t_olusma_ms = simdi - yas_ms;
             id = j->id;
@@ -770,7 +770,7 @@ static void test_mod_atama_kurallari(void)
     j = is_ekle(IS_TUR_YERLESTIR, IS_ONC_NORMAL, C_NORMAL, 0U, 0U);
     {
         uint8_t d;
-        uint8_t const kd = harita_depo(harita_giris());
+        uint8_t const kd = harita_depo(harita_giris(1U));
 
         for (d = 0U; d < HNG_DEPO_SAYISI; d++)
         {

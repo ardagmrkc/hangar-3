@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """HANGAR-3 F3/F4: telemetri ve robot otobusu kabul testi.
 
-Kart (ya da PC simulatoru) UDP 5001'e TELEMETRY (0x02, varsayilan 10 Hz),
+Kart (ya da PC simulatoru) UDP 5001'e TELEMETRY (0x02, varsayilan 500 Hz:
+TELEM_PERIOD_MS 2, robotun her 2 ms'lik adimi; dokuman 10 Hz der),
 UDP 5002'ye robot otobusu aynasini (her robottan 10 Hz HEARTBEAT, E-STOP)
 yollar. Betik iki portu dinler, Modbus'tan filoyu okur ve dogrular:
   - cerceve: SYNC A5 5A, VER 02, CRC-16/CCITT-FALSE, LEN = 26 x robot sayisi
@@ -56,6 +57,7 @@ BAYRAK_AUTH = 0x01
 TIP_HB, TIP_TLM, TIP_ESTOP = 0x01, 0x02, 0x7F
 DUGUM_PC, DUGUM_STM32, ROBOT_ILK, HERKES = 0x00, 0x01, 0x10, 0xFF
 KAYIT = 26
+TELEM_VARSAYILAN_MS = 2         # REG_TELEM_PERIYOT_VARSAYILAN (500 Hz)
 KAYIT_YAPISI = struct.Struct(">BBiiihhhBBHH")
 DURUM_STOPPED = 5
 
@@ -355,7 +357,7 @@ def ayar_testi(m, r, d):
     p = periyot_ozeti([t for t, _ in g["tlm"]])
     r.denetle("200 ms periyot (+-5%)", p is not None and abs(p["ort"] - 200) <= 10,
               f"({p['ort']:.1f} ms)" if p else "(cerceve yok)")
-    m.tek_register_yaz(HR_TELEM, 100)
+    m.tek_register_yaz(HR_TELEM, TELEM_VARSAYILAN_MS)
 
     print("TELEMETRY_ENABLE = 0 -> akis durur, 1 -> geri gelir")
     m.coil_yaz(COIL_TELEM, False)
@@ -449,9 +451,10 @@ def main():
         r.denetle("ROBOT_COUNT 12..16", 12 <= robot_sayisi <= 16, f"({robot_sayisi})")
         if s[1] == 2 and not arg.estop:
             print("    Uyari: sistem ESTOP'ta; robotlar hareket etmez. Karti resetleyin.")
-        if eski != (100, 1):
-            print("    Acilis degerleri 100 ms / 1 degil; test icin 100 ms / 1 yaziliyor.")
-            m.tek_register_yaz(HR_TELEM, 100)
+        if eski != (TELEM_VARSAYILAN_MS, 1):
+            print(f"    Acilis degerleri {TELEM_VARSAYILAN_MS} ms / 1 degil; test icin "
+                  f"{TELEM_VARSAYILAN_MS} ms / 1 yaziliyor.")
+            m.tek_register_yaz(HR_TELEM, TELEM_VARSAYILAN_MS)
             m.coil_yaz(COIL_TELEM, True)
             time.sleep(0.3)
 
@@ -459,7 +462,7 @@ def main():
         print("     id  tip        depo")
         for rb in filo[:robot_sayisi]:
             print(f"    {rb['id']:#04x} {TIP.get(rb['tip'], '?'):10s} {DEPO[rb['depo']]}")
-        telemetri_testi(r, d, filo, robot_sayisi, 100, arg.sure, arg.ip, hg.oturum(m))
+        telemetri_testi(r, d, filo, robot_sayisi, TELEM_VARSAYILAN_MS, arg.sure, arg.ip, hg.oturum(m))
         hb_yasi_testi(m, r, robot_sayisi)
         ayar_testi(m, r, d)
         if arg.estop:

@@ -9,7 +9,8 @@ void setUp(void) {}
 void tearDown(void) {}
 
 #define DT      KIN_ADIM_MS
-#define DV      ((KIN_A_MAX * KIN_ADIM_MS) / 1000U)     /* 50 mm/s / adim */
+#define DV      ((KIN_A_MAX * KIN_ADIM_MS) / 1000U)     /* 2 mm/s / adim */
+#define ADIM(ms) ((ms) / DT)                            /* ms'lik sure kac adim */
 
 static pos_t P(int32_t x, int32_t y, int32_t z)
 {
@@ -44,7 +45,7 @@ static uint32_t sur(pos_t bas, pos_t son, uint32_t v_max)
     uint32_t varildi = 0U;
 
     kin_parca_baslat(&p, bas, son);
-    while ((varildi == 0U) && (adim < 100000U))
+    while ((varildi == 0U) && (adim < ADIM(1000000U)))
     {
         varildi = kin_adim(&p, v_max, KIN_A_MAX, DT);
         adim++;
@@ -122,7 +123,7 @@ static void test_hiz_vektoru(void)
     /* 3-4-5 ucgeni: vx = 0.6 v, vy = 0.8 v */
     kin_parca_baslat(&p, P(0, 0, 6000), P(30000, 40000, 6000));
     TEST_ASSERT_EQUAL_UINT32(50000U, p.boy_mm);
-    for (i = 0U; i < 60U; i++)
+    for (i = 0U; i < ADIM(3000U); i++)      /* 2,5 s'de 2500 mm/s'ye cikar */
     {
         (void)kin_adim(&p, 2500U, KIN_A_MAX, DT);
     }
@@ -133,12 +134,12 @@ static void test_hiz_vektoru(void)
     TEST_ASSERT_EQUAL_INT16(0, vz);
 
     kin_parca_baslat(&p, P(50000, 0, 0), P(10000, 0, 0));
-    for (i = 0U; i < 10U; i++)
+    for (i = 0U; i < ADIM(500U); i++)
     {
         (void)kin_adim(&p, 2000U, KIN_A_MAX, DT);
     }
     kin_hiz_vektoru(&p, &vx, &vy, &vz);
-    TEST_ASSERT_EQUAL_INT16(-500, vx);      /* 10 adim x 50 mm/s */
+    TEST_ASSERT_EQUAL_INT16(-500, vx);      /* 0,5 s x 1000 mm/s^2 */
     TEST_ASSERT_EQUAL_INT16(0, vy);
 }
 
@@ -150,7 +151,7 @@ static void test_estop_durdurur_sonra_devam(void)
     uint32_t varildi = 0U;
 
     kin_parca_baslat(&p, P(0, 2000, 0), P(20000, 2000, 0));
-    for (i = 0U; i < 20U; i++)
+    for (i = 0U; i < ADIM(1000U); i++)
     {
         (void)kin_adim(&p, 1500U, KIN_A_MAX, DT);
     }
@@ -163,7 +164,7 @@ static void test_estop_durdurur_sonra_devam(void)
     /* Sifir hizdan a_max ile yeniden hizlanir ve hedefe varir. */
     (void)kin_adim(&p, 1500U, KIN_A_MAX, DT);
     TEST_ASSERT_EQUAL_UINT32(DV, p.hiz);
-    for (i = 0U; (i < 1000U) && (varildi == 0U); i++)
+    for (i = 0U; (i < ADIM(50000U)) && (varildi == 0U); i++)
     {
         varildi = kin_adim(&p, 1500U, KIN_A_MAX, DT);
     }

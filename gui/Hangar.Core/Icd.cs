@@ -220,10 +220,10 @@ public static class Icd
     public const int SiparisKargoHasar = 5;
     public const int SiparisSureS = 6;
 
-    // F4 urun tablosu 800-927 (32 x 4)
+    // F4 urun tablosu 800-1199 (100 x 4)
     public const int InUrunTaban = 800;
     public const int UrunBlokBoyu = 4;
-    public const int UrunAzami = 32;
+    public const int UrunAzami = 100;
     public const int InUrunBoyu = UrunBlokBoyu * UrunAzami;
     public const int UrunId = 0;
     public const int UrunSkuDurum = 1;
@@ -249,9 +249,9 @@ public static class Icd
     public const int HrLogLevel = 1;
     public const int HrRngSeed = 2;
     public const int HrSayisi = 4;
-    public const int TelemPeriyotAsgari = 50;
+    public const int TelemPeriyotAsgari = 2;
     public const int TelemPeriyotAzami = 1000;
-    public const int TelemPeriyotVarsayilan = 100;
+    public const int TelemPeriyotVarsayilan = 2;     // 500 Hz (dokuman 10 Hz der)
 
     // F4 siparis komutu: SKU, km, COMMAND tek FC16 ile yazilir (COMMAND hep 0 okunur)
     public const int HrOrderSku = 10;
@@ -329,14 +329,17 @@ public static class Icd
     ];
 
     /// <summary>
-    /// F4 urun tablosunun iki okumasi (64 + 64). Ozet (48) ve siparisler (112)
-    /// birer istekte; is tablosu once sayi + ilk 124 register, sonra yalnizca
-    /// dolu islerin kalani (IsOkumalari). Toplam 2 Hz'de 5-8 istek.
+    /// F4 urun tablosunun dort okumasi (4 x 100; istek basina en fazla 125).
+    /// Ozet (48) ve siparisler (112) birer istekte; is tablosu once sayi + ilk
+    /// 124 register, sonra yalnizca dolu islerin kalani (IsOkumalari). Toplam
+    /// 2 Hz'de 7-10 istek.
     /// </summary>
     public static readonly (int Adres, int Adet)[] UrunOkumalari =
     [
-        (InUrunTaban, InUrunBoyu / 2),
-        (InUrunTaban + (InUrunBoyu / 2), InUrunBoyu / 2),
+        (InUrunTaban, InUrunBoyu / 4),
+        (InUrunTaban + (InUrunBoyu / 4), InUrunBoyu / 4),
+        (InUrunTaban + (2 * InUrunBoyu / 4), InUrunBoyu / 4),
+        (InUrunTaban + (3 * InUrunBoyu / 4), InUrunBoyu / 4),
     ];
 
     /// <summary>

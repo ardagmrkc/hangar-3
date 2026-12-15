@@ -46,11 +46,11 @@
 
 #include <string.h>
 
-#define HB_ADIM_SAYISI      (BUS_HB_PERIYOT_MS / KIN_ADIM_MS)  /* 2 adimda bir */
-/* Robot k ilk adimini k * 3 ms sonra atar: 16 gorev ayni tick'te
- * uyanmasin (16 x 3 = 48 ms < 50 ms). */
-#define FAZ_KAYMASI_MS      3U
-#define YIGIN_OLCUM_ADIMI   20U     /* her 1 s'de bir yigin dip olcumu */
+#define HB_ADIM_SAYISI      (BUS_HB_PERIYOT_MS / KIN_ADIM_MS)  /* 100 ms'de bir */
+/* Robot k ilk adimini (k mod 2) ms sonra atar: 16 gorevin yarisi tek,
+ * yarisi cift tick'te uyanir (1 ms tick, 2 ms periyot). */
+#define FAZ_KAYMASI_MS(k)   ((uint32_t)(k) % KIN_ADIM_MS)
+#define YIGIN_OLCUM_ADIMI   (1000U / KIN_ADIM_MS)   /* her 1 s'de bir yigin dip olcumu */
 /* F5: her robot saniyede bir POS kaydi yazar (16 robot: 16 kayit/s). Kara
  * kutu (256 kayit) boylece fault'tan onceki ~10 s'nin konumlarini tutar. */
 #define POS_ADIM_SAYISI     (1000U / KIN_ADIM_MS)
@@ -64,7 +64,7 @@ typedef struct
     uint32_t    aktif;      /* robot filoda mi    */
     uint16_t    hb_sira;
     uint8_t     hb_sayac;
-    uint8_t     pos_sayac;
+    uint16_t    pos_sayac;      /* POS_ADIM_SAYISI (500) uint8_t'ye sigmaz */
     uint8_t     k;
 } robot_baglam_t;
 
@@ -265,7 +265,7 @@ static void robot_gorevi(void *parametre)
     robot_baglam_t *const b = (robot_baglam_t *)parametre;
     TickType_t const periyot = pdMS_TO_TICKS(KIN_ADIM_MS);
     TickType_t sonraki = xTaskGetTickCount() +
-                         pdMS_TO_TICKS(FAZ_KAYMASI_MS * (uint32_t)b->k) + periyot;
+                         pdMS_TO_TICKS(FAZ_KAYMASI_MS(b->k)) + periyot;
     uint32_t olcum = 0U;
 
     for (;;)

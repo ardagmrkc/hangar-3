@@ -46,6 +46,9 @@ public sealed record UdpAnlik(
 public sealed class UdpDinleyici : IDisposable
 {
     public const double HzPenceresiMs = 2000;
+    /// <summary>Soket alim tamponu: 500 Hz telemetride (446 B) ~2 s'lik paket; GC
+    /// ya da UI duraklamasinda paket dusmesin.</summary>
+    public const int AlimTamponu = 1 << 20;
     public const double CanliHbMs = 1000;
 
     private readonly IPAddress adres;
@@ -106,6 +109,7 @@ public sealed class UdpDinleyici : IDisposable
             try
             {
                 UdpClient u = new(new IPEndPoint(adres, port));
+                u.Client.ReceiveBufferSize = AlimTamponu;
                 soketler.Add(u);
                 donguler.Add(Task.Run(() => DinleAsync(u, telemetri, iptal.Token)));
             }
@@ -153,6 +157,15 @@ public sealed class UdpDinleyici : IDisposable
 
     private static IPAddress? Normal(IPAddress? a) =>
         (a is not null) && a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a;
+
+    /// <summary>Son telemetrinin robot kayitlari (harita her karede okur; Anlik'tan hafif).</summary>
+    public IReadOnlyList<TelemetriKaydi> TelemetriRobotlari()
+    {
+        lock (kilit)
+        {
+            return robotlar;
+        }
+    }
 
     public UdpAnlik Anlik()
     {

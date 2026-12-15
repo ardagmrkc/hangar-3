@@ -2,15 +2,17 @@
  * davranis.h - robot davranisi (F4: is yurutme, rezervasyon, sarj, park)
  *
  * Robot Dispatcher'dan TASK_ASSIGN alir (davranis_mesaj), isi bir islem
- * programina cevirir ve 50 ms'lik adimlarla yurutur (davranis_adim). Isi
+ * programina cevirir ve KIN_ADIM_MS'lik (2 ms) adimlarla yurutur (davranis_adim). Isi
  * yoksa kendi bakar: batarya azsa sarja (ChargeSem), degilse park yerine
  * gider.
  *
  * Kurallar (tasarim dokumani "Hareket modeli", "Kilitlenme turleri"):
- *  - 50 ms adim, trapez profil, a_max 1000 mm/s^2, tipin v_max'i,
+ *  - 2 ms adim (dokuman 50 ms der), trapez profil, a_max 1000 mm/s^2, tipin v_max'i,
  *  - robot bir hucreye girmeden once onu rezerve eder (rezervasyon.h);
- *    onundeki duz parcadan en fazla DV_ONDEN_AYIR hucreyi tek seferde alir,
- *    gectigi hucreleri birakir,
+ *    durdugu yerden onundeki duz parcadan en fazla DV_ONDEN_AYIR hucreyi
+ *    tek seferde alir, gectigi hucreleri birakir. Giderken duz yolun
+ *    devamini fren yolu bitmeden hucre hucre ayirir ve durmadan surer
+ *    (parca_uzat); ayiramazsa ayrilmis son hucrede a_max ile durur,
  *  - raf ya da istasyon gibi gecilemeyen hedefe, bos koridor komsularindan
  *    yolu en kisa olanindan yanasir,
  *  - rezervasyon 2 s alinamazsa baska robotlarin hucrelerini engel sayip
@@ -39,7 +41,7 @@
  *    once is guvenli noktada IS_SONUC_MOD ile birakilir (Dispatcher deneme
  *    saymadan yeniden kuyruga koyar). YANGIN'daki depoda tasiyici (CARRY
  *    tipi) urunu tasiyorsa bulundugu hucreye birakir (env_yere_birak) ve
- *    tahliye noktasina (dis kapi, GIRIS) gider; hicbir depoda YANGIN
+ *    tahliye noktasina (en yakin dis kapi, GIRIS) gider; hicbir depoda YANGIN
  *    kalmayinca normal davranisa doner. SIZINTI ve BAKIM'da MOVE yoktur:
  *    robot yerinde durur, isini (ve urununu) korur.
  *  - F6 ariza devri: robot isi surdukce her DV_KIRA_YENILEME_MS'de bir
@@ -201,6 +203,7 @@ typedef struct
     uint32_t servis_onarim; /* F6 servis robotu: onardi       */
     uint32_t servis_birakma; /* F6 servis robotu: vazgecti    */
     uint32_t en_uzun_servis_ms; /* F6: talepten BITTI'ye en uzun */
+    uint32_t uzatma;        /* duraksiz gidis: parca hiz kesmeden uzatildi */
 } dv_sayac_t;
 
 /* F6: servis robotunun hat dinleme tablosu */

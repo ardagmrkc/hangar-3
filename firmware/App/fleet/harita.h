@@ -10,8 +10,9 @@
  *  - Depolar arasinda duvar vardir. A|B duvarinda 3, B|C duvarinda 2 gecit
  *    (acik satir) bulunur; baska yerden gecilmez.
  *  - Depolarin ici raflardan bir labirenttir (sabit, harita.c'deki metin).
- *  - Dis halkada iki kapi: GIRIS (A'nin sol duvari, urunler buradan gelir)
- *    ve TESLIM (C'nin alt duvari, iki yuva; YUKLEYICI'ler burada durur).
+ *  - Dis halkada kapilar: uc GIRIS (A'nin sol duvarinda satir 2, 5 ve 8;
+ *    urunler buradan gelir, kapi basina ENV_GIRIS_KAPASITE urun bekler) ve
+ *    TESLIM (C'nin alt duvari, iki yuva; YUKLEYICI'ler burada durur).
  *
  * Dugumler: dis halka dahil 32 x 12 = 384 hucre. sutun -1..30, satir -1..10;
  * dugum = (satir + 1) * 32 + (sutun + 1). Hucre merkezi
@@ -56,6 +57,7 @@ typedef uint16_t dugum_t;
 
 #define HRT_SARJ_DEPO_BASINA    2U
 #define HRT_RAMPA_SAYISI        2U
+#define HRT_GIRIS_SAYISI        3U      /* A'nin sol duvari, satir 2 / 5 / 8 */
 #define HRT_RAF_AZAMI           128U
 #define HRT_PARK_AZAMI          24U
 #define HRT_GECIT_AB_SAYISI     3U
@@ -114,7 +116,8 @@ dugum_t harita_servis_parki(uint8_t depo);      /* depo < HNG_DEPO_SAYISI */
 uint8_t harita_servis_parki_mi(dugum_t d);
 dugum_t harita_kontrol(void);
 dugum_t harita_iade(void);
-dugum_t harita_giris(void);
+dugum_t harita_giris(uint8_t i);                /* i < HRT_GIRIS_SAYISI; degilse HRT_YOK */
+uint8_t harita_giris_indeksi(dugum_t d);        /* GIRIS degilse 0xFF */
 dugum_t harita_rampa(uint8_t i);                /* i < HRT_RAMPA_SAYISI */
 dugum_t harita_teslim(uint8_t i);               /* rampa i'nin altindaki yuva */
 

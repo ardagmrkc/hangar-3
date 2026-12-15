@@ -268,7 +268,7 @@ public class SimulatorTestleri
         Assert.That(a.Kod, Is.EqualTo(Icd.HataAdres));
         Assert.That(a.Fonksiyon, Is.EqualTo(0x04));
 
-        ModbusIstisnasi d = Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrTelemPeriodMs, [49]))!;
+        ModbusIstisnasi d = Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrTelemPeriodMs, [Icd.TelemPeriyotAsgari - 1]))!;
         Assert.That(d.Kod, Is.EqualTo(Icd.HataDeger));
         Assert.That(m.Bagli, Is.True, "exception baglantiyi koparmamali");
     }
@@ -378,7 +378,7 @@ public class SimulatorTestleri
         Assert.That(t.Son!.Ayarlar!.Skip(2), Is.EqualTo(eski.Skip(2)), "tohum degismemeli");
         Assert.That(t.Son.Robotlar, Has.Count.EqualTo(15));
         Assert.That(await w.Calistir(new HoldingYazKomutu(0, eski[0..2])), Is.Null);
-        Assert.That(await w.Calistir(new HoldingYazKomutu(0, [10])), Does.Contain("(03)"));
+        Assert.That(await w.Calistir(new HoldingYazKomutu(0, [Icd.TelemPeriyotAsgari - 1])), Does.Contain("(03)"));
         Assert.That(t.Son!.IstisnaSayisi, Is.EqualTo(1));
     }
 
@@ -406,7 +406,7 @@ public class SimulatorTestleri
 public class SimulatorUdpTestleri
 {
     [Test]
-    public async Task On_alti_robot_10_Hz_telemetri_ve_heartbeat_E_STOP_ile_durur()
+    public async Task On_alti_robot_500_Hz_telemetri_ve_heartbeat_E_STOP_ile_durur()
     {
         int tlm = CerceveTestleri.BosUdpPort();
         int bus = CerceveTestleri.BosUdpPort();
@@ -429,7 +429,9 @@ public class SimulatorUdpTestleri
         Assert.That(a.GmacOturumu, Is.True);
         Assert.That(a.GmacHatasi + a.EtiketsizTelemetri, Is.Zero, "simulatorun butun telemetrisi GMAC'li ve tutmali");
         Assert.That(a.Robotlar, Has.Count.EqualTo(16));
-        Assert.That(a.TelemetriHz, Is.InRange(8.0, 12.0));
+        // Varsayilan 2 ms (500 Hz): robotun her adimi
+        double hz = 1000.0 / Icd.TelemPeriyotVarsayilan;
+        Assert.That(a.TelemetriHz, Is.InRange(0.8 * hz, 1.1 * hz));
         Assert.That(a.SiraBoslugu, Is.Zero);
         Assert.That(a.CrcHatasi + a.DigerHata, Is.Zero);
         Assert.That(a.CanliRobotSayisi, Is.EqualTo(16));

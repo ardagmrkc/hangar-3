@@ -47,7 +47,7 @@ void modbus_srv_init(const acilis_bilgisi_t *a);
 /* Ag hazir oldugunda ag.c'den (IP gorevi) cagrilir. */
 void modbus_srv_ag_hazir(void);
 
-/* NetTx icin: TELEMETRY_ENABLE coil'i (0/1) ve TELEM_PERIOD_MS (50-1000). */
+/* NetTx icin: TELEMETRY_ENABLE coil'i (0/1) ve TELEM_PERIOD_MS (2-1000). */
 void modbus_srv_telemetri_ayari(uint8_t *acik, uint16_t *periyot_ms);
 
 /* NetTx icin (F7 telemetri GMAC): guvenli oturum. modbus_srv_init'te bir kez

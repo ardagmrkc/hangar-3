@@ -61,6 +61,49 @@ void kin_parca_baslat(kin_parca_t *p, pos_t bas, pos_t son)
     }
 }
 
+uint32_t kin_parca_uzat(kin_parca_t *p, pos_t yeni_son)
+{
+    uint32_t uzadi = 0U;
+
+    if ((p != NULL) && (p->boy_mm != 0U) && (yeni_son.z_mm == p->son.z_mm))
+    {
+        int64_t const ax = fark(p->son.x_mm, p->bas.x_mm);
+        int64_t const ay = fark(p->son.y_mm, p->bas.y_mm);
+        int64_t const bx = fark(yeni_son.x_mm, p->son.x_mm);
+        int64_t const by = fark(yeni_son.y_mm, p->son.y_mm);
+
+        /* Ayni dogrultu (capraz carpim 0) ve ileri (ic carpim > 0); z sabit. */
+        if ((((ax * by) - (ay * bx)) == 0) && (((ax * bx) + (ay * by)) > 0) &&
+            (p->son.z_mm == p->bas.z_mm))
+        {
+            int64_t const dx = fark(yeni_son.x_mm, p->bas.x_mm);
+            int64_t const dy = fark(yeni_son.y_mm, p->bas.y_mm);
+
+            p->son = yeni_son;
+            p->boy_mm = kin_karekok((uint64_t)((dx * dx) + (dy * dy)));
+            uzadi = 1U;
+        }
+    }
+    return uzadi;
+}
+
+uint32_t kin_uzatma_esigi_um(const kin_parca_t *p, uint32_t a_max, uint32_t dt_ms)
+{
+    uint64_t esik = 0U;
+
+    if (p != NULL)
+    {
+        uint64_t const dv_ham = ((uint64_t)a_max * (uint64_t)dt_ms) / 1000U;
+        uint64_t const dv = (dv_ham > 0U) ? dv_ham : 1U;
+        uint64_t const kuantum_um = dv * (uint64_t)dt_ms;
+        uint64_t const n = ((uint64_t)p->hiz / dv) + 2U;
+
+        /* kin_adim n*dv hizi ancak kalan >= kuantum * n(n+1)/2 ise surdurur. */
+        esik = (kuantum_um * n * (n + 1U)) / 2U;
+    }
+    return (esik > 0xFFFFFFFFU) ? 0xFFFFFFFFU : (uint32_t)esik;
+}
+
 uint32_t kin_adim(kin_parca_t *p, uint32_t v_max, uint32_t a_max, uint32_t dt_ms)
 {
     uint32_t varildi = 0U;

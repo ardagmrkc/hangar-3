@@ -18,7 +18,7 @@ wdg_slot_t g_wdg[WDG_SLOT];
  *  Dispatcher  50 ms                    -> 150
  *  Logger      100 ms                   -> 300
  *  Monitor     1 s                      -> 3000
- *  Robot       50 ms                    -> 150
+ *  Robot       2 ms (500 Hz)            -> 150
  * 50 ms'lik bir gorev son check-in'inden (c) sonra takilirsa: degisimi
  * goren tarama s1 <= c + 100, takilma s1 + 200'de (> 150) gorulur; IWDG son
  * kez s1 + 100 <= c + 200'de beslenmistir ve ondan 250 ms (LSI 28 kHz'de

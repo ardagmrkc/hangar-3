@@ -766,6 +766,43 @@ static uint16_t rampa_kapisi(davranis_t *d, robot_t *r, const dv_op_t *op, uint1
     return sinir;
 }
 
+/* Duraksiz duz gidis: parca suruyor ve kalan yol uzatma esigine indiyse,
+ * yoldaki bir sonraki hucre ayni dogrultudaysa onu ayirir ve parcayi uzatir;
+ * robot hiz kesmeden surer. Ayiramazsa (hucre dolu) parcanin sonunda, yani
+ * ayrilmis son hucrenin merkezinde a_max ile durur: robot ayrilmamis hucreye
+ * hic girmez ve her an elindeki hucrelerde durabilir (fren yolu kadar onden
+ * ayirir). Rampa hucresine yuva (DockSem) alinmadan girilmez (rampa_kapisi
+ * robot durunca yuvayi ayirir). */
+static void parca_uzat(davranis_t *d, const robot_t *r, const dv_op_t *op, uint32_t dt_ms)
+{
+    uint16_t const sonraki = (uint16_t)(d->parca_son + 1U);
+
+    if ((uint32_t)sonraki < (uint32_t)d->yol_boyu)
+    {
+        uint32_t const boy_um = d->parca.boy_mm * 1000U;
+        uint32_t const kalan_um = (d->parca.yol_um < boy_um) ? (boy_um - d->parca.yol_um) : 0U;
+        uint32_t const rampa_kapali = ((op->yer == DV_YER_RAMPA) && (d->dock_alindi == 0U) &&
+                                       (harita_tur(d->yol[sonraki]) == HRT_RAMPA)) ? 1U : 0U;
+
+        if ((kalan_um > 0U) && (rampa_kapali == 0U) &&
+            (kalan_um <= kin_uzatma_esigi_um(&d->parca, KIN_A_MAX, dt_ms)))
+        {
+            kin_parca_t uzun = d->parca;
+            pos_t hedef = harita_merkez(d->yol[sonraki]);
+            uint8_t engelleyen = REZ_BOS;
+
+            hedef.z_mm = d->parca.son.z_mm;
+            if ((kin_parca_uzat(&uzun, hedef) != 0U) &&
+                (rez_yol_al(r->id, d->katman, d->yol, d->parca_son, sonraki, &engelleyen) != 0U))
+            {
+                d->parca = uzun;
+                d->parca_son = sonraki;
+                d->sayac.uzatma++;
+            }
+        }
+    }
+}
+
 /* GIT islemi. 1: hedefe varildi. *sonuc: basarisizlikta IS_SONUC_*. */
 static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t etkin,
                           uint32_t dt_ms, uint8_t *sonuc)
@@ -914,9 +951,16 @@ static uint32_t git_yurut(davranis_t *d, robot_t *r, const dv_op_t *op, uint16_t
 
         if (d->parca_aktif != 0U)
         {
-            uint32_t const sona = parca_sur(d, r, v_max, dt_ms);
-            dugum_t const simdi = (sona != 0U) ? d->yol[d->parca_son] : harita_konumdan(r->pos);
+            uint32_t sona;
+            dugum_t simdi;
             uint16_t i;
+
+            if (v_max != 0U)
+            {
+                parca_uzat(d, r, op, dt_ms);
+            }
+            sona = parca_sur(d, r, v_max, dt_ms);
+            simdi = (sona != 0U) ? d->yol[d->parca_son] : harita_konumdan(r->pos);
 
             /* Gecilen hucreleri birak: robotun merkezi yeni hucreye girdi. */
             for (i = (uint16_t)(d->yol_ind + 1U); i <= d->parca_son; i++)
@@ -1511,6 +1555,27 @@ static uint32_t duragan(const davranis_t *d, const robot_t *r)
     return ((d->parca_aktif == 0U) && (r->pos.z_mm == 0)) ? 1U : 0U;
 }
 
+/* Tahliye noktasi: robota en yakin giris kapisi (esitlikte kucuk indeks). */
+static dugum_t en_yakin_giris(const robot_t *r)
+{
+    dugum_t const burasi = harita_konumdan(r->pos);
+    dugum_t sonuc = harita_giris(0U);
+    int32_t en_az = 0x7FFFFFFF;
+    uint8_t g;
+
+    for (g = 0U; g < HRT_GIRIS_SAYISI; g++)
+    {
+        int32_t const u = harita_uzaklik_mm(burasi, harita_giris(g));
+
+        if (u < en_az)
+        {
+            en_az = u;
+            sonuc = harita_giris(g);
+        }
+    }
+    return sonuc;
+}
+
 static void tahliye_baslat(davranis_t *d, robot_t *r)
 {
     fazla_rezervasyonu_birak(d, r);
@@ -1521,7 +1586,7 @@ static void tahliye_baslat(davranis_t *d, robot_t *r)
         d->sarj_alindi = 0U;
     }
     program_temizle(d, DV_MOD_TAHLIYE);
-    git_ekle(d, r, harita_giris(), 1U);
+    git_ekle(d, r, en_yakin_giris(r), 1U);
     d->tahliye_bekleme_ms = 0U;
     d->sayac.tahliye++;
 }

@@ -11,8 +11,8 @@ HANGAR-3 sistem tasarım dokümanının ilk sekiz fazı:
 - **F2 Modbus sunucusu ve GUI v0:** kartta Modbus TCP sunucusu (port 502) ve ICD register haritası,
   açılışta 12–16 robotluk filo; PC'de register'ları EasyModbus ile okuyan WinForms GUI (.NET 10),
   kartsız Modbus simülatörü ve kabul test betiği. Register haritası: [docs/icd.md](docs/icd.md).
-- **F3 Filo çekirdeği:** kartta 16 robot görevi (50 ms adımlı x-y-z kinematik, depo içinde devriye),
-  `BusRouter` otobüsü, `NetTx` ile UDP telemetri (10 Hz, port 5001) ve otobüs aynası (5002);
+- **F3 Filo çekirdeği:** kartta 16 robot görevi (x-y-z kinematik, depo içinde devriye; adım F3'te
+  50 ms, F8 öncesi 2 ms), `BusRouter` otobüsü, `NetTx` ile UDP telemetri (F3'te 10 Hz, şimdi 500 Hz; port 5001) ve otobüs aynası (5002);
   Wireshark Lua dissector'ı; GUI'de canlı **Harita** sekmesi.
 - **F4 Sipariş ve paylaşılan kaynaklar:** üç bitişik depolu yeni harita, `Dispatcher` görevi (karar
   ağacı, robot seçimi, iş tablosu), envanter, hücre rezervasyonu, sıra denetimli mutex'ler
@@ -468,13 +468,13 @@ telemetri kaydı, otobüs mesajları ve yönlendirme kuralı: [docs/icd.md](docs
 
 ```
 Robot10 .. Robot1F (öncelik 4)      bus_gonder (beklemesiz)
-  50 ms adım, 100 ms heartbeat  ───────────────────────────►  BusQueue (64 × 64 B)
+  2 ms adım, 100 ms heartbeat   ───────────────────────────►  BusQueue (64 × 64 B)
         ▲  inbox (8 × 64 B)                                           │
         │                                                             ▼
         └──────────── DST'ye göre kopya (FF, FA/FB/FC, 10–1F) ── BusRouter (7) ── heartbeat zamanı
                                                                       │ ayna
 SysEvents (ESTOP biti) ◄── ModbusSrv (coil 0)                         ▼
-filo tablosu (kritik bölüm) ──── 10 Hz ──►  NetTx (6) ◄──── TxQueue (32 × 128 B)
+filo tablosu (kritik bölüm) ─── 500 Hz ──►  NetTx (6) ◄──── TxQueue (32 × 128 B)
                                               │  tek UDP soketi, turda ≤ 8 çerçeve
                                               ├─► 192.168.10.1:5001   TELEMETRY
                                               └─► 192.168.10.255:5002 otobüs aynası
@@ -484,10 +484,10 @@ filo tablosu (kritik bölüm) ──── 10 Hz ──►  NetTx (6) ◄──�
 
 | Dosya | İçerik |
 |---|---|
-| `App/fleet/kinematik.c/.h` | 50 ms adımlı x-y-z hareket: ivme 1000 mm/s², tipin v_max'ı; frenleme tam ayrık eğriyle (hedefi aşmaz, son adımda hız sıçraması yok) |
+| `App/fleet/kinematik.c/.h` | 2 ms adımlı (F3'te 50 ms) x-y-z hareket; parça aynı doğrultuda uzatılabilir (duraksız gidiş): ivme 1000 mm/s², tipin v_max'ı; frenleme tam ayrık eğriyle (hedefi aşmaz, son adımda hız sıçraması yok) |
 | `App/fleet/yol.c/.h` | 3 depo × 36 hücre + 26 koridor düğümü = 134 düğüm; BFS en kısa yol, engel listesi |
 | `App/fleet/davranis.c/.h` | Devriye: kendi deposunda rastgele hücre; çatallılar raf seviyesine kalkar, drone 6000 mm'de uçar, KONTROL ve YÜKLEYİCİ yatayda yerinde; batarya 400 m'de %1 düşer, %20 altında yeni devriye başlamaz |
-| `App/fleet/robot_gorevi.c/.h` | 16 statik görev `Robot10`..`Robot1F`; inbox'ı bir sonraki 50 ms sınırına kadar bekler, 100 ms'de bir HEARTBEAT |
+| `App/fleet/robot_gorevi.c/.h` | 16 statik görev `Robot10`..`Robot1F`; inbox'ı bir sonraki adım sınırına (2 ms) kadar bekler, 100 ms'de bir HEARTBEAT |
 | `App/fleet/filo.c/.h` | Filo tablosu; nesil sayacı (yeniden üretimde eski filonun geç kalan yazmaları atılır), heartbeat zamanları |
 | `App/net/bus.c/.h` | 64 baytlık otobüs mesajı, DST yönlendirme maskesi, HEARTBEAT / E-STOP hazırlama |
 | `App/net/bus_router.c/.h` | `BusRouter` görevi: DST'ye göre inbox'lara dağıtır, heartbeat'i kaydeder, her mesajı 5002'ye aynalar |
@@ -499,9 +499,9 @@ Dokümandaki kurallar ve karşılıkları:
 
 - **Kuyruklar yayın yapmaz:** E-STOP hem `SysEvents`'teki ESTOP bitiyle hem FF hedefli otobüs
   mesajıyla gider. Mesajı alan robot hemen durur; almasa da bir sonraki adımda biti görür.
-- **Robot döngüsü** `vTaskDelay` değil `xQueueReceive(inbox, kalan)` ile bir sonraki 50 ms sınırına
-  kadar bekler: mesaj gelirse beklemeden işlenir. Robotlar k × 3 ms kaydırılarak başlar (16 görev
-  aynı tick'te uyanmasın); sınırı kaçıran robot yeniden hizalanır ve `gecikme` sayacı artar.
+- **Robot döngüsü** `vTaskDelay` değil `xQueueReceive(inbox, kalan)` ile bir sonraki adım sınırına
+  (F3'te 50 ms, şimdi 2 ms) kadar bekler: mesaj gelirse beklemeden işlenir. Robotların yarısı tek,
+  yarısı çift tick'te başlar (16 görev aynı tick'te uyanmasın); sınırı kaçıran robot yeniden hizalanır ve `gecikme` sayacı artar.
 - **NetTx tek soket sahibidir;** diğer görevler `TxQueue`'ya beklemeden bırakır (dolarsa sayaç artar).
   **Sınırlı iş:** NetTx bir turda (10 ms) en fazla 8 ayna çerçevesi gönderir.
 - **Robot kaydı kopyaları** kısa kritik bölümde (robot başına ayrı; yeniden üretim tek bölümde).
@@ -515,7 +515,7 @@ Dokümandaki kurallar ve karşılıkları:
 
 ### PC simülatörü (F3)
 
-`modbus_sim` artık filoyu da çalıştırır: aynı `davranis` / `kinematik` / `yol` kodu 50 ms adımla,
+`modbus_sim` artık filoyu da çalıştırır: aynı `davranis` / `kinematik` / `yol` kodu kartla aynı adımla (2 ms),
 telemetri ve heartbeat'ler UDP ile (varsayılan 127.0.0.1:5001 / 5002). Argümanlar:
 `modbus_sim [port] [tohum] [--udp IP] [--tlm PORT] [--bus PORT]` (port 0 = gönderme).
 
@@ -566,7 +566,8 @@ pcap üretip tshark'a yükletir: tshark 5.0.0 ile **19 denetimin 19'u geçti**. 
 
 - **Harita sekmesi** (`HaritaPaneli`, çift tamponlu GDI+): üç deponun 6 × 6 ızgarası ve transfer
   koridoru üstten; robotlar duruma göre renkli (arıza kırmızı), drone elmas, z > 0 olanlarda siyah
-  halka ve yükseklik, hareket yönünde 1 s'lik yol oku. 10 Hz yenilenir.
+  halka ve yükseklik, hareket yönünde 1 s'lik yol oku. F3'te 10 Hz yenilenirdi; şimdi ekran hızında
+  (~60 Hz) en son telemetriyle çizilir (bkz. "Hız ve akıcılık").
 - Altında: telemetri hızı (Hz), çerçeve sayısı, **SEQ boşluğu**, CRC hatası, son paketin yaşı; 5002'de
   son 1 s'de heartbeat gelen robot sayısı ve E-STOP çerçevesi sayısı.
 - 3 s telemetri gelmezse nedeni yazılır: `TELEMETRY_ENABLE` kapalı, port başka programda, ya da
@@ -614,15 +615,15 @@ modüller: `yol.c`, `telemetri.c`, `bus.c` %100; `kinematik.c` ve `davranis.c` %
    ```
 
    `--estop` eklenirse E-STOP da denenir; sonra kartı resetleyin.
-4. Wireshark'ta Lua dissector'la yakalayın: `hangar` filtresiyle 5001'de 10 Hz telemetri, 5002'de
-   robot başına 10 Hz heartbeat; `hangar.crc.bad || hangar.len.bad` boş kalmalı.
-5. GUI'yi açın: **Harita** sekmesinde 16 robot hareket ediyor, telemetri ~10 Hz, SEQ boşluğu 0.
+4. Wireshark'ta Lua dissector'la yakalayın: `hangar` filtresiyle 5001'de telemetri (açılışta 500 Hz;
+   F3'te 10 Hz idi), 5002'de robot başına 10 Hz heartbeat; `hangar.crc.bad || hangar.len.bad` boş kalmalı.
+5. GUI'yi açın: **Harita** sekmesinde 16 robot hareket ediyor, telemetri ~500 Hz, SEQ boşluğu 0.
 
 Live Watch'a ekleyin:
 
 | Değişken | Beklenen |
 |---|---|
-| `g_net_tx.telemetri` | saniyede ~10 artar (`TELEM_PERIOD_MS` 100) |
+| `g_net_tx.telemetri` | saniyede ~500 artar (`TELEM_PERIOD_MS` 2; F3'te 100 ms ile ~10) |
 | `g_net_tx.ayna` | saniyede ~160 artar (16 robot × 10 Hz heartbeat) |
 | `g_net_tx.gonderme_hatasi`, `tur_siniri`, `gelen_atilan` | 0 |
 | `g_bus.alinan`, `g_bus.heartbeat` | saniyede ~160 artar |
@@ -682,8 +683,9 @@ depolar arasında taşınabilmesi için **üç bitişik depolu tek bir haritayla
 (`firmware/App/fleet/harita.c`; GUI'de `Hangar.Core/Harita.cs`, eşitliğini `IcdUyumTestleri` denetler):
 
 - A, B, C yan yana, her biri 25 m × 25 m, **hücre 2500 mm** (depo başına 10 × 10). Depolar arasında
-  duvar; A|B'de 3, B|C'de 2 geçit. Depoların içi raflardan bir labirent; dış halkada GİRİŞ kapısı
-  (A'nın solu, ürünler buradan gelir) ve iki yuvalı TESLİM yeri (C'nin altı, iki YÜKLEYİCİ burada).
+  duvar; A|B'de 3, B|C'de 2 geçit. Depoların içi raflardan bir labirent; dış halkada üç GİRİŞ kapısı
+  (A'nın solunda satır 2, 5 ve 8; ürünler buradan gelir, kapı başına en fazla 30 ürün) ve iki yuvalı
+  TESLİM yeri (C'nin altı, iki YÜKLEYİCİ burada).
 - Kontrol istasyonu K (B'nin ortası, KONTROL robotu), iade rafı, C'de iki rampa, her depoda 2 şarj
   istasyonu ve park yerleri. Park ve şarj yerleri cep hücrelerdir: bekleyen robot yol kesmez.
 - Raf seviyeleri 0 / 1500 / 3000 / 4500 mm; ağır (> 25 kg) ve tehlikeli ürün en fazla 3000 mm'ye konur.
@@ -716,9 +718,9 @@ yeniden gönderilir (en çok 4 kez), sonra iş beklemeye döner ve başka robota
 IN_PROGRESS → DONE / FAILED; askıya alınan iş IN_PROGRESS → SUSPENDED → ASSIGNED. Robot yalnızca kendi işinin durumunu, TASK_ASSIGN'daki **epoch**'la
 yazar; iş başka robota devredilince epoch artar ve eski sahibin geç kalan yazması reddedilir.
 
-**Envanter** (`dispatch/envanter.c`): 32 ürün yuvası, 6 çeşit (Elektronik, Gıda, Kimyasal-tehlikeli,
+**Envanter** (`dispatch/envanter.c`): 100 ürün yuvası (15.12.2026'ya kadar 32), 6 çeşit (Elektronik, Gıda, Kimyasal-tehlikeli,
 Makine parçası-ağır, Tekstil, Yedek parça); açılışta 16 ürün (2'si bozuk), her rafta en fazla bir
-ürün, K tablasında en fazla 4, kapıda en fazla 4. Ürünün gerçek bozukluğu arayüze gitmez; bozukluk ya
+ürün, K tablasında en fazla 4, her giriş kapısında en fazla 30 (eskiden tek kapı, 4). Ürünün gerçek bozukluğu arayüze gitmez; bozukluk ya
 gezen robotun taraması (DETECT / COUNT yetenekli robot geçtiği hücrenin yanındaki rafları tarar, bozuk
 görürse INVENTORY bildirir) ya da kontrol istasyonu ile öğrenilir. Bilinen bozuk ürün için Dispatcher
 IADE işi açar. **Tutarlılık:** gelen = aktif + sevk (ArdaKargo + diğer) + iade; raf / K / rampa /
@@ -850,7 +852,7 @@ Dokümandaki "Kilitlenme türleri ve önlemler" ve "Çalışma zamanı kilit sı
 ### PC simülatörü (F4)
 
 `modbus_sim` aynı Dispatcher, envanter ve robot kodunu çalıştırır; otobüs mesajları 5002'ye aynalanır.
-Yeni argüman **`--hiz N`** (1–100): her 50 ms'de N robot adımı. Robotlar, Dispatcher ve sipariş
+Yeni argüman **`--hiz N`** (1–100): her robot adımında (2 ms) N adım. Robotlar, Dispatcher ve sipariş
 süreleri N kat hızlanır; uptime, telemetri periyodu ve Modbus hız sınırı gerçek zamanda kalır.
 Kartta ~1 saat süren 50 sipariş böylece birkaç dakikada denenir (CI'da da).
 
@@ -929,7 +931,7 @@ C başlıklarıyla karşılaştırır.
 | `test_dispatcher.c` | 8 | Dispatcher tek başına, yapay robot ve işlerle: robot seçimi (9 satırlık tablo), yaşlanma kademeleri (11 satır), atama sırası (7 satır), preemption akışı (istek → SUSPENDED → yeni robot, epoch, fencing), kurban şartları (11 satır), isteğin geri alınması (4 durum), HAZMAT bekleme ölçümü |
 | `test_fleet_gen.c` (yeniden) | 8 | F4 filo kuralları, hareketliler üç depoya dağılır |
 | `test_rezervasyon.c` | 7 | iki katman, parça ayırma, bırakma, engellenen sayacı, kilit sırası |
-| `test_envanter.c` | 10 | başlangıç envanteri, SKU tablosu, teslim akışı, 50 km kargo eşiği, taramada bulunan bozuk ürün, bozuk ürün teslim edilemez, K ve rampa kapasitesi, giriş ve yerleştirme |
+| `test_envanter.c` | 11 | başlangıç envanteri, SKU tablosu, teslim akışı, 50 km kargo eşiği, taramada bulunan bozuk ürün, bozuk ürün teslim edilemez, K ve rampa kapasitesi, giriş ve yerleştirme, üç kapı × 30 (15.12.2026) |
 | `test_siparis_agaci.c` | 7 | karar ağacının bütün dalları |
 | `test_kilit.c` | 6 | sıra ihlali, zaman aşımı, semaforlar; 15 dk siparişli dünyada kilit sızıntısı yok |
 | `test_senaryo.c` | 3 | **F4 kabulü:** 4 tohumda 50/50 teslim; otomatik giriş kapalıyken STOK_YOK; boş tarayıcı beklemede kalmaz. İş bekleme dağılımını (> 60 / 120 / 300 s), HAZMAT işlerini ve askıya alma sayaçlarını yazar |
@@ -1102,12 +1104,12 @@ SafetyQueue ──────┴► Safety (12, queue set) ─► motion_enable
   yalnızca güvenli posta kutusundan, kimliği doğrulanmış `ESTOP` (7F) işlem 0 olarak gelir; HR 20–22
   düz yoldan yazılamaz. Coil 0'a 0 yazmak hâlâ exception 03.
 - **Modlar:** `MODE_SET` Modbus → ModbusSrv → SafetyQueue → Safety → SysEvents (9 mod biti) + otobüste
-  MODE_SET. Robotlar her 50 ms'de `eff_caps = caps & caps_override & mode_mask[depo modu]` hesaplar;
+  MODE_SET. Robotlar her adımda `eff_caps = caps & caps_override & mode_mask[depo modu]` hesaplar;
   Dispatcher atamada aynı maskeyi kullanır. Mod matrisi ICD'de; `test_modlar.c` dokümandaki tabloyu
   satır satır, `test_davranis.c` ve `test_dispatcher.c` davranışı denetler:
   - **YANGIN:** taşıyıcı ürünü bulunduğu hücreye bırakır (ürün durumu YERDE), işi MOD sonucuyla keser ve
-    çıkışa gider. Çıkış olarak GİRİŞ kapısı kullanılır (haritada ayrı çıkış yok). Kapı tek hücre olduğu
-    için **sadeleştirme:** 10 s tıkalı kalan robot olduğu yerde bekler. YANGIN kalkınca yerdeki ürün
+    çıkışa gider. Çıkış olarak robota en yakın GİRİŞ kapısı kullanılır (haritada ayrı çıkış yok). Her
+    kapı tek hücre olduğu için **sadeleştirme:** 10 s tıkalı kalan robot olduğu yerde bekler. YANGIN kalkınca yerdeki ürün
     YERLEŞTİR işiyle rafa döner.
   - **SIZINTI:** HAZMAT olmayanlar MOVE'u kaybeder. Parça ortasındaki robot a_max ile yavaşlayıp durur
     (anlık durma yok), işini güvenli noktada bırakır; Dispatcher işi uygun robota yeniden atar.
@@ -1731,6 +1733,109 @@ Debug derlemesi, CRYP etkin (öz test geçti, rev V 0x2003, 480 MHz).
 | HNG-SEC-02 `oynat` (reset sonrası) | **5/5**: SESSION_ID değişti, exception 03, ETİKET +1, `SEC_TAG_FAIL` |
 | Deney 12 `kurcala` (simülatör) | 601 çerçevenin 120'si kurcalandı; 120'sinin de etiketi tutmadı, kalan 481'ininki tuttu; GUI hiçbir kurcalanmış konumu göstermedi |
 | GUI | Güvenlik sekmesinde öz test "geçti (rev 0x2003)", arka uç "donanım (CRYP)", ölçüm tablosu kartla aynı |
+
+## Hız ve akıcılık (F8 öncesi, 15.12.2026)
+
+Gözlem: robotlar ağır ve kararsız görünüyordu, harita robotları ~10 cm'lik sıçramalarla
+gösteriyordu; CPU yükü ise %2,5'ti. Ölçüm (PC'de, tam dünya, 50 sipariş, 3 tohum) kararların
+yavaş olmadığını gösterdi: karar mikrosaniyeler sürer, işin atanmasından robotun harekete
+geçmesine ortalama 0,2–0,3 s geçer. Robotun süresi hareket modelinde gidiyordu: robot her
+parçanın (en çok 3 hücrelik düz yol) sonunda tam durup 0 hızdan yeniden hızlanıyordu.
+
+### Yapılanlar
+
+| Değişiklik | Önce | Sonra | Dokümandan sapma |
+|---|---|---|---|
+| Robot adımı (`KIN_ADIM_MS`) | 50 ms (20 Hz), adımda 10 cm | **2 ms (500 Hz)**, 2 m/s'de adımda 4 mm | Evet: doküman 50 ms der |
+| Telemetri (`TELEM_PERIOD_MS`) | 100 ms (10 Hz), aralık 50–1000 | **2 ms (500 Hz)**, aralık 2–1000; 16 robotta 446 B × 500 ≈ 223 kB/s | Evet: HNG-F-02 10 Hz der |
+| Düz yolda gidiş | her parça sonunda tam duruş | **duraksız:** robot fren yolu bitmeden önündeki hücreyi ayırır, parçayı uzatır, hız kesmez | Hayır: "girmeden önce ayır" kuralı korunur |
+| GUI haritası | 10 Hz, her karede bütün harita | **~60 Hz** (ekran), duvar / hücre katmanı bitmapte, UDP alım tamponu 1 MB | — |
+
+Değişmeyenler (doküman ve kullanıcı kararı): tiplerin v_max'ı, a_max 1000 mm/s² (hızlanma ve
+frenleme; ayrı fren ivmesi eklenmedi), 2 s'de yeniden planlama, Dispatcher 50 ms turu,
+heartbeat 100 ms, watchdog zaman aşımları.
+
+**Duraksız düz gidiş ve güvenlik** (`davranis.c` `parca_uzat`, `kinematik.c` `kin_parca_uzat`,
+`kin_uzatma_esigi_um`): parça sürerken kalan yol, robotun o anki hızından (+2 adım) a_max ile
+durabileceği yola inince yoldaki sonraki hücre aynı doğrultudaysa ayrılmaya çalışılır. Alınırsa
+parçanın sonu o hücrenin merkezine taşınır (katedilen yol ve hız korunur); alınamazsa robot
+ayrılmış son hücrenin merkezinde a_max ile durur. Böylece robot **her an elindeki hücrelerde
+durabilir**, ayrılmamış hücreye hiç girmez; önündeki hücre doluysa (başka robot) ya da MOVE kaldırılırsa
+(F5: mod, CAPS_OVERRIDE, E-STOP dışında a_max ile) fren yolu içinde durur. Simülasyonda insan yok;
+gerçek sistemde bir insanın girdiği alan da ancak bu yollardan biriyle (hücreyi kapatma, mod) robota
+bildirilirse bu güvence geçerli olur. 2,5 m/s'de fren yolu ~3,1 m: robot önünden en çok ~2 hücre tutar.
+Rampa hücresine yuva (DockSem) alınmadan uzatılmaz. Dönüşlerde robot hâlâ tam durur (köşe hızı yok).
+
+Kartta 2 ms'ye bağlı olanlar: robot görevleri 1 ms tick'te yarısı tek, yarısı çift tick'te uyanır;
+heartbeat 50 adımda, POS log kaydı 500 adımda bir (`pos_sayac` uint8_t'den uint16_t'ye); yığın ölçümü
+saniyede bir. PC'deki dünya (`dunya_host.c`) robotları her 2 ms'de, Dispatcher'ı kartta olduğu gibi
+50 ms'de bir çalıştırır.
+
+### Sonuçlar
+
+PC, tam dünya (`davranis` + Dispatcher + rezervasyon), 50 sipariş, sipariş arası 2 s, en çok 12 aktif:
+
+| Tohum | 50 ms, parça sonunda duruş | 2 ms + duraksız düz gidiş |
+|---|---|---|
+| 7 | 49,0 dk, yolda 4154 duruş | **46,0 dk**, 3316 duruş (1946 uzatma) |
+| 73 (16 robot) | 46,5 dk, 4751 duruş | **45,3 dk**, 3905 duruş (2097 uzatma) |
+| 12345 (15 robot) | 81,2 dk, 5161 duruş | **70,1 dk**, 3769 duruş (2567 uzatma) |
+
+Robot zamanının dağılımı (sonra): tam hızda seyir %21–30, hızlanma / yavaşlama %21–31,
+rezervasyon beklemesi %12–30, boşta ama bekleyen iş başka bir tip istiyor %16–24, boşta ve
+yapabileceği iş bekliyor ~%0, işlem (al / bırak / denetim) < %1.
+
+Kart (15.12.2026, Debug, tohum 73, 16 robot, 10–11 aktif iş):
+
+| Ölçüm | Önce | Sonra |
+|---|---|---|
+| CPU yükü (IN 8, 150 s) | %2,5 | **ort %14,8, en çok %15,3** (F8 sınırı %60) |
+| Telemetri (`telemetri_test.py`, 28/28) | 10 Hz | **499,98 Hz**, aralık 1,4–2,6 ms, sapma 0,1 ms, SEQ kaybı 0, GMAC hepsinde tuttu |
+| Robot adımı (`g_robot_sayac`) | 20 / s | **500 / s**, 16 robotta periyot kaçırma (`gecikme`) **0** |
+| Robot yığını en az boş | — | 242 / 384 kelime (%63; F8 sınırı %25) |
+| En az boş ağ tamponu (IN 13) | — | 15 |
+
+PC'de: host 25/25, NUnit 117 + 7 atlanan (500 Hz UDP testi 5 kez üst üste kayıpsız), simülatöre karşı
+`modbus_test.py` 111/111, `telemetri_test.py` 32/32 (497,5 Hz), `siparis_test.py --hiz 20` 11/11
+(50/50 teslim), IAR Debug / Release 0 hata / 0 uyarı.
+
+**Kalanlar (F8'de bakılacak):** dönüşlerde tam duruş; rezervasyon beklemesi; işlerin birikmesi
+(iş oluşmasından atanmaya ortalama 10–22 s, en kötü 5–14 dk) büyük ölçüde filo bileşiminden:
+boşta robotlar var ama bekleyen işi yapabilecek tipte değiller. SystemView ile görev zamanlaması ve
+WCET / RTA 2 ms periyoda göre yapılacak.
+
+## Üç giriş kapısı, kapı başına 30 ürün (15.12.2026)
+
+Kullanıcı isteği: "3 tane giriş kapısı olsun, giriş kapılarında sınır 30 olsun". Kararlar: üç kapı da
+A'nın sol duvarında; sınır **kapı başına** 30.
+
+| Konu | Önce | Şimdi |
+|---|---|---|
+| GİRİŞ kapısı | 1: (−1, 5) | **3:** G1 (−1, 2), G2 (−1, 5), G3 (−1, 8); `harita_giris(i)`, `harita_giris_indeksi(d)` |
+| Kapıda bekleyebilen ürün | 4 (`ENV_GIRIS_KAPASITE`) | **kapı başına 30**, toplam 90 |
+| Yeni ürün hangi kapıya | tek kapı | **en boş kapıya** (eşitlikte G1); üçü de doluysa ürün gelmez (komut sonucu DOLU) |
+| Ürün yuvası (`ENV_URUN_AZAMI`) | 32 | **100** (Modbus IN 800–1199, 4 × 100 okuma) |
+| Otomatik girişte bir çeşitten kapılarda en fazla | 2 | 15 (90 yer / 6 çeşit) |
+| Kapı doluyor önceliği | tek kapı ≥ 3 ürün | her kapı ayrı: ≥ 29 ürünlü kapının YERLEŞTİR işleri sipariş işi kadar öncelikli |
+| Rafa yerleştirme | kapıya en yakın boş raf | ürünün **kendi kapısına** en yakın boş raf |
+| YANGIN tahliyesi | tek kapı | robota **en yakın** kapı |
+
+**Sınırın pratikteki anlamı.** 100 ürün yuvası, 100 raf ile aynıdır; açılıştaki 16 ürün de bu yuvalardan
+yer. Bu yüzden normal işleyişte kapılarda aynı anda en çok ~84 ürün olabilir ve en-boş-kapı kuralı
+onları dengeli dağıttığı için (28 / 28 / 28) 30 sınırı ancak raftaki ürünler sevk edilip yuvalar
+boşalınca dolabilir. Sınır yine de her eklemede denetlenir; `test_envanter.c` başlangıç ürünlerini
+iadeye gönderip üç kapıyı 30'ar doldurur, 91. ürünün reddedildiğini ve boşalan kapının yeniden ürün
+aldığını gösterir.
+
+**Bellek.** Ürün tablosunun üç kopyası (envanter, Dispatcher, ModbusSrv) 3 × 1,8 KB; DTCM'de boş yer
+~7,7 KB'tan ~3,6 KB'a indi. Modbus görüntüsü 544 B büyüdü. GUI 2 Hz'de ürün tablosunu 2 yerine 4
+istekte okur (toplam ~43–49 istek/s; kartın sınırı 100/s).
+
+**Sonuçlar.** Host 25/25 (yeni `test_uc_kapi_kapi_basina_otuz`), NUnit 117 + 7 atlanan, IAR Debug /
+Release 0 hata / 0 uyarı. Simülatör: `modbus_test.py` 111/111, `siparis_test.py --hiz 20` 11/11
+(50/50 teslim); E-STOP altında 110 ürün komutundan 84'ü kabul, kapılar 28 / 28 / 28, kalan 26 DOLU,
+envanter tutarlı. Kart: `modbus_test.py --hiz` 111/111; aynı deneme 80 komut + 3 otomatik ürün,
+kapılar 28 / 28 / 27, envanter tutarlı; CPU 60 s ortalama %17,1 (en çok %17,7).
 
 ## Bellek haritası ve MPU
 

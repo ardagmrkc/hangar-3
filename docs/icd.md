@@ -48,7 +48,7 @@ değer (03). Bozuk MBAP (protocol id ≠ 0, uzunluk 2..254 dışında) cevapsız
 | 0 | `ESTOP_ENGAGE` | 1 yazmak E-STOP'u kurar (şifresiz, HNG-S-02). **0 yazmak E-STOP'u kaldırmaz**: kuruluyken 0 → exception 03. **F7:** yalnızca posta kutusundan, kimliği doğrulanmış `ESTOP` (7F) işlem 0 ile ya da kart resetiyle kalkar |
 | 1 | `TELEMETRY_ENABLE` | UDP 5001 telemetri akışı (F3). Açılışta **1**: kart PC dinlemese de yayınlar (dokümandaki deney 5, ICMP port unreachable) |
 | 2 | `LOG_STREAM_ENABLE` | **F5.** UDP 5003 log akışı (LOG_RECORD). Açılışta **1**. 0 iken kayıtlar yine kara kutuya yazılır, yalnızca ağa çıkmaz |
-| 3 | `AUTO_RESTOCK` | **F4.** Açılışta **1**: bir ürün çeşidinin siparişe verilebilir stoğu bitince GİRİŞ kapısına o çeşitten 2 ürün gelir (en az 2 s arayla, kapıda bir çeşitten en fazla 2). 0 iken stoğu olmayan sipariş hemen `STOK_YOK` ile biter |
+| 3 | `AUTO_RESTOCK` | **F4.** Açılışta **1**: bir ürün çeşidinin siparişe verilebilir stoğu bitince en boş GİRİŞ kapısına o çeşitten 2 ürün gelir (en az 2 s arayla, üç kapıda bir çeşitten toplam en fazla 15). 0 iken stoğu olmayan sipariş hemen `STOK_YOK` ile biter |
 
 ## Discrete input'lar (FC02)
 
@@ -90,7 +90,7 @@ GUI üç istekte okur: 100–224 (125), 225–349 (125), 350–355 (6). Filoda o
 | +0 | id / tip | üst bayt id (0x10 + *k*), alt bayt tip |
 | +1 | depo / durum | üst bayt depo (A 0, B 1, C 2), alt bayt durum |
 | +2 | caps | yetenek bitleri |
-| +3 | eff_caps | etkin yetenekler = caps & caps_override & mode_mask[depo modu] (F5; robot 50 ms'de bir hesaplar) |
+| +3 | eff_caps | etkin yetenekler = caps & caps_override & mode_mask[depo modu] (F5; robot her adımda, 2 ms'de bir hesaplar) |
 | +4–5 | x | int32, mm (üst kelime önce) |
 | +6–7 | y | int32, mm (F4 haritası: bkz. "Dünya modeli") |
 | +8–9 | z | int32, mm |
@@ -150,7 +150,8 @@ aynı olduğunu `IcdUyumTestleri` denetler):
   10 × 10 hücre. Depolar arasında duvar; A|B duvarında 3 geçit (satır 1, 4, 8), B|C'de 2 (satır 2, 7).
 - **Düğüm** = (satır + 1) · 32 + (sütun + 1); sütun −1..30, satır −1..10 (dış halka dahil 384 düğüm).
   Hücre merkezi x = sütun · 2500 + 1250, y = satır · 2500 + 1250. 0xFFFF = düğüm yok.
-- Özel hücreler (sütun, satır): GİRİŞ kapısı (−1, 5), kontrol istasyonu K (15, 5), iade rafı (17, 2),
+- Özel hücreler (sütun, satır): üç GİRİŞ kapısı G1 (−1, 2), G2 (−1, 5), G3 (−1, 8) — kapı başına en
+  fazla 30 bekleyen ürün, yeni ürün en boş kapıya (eşitlikte G1) gelir —, kontrol istasyonu K (15, 5), iade rafı (17, 2),
   rampalar (24, 0) ve (25, 0), TESLİM yuvaları (24, −1) ve (25, −1). Her depoda 2 şarj istasyonu;
   park ve şarj yerleri tek komşulu ceplerdir.
 - Raf seviyeleri z = 0 / 1500 / 3000 / 4500 mm. Ağır (> 25 kg) ve tehlikeli ürün en fazla 3000 mm'ye konur.
@@ -226,9 +227,11 @@ kullanılmıyor), DENEME 3 (adımın işi 5 kez başarısız), DEVIR 4 (F6: işi
 **SKU (F4):** Elektronik 0 (5 kg), Gıda 1 (12 kg), Kimyasal 2 (15 kg, tehlikeli: HAZMAT taşır),
 Makine parçası 3 (40 kg, ağır: HEAVY taşır), Tekstil 4 (3 kg), Yedek parça 5 (20 kg).
 
-### Ürün tablosu 800–927 (F4)
+### Ürün tablosu 800–1199 (F4)
 
-32 yuva, yuva *i* = 800 + 4·*i*; iki istekte okunur (800–924, 925–927).
+100 yuva, yuva *i* = 800 + 4·*i*; dört istekte okunur (800–899, 900–999, 1000–1099, 1100–1199).
+Eskiden 32 yuvaydı (800–927); üç giriş kapısı × 30 ürün için 100'e çıkarıldı (15.12.2026). Blok iş
+tablosuna (1200) bitişiktir; 1199–1200'ü birlikte okuyan istek exception 02 alır.
 
 | Ofset | İçerik | Kodlama |
 |---|---|---|
@@ -344,7 +347,7 @@ F7 blokları (2000–2071 yanıt, 2080–2095 sayaçlar, 2096–2127 kripto öl�
 
 | Adres | Ad | Geçerli değer | Açılış değeri |
 |---|---|---|---|
-| 0 | `TELEM_PERIOD_MS` | 50–1000 | 100 |
+| 0 | `TELEM_PERIOD_MS` | 2–1000 | 2 (500 Hz; doküman 10 Hz der, bkz. README "Hız ve akıcılık") |
 | 1 | `LOG_LEVEL` | ERROR 0, WARN 1, INFO 2, DEBUG 3 **(F2)** | 2 |
 | 2–3 | `RNG_SEED` | 32 bit; 0 = donanım RNG. **F7:** düz yoldan yazılamaz; `FILO_URET` (A1) | açılışta kullanılan tohum (donanım RNG'nin seçtiği) |
 | 10 | `ORDER_SKU` | 0–5 (F4). **F7:** düz yoldan yazılamaz; `ORDER_NEW` (10) | 0 |
@@ -363,7 +366,8 @@ F7 blokları (2000–2071 yanıt, 2080–2095 sayaçlar, 2096–2127 kripto öl�
   (yeni üst + eski alt kelime) ara bir tohumla filoyu bir kez fazladan üretir.
 - GUI'nin "Ayarları karta yaz" düğmesi yalnızca 0–1'i yazar; tohum ayrı düğmeyle (2–3) yazılır.
 - **Sipariş komutu (F4):** 10–12 **FC16 ile tek istekte** yazılır: `[sku, km, 1]` sipariş verir,
-  `[sku, km, 2]` GİRİŞ kapısına o çeşitten bir ürün getirir (km yok sayılır). ModbusSrv komutu
+  `[sku, km, 2]` en boş GİRİŞ kapısına o çeşitten bir ürün getirir (km yok sayılır; üç kapı da
+  30'ar ürünle doluysa ya da 100 ürün yuvası doluysa sonuç DOLU). ModbusSrv komutu
   CmdQueue'ya (16 × 64 B) koyar; Dispatcher en geç 50 ms sonra işler. Sonuç özet bloğunda:
   `KOMUT_SAYACI` (614) artar, `son sonuç` (616) TAMAM / DOLU / GECERSIZ olur, kabul edilen
   siparişin id'si `son sipariş`te (615). Kuyruk doluysa komut atılır ve `CMD_QUEUE_DROPS` (618)
@@ -381,7 +385,7 @@ F7 blokları (2000–2071 yanıt, 2080–2095 sayaçlar, 2096–2127 kripto öl�
 | 3 | `MODE_SET` | depo (A 0, B 1, C 2) | mod (NORMAL 0, YANGIN 1, SIZINTI 2, BAKIM 3) | Safety → SysEvents mod bitleri |
 | 4 | `CAPS_OVERRIDE` | robot *k* (0..15) | maske | Safety; `caps_valid` bozuksa RED + `CAPS_NACK` logu |
 | 5 | `FAULT_INJECT` | tür (1..11, aşağıda) | — | yalnızca IAR Debug (`HNG_FAULT_INJECT=1`); Release'te ve simülatörde exception 03 |
-| 6 | `ROBOT_ARIZA` | robot *k* (0..15) | arıza kodu (YOK 0 = onar, MOTOR 1, BATARYA 2, COMM 3, TAKILI 4); **F6:** \| 0x40 = kalıcı (kendini toparlayamaz, servis gerekir; 0x40 tek başına geçersiz) | **F6**; robot görevi bir sonraki 50 ms adımında uygular. IAR Debug'da ve simülatörde açık (1611 = 1), Release'te exception 03; filoda olmayan robot: RED |
+| 6 | `ROBOT_ARIZA` | robot *k* (0..15) | arıza kodu (YOK 0 = onar, MOTOR 1, BATARYA 2, COMM 3, TAKILI 4); **F6:** \| 0x40 = kalıcı (kendini toparlayamaz, servis gerekir; 0x40 tek başına geçersiz) | **F6**; robot görevi bir sonraki adımında (2 ms) uygular. IAR Debug'da ve simülatörde açık (1611 = 1), Release'te exception 03; filoda olmayan robot: RED |
 
 - **F7:** sistem komutu da posta kutusundan gider: 1 / 5 / 6 → `SISTEM` (A0), 2 → `ESTOP` (7F)
   işlem 0, 3 → `MODE_SET` (40), 4 → `CAPS_OVERRIDE` (41). Sonuç yine güvenlik bloğundadır
@@ -512,7 +516,7 @@ denemeden önce boşaltılır. Donanım öz testi geçmediyse CRYP süreleri 0'd
 | Port | Yön | İçerik |
 |---|---|---|
 | 5000 | PC → kart | UDP echo (yalnızca Debug derlemesi) |
-| 5001 | kart → 192.168.10.1 | **TELEMETRY**: `TELEM_PERIOD_MS`'te bir (açılışta 100 ms → 10 Hz), `TELEMETRY_ENABLE` açıkken |
+| 5001 | kart → 192.168.10.1 | **TELEMETRY**: `TELEM_PERIOD_MS`'te bir (açılışta 2 ms → 500 Hz: robotun her adımı; doküman 10 Hz der), `TELEMETRY_ENABLE` açıkken |
 | 5002 | kart → 192.168.10.255 (yayın) | **otobüs aynası**: robotlar ve çekirdek arasındaki her otobüs mesajı |
 | 5003 | kart → 192.168.10.1 | **LOG_RECORD** (F5): 40 kayıtta bir ya da en geç 1 s'de, `LOG_STREAM_ENABLE` açıkken |
 
@@ -572,7 +576,7 @@ x 42000, y −4000, z 1500, vx −1500, vy 0, vz 500, %87, arıza yok, iş 0x123
 | TASK_DONE | 22 | robot → 01 | 7 bayt: iş, epoch, sonuç, ürün | iş bitince ya da başarısız olunca |
 | INVENTORY | 60 | robot → 01 | 5 bayt: ürün, olay, düğüm | tarayan robot bozuk ürün görünce (olay 1) |
 | ORDER_STATUS | 11 | 01 → 00 | 11 bayt: sipariş, durum, adım, neden, kargo, ürün, iş, sku | siparişin durumu / adımı değişince |
-| MODE_SET | 40 | 01 → FA / FB / FC | 2 bayt: depo, yeni mod | **F5**, Safety modu değiştirince (robotu 50 ms adımını beklemeden uyandırır) |
+| MODE_SET | 40 | 01 → FA / FB / FC | 2 bayt: depo, yeni mod | **F5**, Safety modu değiştirince (robotu 2 ms'lik adımını beklemeden uyandırır) |
 | CAPS_OVERRIDE | 41 | 01 → robot | 2 bayt: maske (u16) | **F5**, geçerli CAPS_OVERRIDE'da |
 | ACK (NACK) | 80 | 01 → 00 | 6 bayt: istek tipi (41), kabul (0 = NACK), robot, neden (1: yetenek bağımlılığı), maske (u16) | **F5**, reddedilen CAPS_OVERRIDE'da |
 | FAULT_REPORT | 51 | robot → 01 | 10 bayt: kod u8, batarya % u8, iş u16, epoch u16, ürün u16, düğüm u16 | **F6**, MOTOR / BATARYA arızasında (kalıcı TAKILI'da toparlama bitince), servis gelene kadar 1 s'de bir tekrar; onarımda kod 0 |
@@ -624,21 +628,21 @@ saniyede 160 kez uyandırıp 8'lik inbox'ları doldurmasın diye teslim DST'ye g
 (`firmware/App/net/bus_router.h`).
 
 **E-STOP yolu:** `ESTOP_ENGAGE` yazılınca `SysEvents` olay grubundaki ESTOP biti kurulur ve FF
-hedefli E-STOP mesajı otobüse konur. Robot mesajı alınca hemen, almasa bile bir sonraki 50 ms
-adımında biti görüp durur (STOPPED, hız 0); E-STOP kalkana kadar yerinden kıpırdamaz, ama
+hedefli E-STOP mesajı otobüse konur. Robot mesajı alınca hemen, almasa bile bir sonraki adımında
+(en geç 2 ms) biti görüp durur (STOPPED, hız 0); E-STOP kalkana kadar yerinden kıpırdamaz, ama
 heartbeat'i sürer.
 
 ## Depo modları ve yetenek kısıtlaması (F5)
 
 `eff_caps = caps & caps_override & mode_mask[depot_mode[robot.depo]]` (`firmware/App/safety/modlar.h`).
 Mod değişikliği yolu: Modbus `MODE_SET` → ModbusSrv → SafetyQueue → Safety → `SysEvents` mod bitleri
-(depo *d* için mod *m*: bit 1 + 3*d* + (*m* − 1); bit 0 ESTOP) → her robot ve Dispatcher bir sonraki
-50 ms adımında görür. Mod `DEPOT_MODE` (5–7) ve `MODE_CHANGE` log olayında görünür.
+(depo *d* için mod *m*: bit 1 + 3*d* + (*m* − 1); bit 0 ESTOP) → her robot bir sonraki adımında (2 ms),
+Dispatcher bir sonraki 50 ms'lik turunda görür. Mod `DEPOT_MODE` (5–7) ve `MODE_CHANGE` log olayında görünür.
 
 | Mod | mode_mask | Robotlar | Dispatcher |
 |---|---|---|---|
 | NORMAL 0 | 0xFFFF | — | — |
-| YANGIN 1 | MOVE \| SCAN \| DETECT | o depodaki taşıyıcılar ürünü bulundukları hücreye bırakır (ürün durumu YERDE 6), işi MOD sonucuyla keser ve çıkışa (GİRİŞ kapısı) gider; diğerleri işini bırakıp çıkışa gider. Çıkış tek hücre: 10 s tıkalı kalan robot olduğu yerde bekler | o depoya taşıma işi atanmaz; yerdeki ürün YANGIN kalkınca rafa yerleştirilir |
+| YANGIN 1 | MOVE \| SCAN \| DETECT | o depodaki taşıyıcılar ürünü bulundukları hücreye bırakır (ürün durumu YERDE 6), işi MOD sonucuyla keser ve çıkışa (kendisine en yakın GİRİŞ kapısı) gider; diğerleri işini bırakıp çıkışa gider. Her kapı tek hücre: 10 s tıkalı kalan robot olduğu yerde bekler | o depoya taşıma işi atanmaz; yerdeki ürün YANGIN kalkınca rafa yerleştirilir |
 | SIZINTI 2 | HAZMAT yetenekli robotta 0xFFFF, diğerlerinde 0 | HAZMAT olmayanlar MOVE'u kaybeder: parça ortasındaysa a_max ile yavaşlayıp durur, işini MOD sonucuyla bırakır | HAZMAT olmayan robota iş atanmaz |
 | BAKIM 3 | 0 | depodaki robotlar durur, işlerini bırakır; başka depoya geçemez | o depoya iş atanmaz |
 | E-STOP | (global) | `motion_enable = 0`: hız 0, STOPPED | atama durur |
@@ -815,13 +819,13 @@ loglanır ama reset olmaz.
 | 5 Hz | FC04 0–21 (1) + robot blokları (3) | 20 |
 | 1 Hz | FC03 0–3, FC01 0–3, FC02 0–3, FC04 400–431, FC04 440–471 (F5), FC04 500–559, FC04 2080–2095 (F7) | 7 |
 | oturum başına (F7) | FC04 2096–2127 (açılışta bir kez dolar; `SESSION_ID` değişince yeniden) | — |
-| 2 Hz (F4) | FC04 600–647, 650–761, ürünler 800–924 + 925–927, iş tablosu 1200–1324 (+ en çok 3), 1600–1631 (F6) | 12–16 |
+| 2 Hz (F4) | FC04 600–647, 650–761, ürünler 800–899 + 900–999 + 1000–1099 + 1100–1199, iş tablosu 1200–1324 (+ en çok 3), 1600–1631 (F6) | 16–22 |
 | yazmadan sonra | coil: sistem bloğu + coil + DI (3); ayar: FC03 0–3 (1); **F7 posta kutusu:** FC04 2080–2081 (sayaç), FC16 1000–…, FC04 2000–2071 (doğrulanmış yanıt); sipariş: ardından 600–647 (1); sistem komutu: önce ve sonra 440–471 (sonuç gelene kadar 20 ms arayla en çok 10), sonra sistem bloğu | — |
 
-Toplam ~37–42 istek/s; kartın 100 istek/s sınırının yarısından az. GUI ile bir test betiği aynı
+Toplam ~43–49 istek/s; kartın 100 istek/s sınırının yarısından az. GUI ile bir test betiği aynı
 anda çalışırsa ikisinin toplamı sınırı aşabilir ve exception 06 görülür (beklenen davranış;
 `tools/siparis_test.py` ~12 istek/s okur, GUI ile birlikte çalışabilir).
 
-Harita (F3) Modbus'a yük bindirmez: konumlar UDP 5001'den (10 Hz) gelir; Modbus'tan yalnızca robot
+Harita (F3) Modbus'a yük bindirmez: konumlar UDP 5001'den (500 Hz) gelir; Modbus'tan yalnızca robot
 tipleri (drone simgesi için) kullanılır. UDP 5001'i aynı anda tek program dinleyebilir: GUI açıkken
 `tools/telemetri_test.py` çalışmaz (ve tersi).

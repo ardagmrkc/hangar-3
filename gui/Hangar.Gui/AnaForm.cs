@@ -45,6 +45,7 @@ internal sealed partial class AnaForm : Form
     private const string AlanYeniden = "Yeniden bağlanma / oturum değişimi";
     private const string AlanHata = "Son hata";
     private const int HaritaPeriyotMs = 100;
+    private const int CizimPeriyotMs = 15;      // ~60 Hz (Windows zamanlayicisi 15,6 ms)
     private const double TelemetriUyariMs = 3000;
 
     private readonly Font buyukYazi = new("Segoe UI", 18F, FontStyle.Bold);
@@ -116,12 +117,14 @@ internal sealed partial class AnaForm : Form
         Margin = new Padding(8, 2, 8, 8),
     };
     private readonly System.Windows.Forms.Timer haritaZamanlayici = new() { Interval = HaritaPeriyotMs };
+    private readonly System.Windows.Forms.Timer cizimZamanlayici = new() { Interval = CizimPeriyotMs };
     private UdpDinleyici? udp;
     private long udpBaslangic;
 
     private ModbusWorker? worker;
     private int nesil;
     private Anlik? son;
+    private ushort arizaliMaske;    // F6: son anliktaki Dispatcher devir blogundan (harita icin)
     private bool ayarlarGeldi;
     private int bilinenOturumDegisimi;
     private string? islemMesaji;
@@ -177,6 +180,7 @@ internal sealed partial class AnaForm : Form
             HaritayiGoster();
             LoguGoster();
         };
+        cizimZamanlayici.Tick += (_, _) => HaritayiCiz();
         ipKutusu.TextChanged += (_, _) => KaynagiUygula();
         telemetriKutusu.Click += CoilKutusu_Click;
         logAkisiKutusu.Click += CoilKutusu_Click;
@@ -186,7 +190,8 @@ internal sealed partial class AnaForm : Form
             "Coil'den kaldırılamaz; ESTOP_RELEASE sistem komutuyla (geçici, F7'de güvenli komutla) kalkar.");
         ipucu.SetToolTip(tohumKutusu, "Filo üretim tohumu, 8 haneli onaltılık. 0 = donanım RNG.\n" +
             "Örnek: 00000049 (73) 16 robot, 00003039 (12345) 12 robot üretir.");
-        ipucu.SetToolTip(telemKutusu, "Telemetri periyodu, ms (50-1000).");
+        ipucu.SetToolTip(telemKutusu, $"Telemetri periyodu, ms ({Icd.TelemPeriyotAsgari}-{Icd.TelemPeriyotAzami}). " +
+            $"Varsayılan {Icd.TelemPeriyotVarsayilan} ms: 500 Hz, robotların her 2 ms'lik adımı.");
         ipucu.SetToolTip(ipKutusu, "Kartın adresi. Telemetri (UDP 5001-5002) yalnızca bu adresten kabul edilir.\n" +
             "Bu bilgisayarda çalışan modbus_sim'i izlemek için 127.0.0.1 yazın.");
 
@@ -205,11 +210,13 @@ internal sealed partial class AnaForm : Form
         udpBaslangic = Environment.TickCount64;
         KaynagiUygula();
         haritaZamanlayici.Start();
+        cizimZamanlayici.Start();
     }
 
     protected override async void OnFormClosing(FormClosingEventArgs e)
     {
         haritaZamanlayici.Stop();
+        cizimZamanlayici.Stop();
         if (worker is not null)
         {
             // Once baglantiyi duzgun kapat (FIN), sonra pencereyi kapat.
@@ -227,6 +234,7 @@ internal sealed partial class AnaForm : Form
         {
             ipucu.Dispose();
             haritaZamanlayici.Dispose();
+            cizimZamanlayici.Dispose();
             udp?.Dispose();
             F5Kapat();
             buyukYazi.Dispose();
@@ -325,7 +333,7 @@ internal sealed partial class AnaForm : Form
         logKutusu.SelectedIndex = (int)LogSeviyesi.Info;
 
         TableLayoutPanel ayarTablosu = new() { AutoSize = true, ColumnCount = 2, Margin = new Padding(8) };
-        ayarTablosu.Controls.Add(Etiket("TELEM_PERIOD_MS (50-1000):"), 0, 0);
+        ayarTablosu.Controls.Add(Etiket($"TELEM_PERIOD_MS ({Icd.TelemPeriyotAsgari}-{Icd.TelemPeriyotAzami}):"), 0, 0);
         ayarTablosu.Controls.Add(telemKutusu, 1, 0);
         ayarTablosu.Controls.Add(Etiket("LOG_LEVEL:"), 0, 1);
         ayarTablosu.Controls.Add(logKutusu, 1, 1);
@@ -556,6 +564,7 @@ internal sealed partial class AnaForm : Form
     private void Goster(Anlik? a)
     {
         son = a;
+        arizaliMaske = TaniCozucu.Devir(a?.DevirBlogu)?.ArizaliMaske ?? 0;
         udp?.OturumAyarla(a?.TelemetriOturumu);
         BaglantiDurumu durum = a?.Durum ?? BaglantiDurumu.Kesik;
         (string metin, Color renk) = durum switch
@@ -662,6 +671,20 @@ internal sealed partial class AnaForm : Form
         // E-STOP dugmesi hicbir durumda gizlenmez / pasif olmaz.
     }
 
+    /// <summary>
+    /// Harita ekran hizinda (~60 Hz) en son telemetriyle cizilir: telemetri
+    /// 500 Hz geldigi icin robot her karede gercek konumundadir (ara deger
+    /// tahmini gerekmez). Harita sekmesi gorunmuyorsa cizilmez.
+    /// </summary>
+    private void HaritayiCiz()
+    {
+        if ((udp is null) || !harita.Visible)
+        {
+            return;
+        }
+        harita.Guncelle(udp.TelemetriRobotlari(), robotlar, son?.Urunler ?? [], arizaliMaske);
+    }
+
     private void HaritayiGoster()
     {
         if (udp is null)
@@ -669,7 +692,6 @@ internal sealed partial class AnaForm : Form
             return;
         }
         UdpAnlik u = udp.Anlik();
-        harita.Guncelle(u.Robotlar, robotlar, son?.Urunler ?? [], TaniCozucu.Devir(son?.DevirBlogu)?.ArizaliMaske ?? 0);
 
         string yas = double.IsPositiveInfinity(u.SonTelemetriYasiMs)
             ? "hiç gelmedi"

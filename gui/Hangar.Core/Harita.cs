@@ -21,8 +21,8 @@ public enum HucreTuru : byte
 /// Hangar.Tests/IcdUyumTestleri denetler). Uc bitisik 25 m x 25 m depo
 /// (A sol, B orta, C sag), hucre 2500 mm, depo basina 10 x 10 hucre; dis
 /// halka dahil 32 x 12 = 384 dugum. Depolar arasinda duvar vardir; A|B
-/// duvarinda 3, B|C duvarinda 2 gecit (acik satir) bulunur. GIRIS kapisi
-/// A'nin sol duvarinda, iki TESLIM yuvasi C'nin altindadir.
+/// duvarinda 3, B|C duvarinda 2 gecit (acik satir) bulunur. Uc GIRIS kapisi
+/// A'nin sol duvarinda (satir 2, 5, 8), iki TESLIM yuvasi C'nin altindadir.
 /// Dugum = (satir + 1) * 32 + (sutun + 1); y yukari dogru artar.
 /// </summary>
 public static class Harita
@@ -36,7 +36,8 @@ public static class Harita
     public const int GSatir = 12;
     public const int DugumSayisi = GSutun * GSatir;
     public const ushort Yok = 0xFFFF;
-    public const int GirisSatiri = 5;
+    /// <summary>Uc GIRIS kapisinin satirlari (G1, G2, G3); harita.c giris_satiri.</summary>
+    public static readonly int[] GirisSatirlari = [2, 5, 8];
     public const int TeslimSutunu0 = 24;
     public const int TeslimSutunu1 = 25;
 
@@ -80,7 +81,7 @@ public static class Harita
         {
             return Karakter(Metin[Satir - 1 - satir][sutun]);
         }
-        if ((sutun == -1) && (satir == GirisSatiri))
+        if ((sutun == -1) && GirisSatirlari.Contains(satir))
         {
             return HucreTuru.Giris;
         }

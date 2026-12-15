@@ -11,6 +11,11 @@
 
 #include <string.h>
 
+#define DUNYA_HB_ADIM   (BUS_HB_PERIYOT_MS / KIN_ADIM_MS)   /* 100 ms */
+#define DUNYA_DSP_ADIM  (DSP_PERIYOT_MS / KIN_ADIM_MS)      /* 50 ms  */
+_Static_assert((DUNYA_HB_ADIM > 0U) && (DUNYA_HB_ADIM <= 255U), "hb_sayac uint8_t");
+_Static_assert((DUNYA_DSP_ADIM > 0U) && (DUNYA_DSP_ADIM <= 255U), "dsp_sayac uint8_t");
+
 static dunya_t *etkin_dunya;
 static uint32_t uyari_sayisi;
 static uint8_t son_uyarilan;
@@ -146,7 +151,7 @@ void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna)
     uint16_t hb[HNG_AZAMI_ROBOT];
 
     w->simdi_ms += KIN_ADIM_MS;
-    w->hb_sayac++;
+    w->hb_sayac = (uint8_t)((w->hb_sayac + 1U) % DUNYA_HB_ADIM);
     (void)memset(hb, 0, sizeof(hb));
     uint8_t tipler[HNG_AZAMI_ROBOT];
 
@@ -157,7 +162,7 @@ void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna)
         if (davranis_sessiz(&w->davranis[k]) == 0U)
         {
             w->gorunen[k] = w->robotlar[k];     /* kartta filo_robot_yaz */
-            if ((w->hb_sayac & 1U) == 0U)
+            if (w->hb_sayac == 0U)
             {
                 /* 100 ms heartbeat: Dispatcher yasi, dinleyen servis
                  * robotlari mesaji (kartta BusRouter; aynaya burada
@@ -182,8 +187,13 @@ void dunya_adim(dunya_t *w, uint32_t izin, dunya_ayna_t ayna)
                            0xFFFFU : (w->simdi_ms - w->son_hb_ms[k]));
     }
     otobus(w, ayna);
-    dispatcher_depo_modlari(w->depo_modu);
-    dispatcher_hb_yaslari(hb);
-    dispatcher_adim(w->gorunen, w->adet, w->simdi_ms);
-    otobus(w, ayna);
+    w->dsp_sayac = (uint8_t)((w->dsp_sayac + 1U) % DUNYA_DSP_ADIM);
+    if (w->dsp_sayac == 0U)
+    {
+        /* Dispatcher kartta kendi gorevinde DSP_PERIYOT_MS'de bir calisir. */
+        dispatcher_depo_modlari(w->depo_modu);
+        dispatcher_hb_yaslari(hb);
+        dispatcher_adim(w->gorunen, w->adet, w->simdi_ms);
+        otobus(w, ayna);
+    }
 }

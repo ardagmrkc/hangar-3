@@ -67,7 +67,7 @@ static void test_dugum_hesabi(void)
     }
     TEST_ASSERT_EQUAL_INT32(0, harita_merkez((dugum_t)HRT_YOK).x_mm);
     TEST_ASSERT_EQUAL_INT32(1250, harita_merkez(H(0, 0)).x_mm);
-    TEST_ASSERT_EQUAL_INT32(-1250, harita_merkez(harita_giris()).x_mm);
+    TEST_ASSERT_EQUAL_INT32(-1250, harita_merkez(harita_giris(0U)).x_mm);
 }
 
 static void test_ozel_hucreler(void)
@@ -94,8 +94,9 @@ static void test_ozel_hucreler(void)
     TEST_ASSERT_EQUAL_UINT8(HRT_RAMPA_SAYISI, sayi[HRT_TESLIM]);
     TEST_ASSERT_EQUAL_UINT8(1U, sayi[HRT_KONTROL]);
     TEST_ASSERT_EQUAL_UINT8(1U, sayi[HRT_IADE]);
-    TEST_ASSERT_EQUAL_UINT8(1U, sayi[HRT_GIRIS]);
-    TEST_ASSERT_EQUAL_UINT32(HRT_DUGUM_SAYISI - (HRT_SUTUN * HRT_SATIR) - 3U, sayi[HRT_DIS]);
+    TEST_ASSERT_EQUAL_UINT8(HRT_GIRIS_SAYISI, sayi[HRT_GIRIS]);
+    TEST_ASSERT_EQUAL_UINT32(HRT_DUGUM_SAYISI - (HRT_SUTUN * HRT_SATIR) - HRT_GIRIS_SAYISI - HRT_RAMPA_SAYISI,
+                             sayi[HRT_DIS]);
 
     /* Raf listesi ve indeks birbirinin tersi. */
     for (i = 0U; i < harita_raf_sayisi(); i++)
@@ -118,7 +119,19 @@ static void test_ozel_hucreler(void)
     TEST_ASSERT_EQUAL_HEX16(HRT_YOK, harita_sarj(0U, HRT_SARJ_DEPO_BASINA));
 
     /* Kapilar ve istasyonlar (README "F4: dunya modeli"). */
-    TEST_ASSERT_EQUAL_HEX16(H(-1, 5), harita_giris());
+    TEST_ASSERT_EQUAL_HEX16(H(-1, 2), harita_giris(0U));
+    TEST_ASSERT_EQUAL_HEX16(H(-1, 5), harita_giris(1U));
+    TEST_ASSERT_EQUAL_HEX16(H(-1, 8), harita_giris(2U));
+    TEST_ASSERT_EQUAL_HEX16(HRT_YOK, harita_giris(HRT_GIRIS_SAYISI));
+    for (i = 0U; i < HRT_GIRIS_SAYISI; i++)
+    {
+        TEST_ASSERT_EQUAL_UINT8(HRT_GIRIS, harita_tur(harita_giris(i)));
+        TEST_ASSERT_EQUAL_UINT8(i, harita_giris_indeksi(harita_giris(i)));
+        /* kapi A'nin sol duvarinda, iceri tek gecis */
+        TEST_ASSERT_TRUE(harita_gecis_var(harita_giris(i), H(0, harita_satir(harita_giris(i)))));
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xFFU, harita_giris_indeksi(H(-1, 4)));
+    TEST_ASSERT_EQUAL_HEX8(0xFFU, harita_giris_indeksi((dugum_t)HRT_YOK));
     TEST_ASSERT_EQUAL_HEX16(H(24, 0), harita_rampa(0U));
     TEST_ASSERT_EQUAL_HEX16(H(25, 0), harita_rampa(1U));
     TEST_ASSERT_EQUAL_HEX16(H(24, -1), harita_teslim(0U));
@@ -139,7 +152,8 @@ static void test_depo_ve_uzaklik(void)
     TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_B, harita_depo(H(19, 9)));
     TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_C, harita_depo(H(20, 0)));
     TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_C, harita_depo(H(29, 9)));
-    TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_A, harita_depo(harita_giris()));
+    TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_A, harita_depo(harita_giris(0U)));
+    TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_A, harita_depo(harita_giris(2U)));
     TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_C, harita_depo(harita_teslim(1U)));
     TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_SAYISI, harita_depo(H(-1, 0)));
     TEST_ASSERT_EQUAL_UINT8(HNG_DEPO_SAYISI, harita_depo((dugum_t)HRT_YOK));
@@ -246,8 +260,8 @@ static void test_yer_grafi_bagli(void)
     uint32_t d;
 
     (void)memset(goruldu, 0, sizeof(goruldu));
-    kuyruk[son++] = harita_giris();
-    goruldu[harita_giris()] = 1U;
+    kuyruk[son++] = harita_giris(1U);
+    goruldu[harita_giris(1U)] = 1U;
     while (bas < son)
     {
         dugum_t komsu[4];

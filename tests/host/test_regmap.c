@@ -66,7 +66,7 @@ void tearDown(void) {}
 
 static void test_varsayilan_ayarlar(void)
 {
-    TEST_ASSERT_EQUAL_UINT16(100U, a.telem_periyot_ms);
+    TEST_ASSERT_EQUAL_UINT16(2U, a.telem_periyot_ms);      /* 500 Hz */
     TEST_ASSERT_EQUAL_UINT16(HNG_LOG_INFO, a.log_seviyesi);
     TEST_ASSERT_EQUAL_UINT32(0U, a.rng_tohumu);
     TEST_ASSERT_EQUAL_UINT8(0U, a.estop_istendi);
@@ -209,11 +209,11 @@ static void test_holding_deger_sinirlari(void)
 {
     uint16_t d[1];
 
-    d[0] = 49U;
+    d[0] = 1U;
     TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_TELEM_PERIOD_MS, 1U, d));
     d[0] = 1001U;
     TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_TELEM_PERIOD_MS, 1U, d));
-    d[0] = 50U;
+    d[0] = 2U;
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_TELEM_PERIOD_MS, 1U, d));
     d[0] = 1000U;
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_TELEM_PERIOD_MS, 1U, d));
@@ -466,8 +466,9 @@ static void test_f4_bloklari(void)
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 648U, 1U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 640U, 20U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 762U, 1U, r));
-    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 928U, 1U, r));
-    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1199U, 2U, r));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_input_oku(&g, 1199U, 1U, r));       /* son urun (99) */
+    TEST_ASSERT_EQUAL_UINT16(0U, r[0]);
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1199U, 2U, r));  /* urun|is siniri */
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_input_oku(&g, 1585U, 1U, r));
 
     /* kopya yoksa (NULL) blok sifirlanir */

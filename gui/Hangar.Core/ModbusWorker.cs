@@ -93,8 +93,8 @@ public sealed record FiloUretKomutu(uint Tohum) : ModbusKomut
 ///  - 5 Hz: sistem blogu (1 istek) + robot bloklari (3 istek)
 ///  - 1 Hz: holding 0-3, coil'ler, discrete input'lar, ariza kaydi, zamanlama
 ///    tablosu, guvenlik blogu (6 istek)
-///  - 2 Hz (F4): Dispatcher ozeti, siparisler, urunler (2), is tablosu
-///    (1-4 istek), F6 ariza devri blogu; toplam ~37-42 istek/s (kartin
+///  - 2 Hz (F4): Dispatcher ozeti, siparisler, urunler (4), is tablosu
+///    (1-4 istek), F6 ariza devri blogu; toplam ~43-49 istek/s (kartin
 ///    siniri 100/s)
 ///  - yazma komutlari Channel uzerinden gelir, okumalardan once islenir;
 ///    ardindan yalnizca etkiledigi register'lar okunur (coil: 3, ayar: 1,

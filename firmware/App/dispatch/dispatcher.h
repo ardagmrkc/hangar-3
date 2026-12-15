@@ -74,7 +74,8 @@
 #define DSP_DEVRIYE_BATARYA     30U
 #define DSP_GIRIS_PARTI         2U      /* otomatik giriste gelen urun */
 #define DSP_GIRIS_ARALIK_MS     2000U   /* ayni cesit icin otomatik giris araligi */
-#define DSP_GIRIS_SKU_AZAMI     2U      /* kapida bir cesitten en fazla (kapi 4 yer) */
+#define DSP_GIRIS_SKU_AZAMI     15U     /* kapilarda bir cesitten en fazla: */
+                                        /* 3 kapi x 30 yer / 6 cesit        */
 #define DSP_DEVRIYE_AZAMI       2U      /* ayni anda suren devriye (COUNT) isi */
 #define DSP_BOZUK_GIRIS_ORAN    10U     /* gelen urunlerin ~1/10'u bozuk */
 #define DSP_KM_AZAMI            2000U

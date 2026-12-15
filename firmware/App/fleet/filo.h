@@ -36,7 +36,7 @@
 /* Durak katilimcilari: robot gorevleri 0..15, Dispatcher 16. */
 #define FILO_DURAK_DISPATCHER   HNG_AZAMI_ROBOT
 #define FILO_KATILIMCI_SAYISI   (HNG_AZAMI_ROBOT + 1U)
-#define FILO_DURAK_BEKLEME_MS   250U    /* en yavas katilimci ~50 ms'de durur */
+#define FILO_DURAK_BEKLEME_MS   250U    /* en yavas katilimci (Dispatcher) ~50 ms'de durur */
 
 /* Zamanlayicidan once, main'den. tohum 0 ise donanim RNG'den tohum alinir
  * (RNG once ag_init ile acilmis olmali). */

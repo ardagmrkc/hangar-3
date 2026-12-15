@@ -69,7 +69,7 @@ public partial class HaritaTestleri
     {
         Assert.That(Dizi("gecit_ab"), Is.EqualTo(Harita.GecitAB));
         Assert.That(Dizi("gecit_bc"), Is.EqualTo(Harita.GecitBC));
-        Assert.That(Tanim("GIRIS_SATIRI"), Is.EqualTo(Harita.GirisSatiri));
+        Assert.That(Dizi("giris_satiri"), Is.EqualTo(Harita.GirisSatirlari));
         Assert.That(Tanim("TESLIM_SUTUNU_0"), Is.EqualTo(Harita.TeslimSutunu0));
         Assert.That(Tanim("TESLIM_SUTUNU_1"), Is.EqualTo(Harita.TeslimSutunu1));
     }
@@ -104,7 +104,7 @@ public partial class HaritaTestleri
                 Assert.That((Harita.SutunNo(d), Harita.SatirNo(d)), Is.EqualTo((sutun, satir)));
             }
         }
-        Assert.That(Harita.Merkez(Harita.Dugum(-1, Harita.GirisSatiri)), Is.EqualTo((-1250, 13750)));
+        Assert.That(Harita.Merkez(Harita.Dugum(-1, Harita.GirisSatirlari[1])), Is.EqualTo((-1250, 13750)));
         Assert.That(Harita.Merkez(Harita.Dugum(24, -1)), Is.EqualTo((61250, -1250)));
     }
 
@@ -134,7 +134,8 @@ public partial class HaritaTestleri
         Assert.That(Say(HucreTuru.Kontrol), Is.EqualTo(1));
         Assert.That(Say(HucreTuru.Iade), Is.EqualTo(1));
         Assert.That(Say(HucreTuru.Rampa), Is.EqualTo(2));
-        Assert.That(Say(HucreTuru.Giris), Is.EqualTo(1));
+        Assert.That(Say(HucreTuru.Giris), Is.EqualTo(Harita.GirisSatirlari.Length));
+        Assert.That(Harita.GirisSatirlari.All(sa => Harita.Tur(0, sa) == HucreTuru.Koridor), Is.True);
         Assert.That(Say(HucreTuru.Teslim), Is.EqualTo(2));
         Assert.That(Say(HucreTuru.Sarj), Is.EqualTo(2 * Icd.DepoSayisi));
 
