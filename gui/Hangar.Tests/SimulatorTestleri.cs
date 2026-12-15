@@ -354,6 +354,9 @@ public class SimulatorTestleri
         Assert.That(a.Durum, Is.EqualTo(BaglantiDurumu.Bagli));
         Assert.That(a.Sistem!.FwSurumu, Is.EqualTo(Icd.FwSurumu));
         Assert.That(a.SonGecikmeMs, Is.GreaterThan(0));
+        // F7: simulatorde CRYP yok, oz test denenmedi, olcum yok (IN 2096-2127)
+        KriptoOlcumu o = TaniCozucu.KriptoOlcumu(a.KriptoOlcumu)!;
+        Assert.That((o.Durum, o.OzTest, o.OlcumVar), Is.EqualTo((CrypDurumu.Yok, KriptoOlcumu.OzTestYok, false)));
 
         // GUI'nin "Ayarlari yaz" dugmesi gibi yalnizca 0-1 (tohum 2-3'e dokunulmaz)
         ushort[] eski = [.. a.Ayarlar!];

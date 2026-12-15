@@ -252,6 +252,39 @@ public class TaniTestleri
     }
 
     [Test]
+    public void F7_kripto_olcum_blogu_cozulur()
+    {
+        Assert.That(Icd.KoSure + (4 * 2 * KriptoOlcumu.IsSayisi), Is.EqualTo(Icd.InKriptoOlcumBoyu));
+
+        ushort[] r = new ushort[Icd.InKriptoOlcumBoyu];
+        r[Icd.KoCrypDurum] = (ushort)CrypDurumu.Etkin;
+        r[Icd.KoRevizyon] = 0x2003;
+        r[Icd.KoTekrar] = 16;
+        r[Icd.KoMhz] = 480;
+        // is 2 (telemetri GMAC), arka uc 1 (CRYP): soguk 0x00011234, sicak 7319
+        int b = Icd.KoSure + (4 * ((2 * 2) + 1));
+        r[b] = 0x0001;
+        r[b + 1] = 0x1234;
+        r[b + 3] = 7319;
+
+        KriptoOlcumu o = TaniCozucu.KriptoOlcumu(r)!;
+        Assert.That((o.Durum, o.OzTest, o.Revizyon, o.Tekrar, o.Mhz),
+                    Is.EqualTo((CrypDurumu.Etkin, (ushort)0, (ushort)0x2003, (ushort)16, (ushort)480)));
+        Assert.That(o.OlcumVar, Is.True);
+        Assert.That(o.Sure(2, KriptoArkaUcu.Donanim), Is.EqualTo(new KriptoSuresi(0x00011234u, 7319u)));
+        Assert.That(o.Sure(2, KriptoArkaUcu.Yazilim), Is.EqualTo(new KriptoSuresi(0u, 0u)));
+        Assert.That(o.Mikrosaniye(480), Is.EqualTo(1.0));
+        Assert.That(TaniCozucu.KriptoOlcumu(null), Is.Null);
+        Assert.That(TaniCozucu.KriptoOlcumu(new ushort[31]), Is.Null);
+
+        // Simulator: CRYP yok, oz test denenmedi, olcum yok
+        ushort[] sim = new ushort[Icd.InKriptoOlcumBoyu];
+        sim[Icd.KoOzTest] = KriptoOlcumu.OzTestYok;
+        KriptoOlcumu s = TaniCozucu.KriptoOlcumu(sim)!;
+        Assert.That((s.Durum, s.OlcumVar), Is.EqualTo((CrypDurumu.Yok, false)));
+    }
+
+    [Test]
     public void IAR_Debug_ELF_inde_build_hash_build_info_h_ile_ayni()
     {
         string kok = DepoKoku.Bul();

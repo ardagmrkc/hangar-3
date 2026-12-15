@@ -64,6 +64,7 @@ public class WorkerTestleri
         Assert.That(Say("FC04 500 60"), Is.EqualTo(2));
         Assert.That(Say("FC04 440 32"), Is.EqualTo(2));
         Assert.That(Say("FC04 2080 16"), Is.EqualTo(2));       // F7 guvenlik sayaclari
+        Assert.That(Say("FC04 2096 32"), Is.EqualTo(1));       // kripto olcumu: oturum basina bir kez
         // 4 F4 turu (150, 650, 1150, 1650): ozet, F6 devir blogu, siparisler, urunler (2), isler
         Assert.That(Say("FC04 600 48"), Is.EqualTo(4));
         Assert.That(Say("FC04 1600 32"), Is.EqualTo(4));
@@ -72,7 +73,7 @@ public class WorkerTestleri
         Assert.That(Say("FC04 864 64"), Is.EqualTo(4));
         Assert.That(Say("FC04 1200 125"), Is.EqualTo(4));
         // Saniyede ~37 istek: kartin 100/s sinirinin cok altinda
-        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 14 + 24));
+        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 14 + 1 + 24));
         Assert.That(Son.IstekSayisi, Is.EqualTo(sahte.Istekler.Count));
     }
 

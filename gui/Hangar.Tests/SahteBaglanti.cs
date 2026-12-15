@@ -13,7 +13,7 @@ internal sealed class SahteBaglanti : IModbusBaglanti
     public static OnPaylasimliAnahtar Anahtar { get; } =
         new([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], "test", false);
 
-    public ushort[] Input { get; } = new ushort[2100];
+    public ushort[] Input { get; } = new ushort[Icd.InKriptoOlcum + Icd.InKriptoOlcumBoyu];
     public ushort[] Holding { get; } = [100, 2, 0, 0];
     public bool[] Coil { get; } = new bool[Icd.CoilSayisi];
     public bool[] Di { get; } = new bool[Icd.DiSayisi];

@@ -150,6 +150,18 @@ public static class Icd
     public const int GsTlmSayac = 11;     // u32
     public const int GsArkaUc = 13;       // 0 yazilim, 1 CRYP
 
+    // F7 kripto arka ucu ve acilis olcumu IN 2096-2127 (kripto.h KO_*): CRYP oz
+    // testi ve iki arka ucun is basina dongu sureleri. Acilista bir kez
+    // dolar; worker oturum basina bir kez okur.
+    public const int InKriptoOlcum = 2096;
+    public const int InKriptoOlcumBoyu = 32;
+    public const int KoCrypDurum = 0;     // CrypDurumu
+    public const int KoOzTest = 1;        // 0 gecti, k: k. denetim kaldi, 0xFFFF denenmedi
+    public const int KoRevizyon = 2;      // DBGMCU REV_ID
+    public const int KoTekrar = 3;        // 0: olcum yok
+    public const int KoMhz = 4;
+    public const int KoSure = 8;          // 8 + 4 * (2 * is + arka uc): soguk_max u32, sicak_min u32
+
     // F4 Dispatcher ozeti 600-647
     public const int InDspTaban = 600;
     public const int InDspBoyu = 48;

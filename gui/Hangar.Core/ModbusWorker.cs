@@ -36,7 +36,8 @@ public sealed record Anlik(
     string? SonHata,
     long SonrakiDenemeMs,
     IReadOnlyList<ushort>? PostaSayaclari = null,
-    TelemetriOturumu? TelemetriOturumu = null);
+    TelemetriOturumu? TelemetriOturumu = null,
+    IReadOnlyList<ushort>? KriptoOlcumu = null);
 
 /// <summary>Arayuzden karta yazma istekleri.</summary>
 public abstract record ModbusKomut
@@ -152,6 +153,8 @@ public sealed class ModbusWorker : IAsyncDisposable
     private IsKaydi[] isler = [];
     private ushort[]? devir;
     private ushort[]? postaSayaclari;
+    private ushort[]? kriptoOlcumu;
+    private ulong? kriptoOlcumOturumu;
     private (ulong Kimlik, byte[] Anahtar)? tlmAnahtari;
     private ulong? oturum;
     private long istekSayisi;
@@ -546,6 +549,10 @@ public sealed class ModbusWorker : IAsyncDisposable
     /// F7 guvenlik sayaclari (IN 2080-2095): posta kutusu ve telemetri GMAC
     /// sayaci. F7 oncesi kart exception 02 verir; o zaman sessizce atlanir
     /// (her saniye hata gostermesin), posta komutu zaten anlamli hata verir.
+    /// Kripto olcum blogu (IN 2096-2127) acilista bir kez dolar: oturum
+    /// (SESSION_ID) basina bir kez okunur; okunamazsa o oturumda yeniden
+    /// denenmez. Kart bir okumanin tek blokta kalmasini ister, iki blok ayri
+    /// okunur.
     /// </summary>
     private void PostaSayaclariniOku()
     {
@@ -558,6 +565,20 @@ public sealed class ModbusWorker : IAsyncDisposable
         {
             istisnaSayisi++;
             postaSayaclari = null;
+        }
+        if ((oturum is ulong kimlik) && (kriptoOlcumOturumu != kimlik))
+        {
+            kriptoOlcumOturumu = kimlik;
+            istekSayisi++;
+            try
+            {
+                kriptoOlcumu = baglanti.InputOku(Icd.InKriptoOlcum, Icd.InKriptoOlcumBoyu);
+            }
+            catch (ModbusIstisnasi)
+            {
+                istisnaSayisi++;
+                kriptoOlcumu = null;
+            }
         }
     }
 
@@ -677,6 +698,7 @@ public sealed class ModbusWorker : IAsyncDisposable
             SonHata: sonHata,
             SonrakiDenemeMs: durum == BaglantiDurumu.Bekliyor ? Math.Max(0, sonrakiDeneme - simdikiZaman) : 0,
             PostaSayaclari: postaSayaclari,
-            TelemetriOturumu: TelemetriOturumuUret()));
+            TelemetriOturumu: TelemetriOturumuUret(),
+            KriptoOlcumu: kriptoOlcumu));
     }
 }

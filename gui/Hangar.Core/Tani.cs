@@ -159,6 +159,41 @@ public sealed record PostaOzeti(
     uint TelemetriSayaci,
     KriptoArkaUcu ArkaUc);
 
+/// <summary>CRYP biriminin durumu (input 2096, kripto.h kripto_cryp_durum_t).</summary>
+public enum CrypDurumu : ushort
+{
+    Yok = 0,        // birim yok (simulator)
+    Etkin = 1,      // oz test gecti, GCM donanimda
+    TestKaldi = 2,  // oz test kaldi: yazilimda kalindi
+    Kapali = 3,     // oz test gecti, derlemede kapali (HNG_KRIPTO_CRYP 0)
+}
+
+/// <summary>Bir isin acilis olcumu (dongu): onbellek bosaltilarak en kotu, sicakken en iyi.</summary>
+public readonly record struct KriptoSuresi(uint SogukMax, uint SicakMin);
+
+/// <summary>
+/// F7 kripto arka ucu ve acilis olcumu (input 2096-2127, kripto.c
+/// kripto_olcum_kodla). Isler: 0 posta cozme 118 B, 1 posta sifreleme 3 B,
+/// 2 telemetri GMAC 446 B.
+/// </summary>
+public sealed record KriptoOlcumu(
+    CrypDurumu Durum,
+    ushort OzTest,
+    ushort Revizyon,
+    ushort Tekrar,
+    ushort Mhz,
+    IReadOnlyList<KriptoSuresi> Sureler)
+{
+    public const int IsSayisi = 3;
+    public const ushort OzTestYok = 0xFFFF;
+
+    public bool OlcumVar => (Tekrar > 0) && (Mhz > 0);
+
+    public KriptoSuresi Sure(int isNo, KriptoArkaUcu arkaUc) => Sureler[(2 * isNo) + (int)arkaUc];
+
+    public double Mikrosaniye(uint dongu) => Mhz == 0 ? 0 : (double)dongu / Mhz;
+}
+
 /// <summary>F6 ariza devri blogu (input 1600-1631).</summary>
 public sealed record DevirOzeti(
     ushort RobotAriza,
@@ -274,6 +309,27 @@ public static class TaniCozucu
             SonTip: (MesajTipi)r[Icd.GsSonTip],
             TelemetriSayaci: U(Icd.GsTlmSayac),
             ArkaUc: (KriptoArkaUcu)r[Icd.GsArkaUc]);
+    }
+
+    public static KriptoOlcumu? KriptoOlcumu(IReadOnlyList<ushort>? r)
+    {
+        if ((r is null) || (r.Count < Icd.InKriptoOlcumBoyu))
+        {
+            return null;
+        }
+        KriptoSuresi[] sureler = new KriptoSuresi[2 * Hangar.Core.KriptoOlcumu.IsSayisi];
+        for (int i = 0; i < sureler.Length; i++)
+        {
+            int b = Icd.KoSure + (4 * i);
+            sureler[i] = new KriptoSuresi(Cozucu.U32(r[b], r[b + 1]), Cozucu.U32(r[b + 2], r[b + 3]));
+        }
+        return new KriptoOlcumu(
+            Durum: (CrypDurumu)r[Icd.KoCrypDurum],
+            OzTest: r[Icd.KoOzTest],
+            Revizyon: r[Icd.KoRevizyon],
+            Tekrar: r[Icd.KoTekrar],
+            Mhz: r[Icd.KoMhz],
+            Sureler: sureler);
     }
 
     public static DevirOzeti? Devir(IReadOnlyList<ushort>? r)
