@@ -34,7 +34,9 @@ public sealed record Anlik(
     int OturumDegisimSayisi,
     double SonGecikmeMs,
     string? SonHata,
-    long SonrakiDenemeMs);
+    long SonrakiDenemeMs,
+    IReadOnlyList<ushort>? PostaSayaclari = null,
+    TelemetriOturumu? TelemetriOturumu = null);
 
 /// <summary>Arayuzden karta yazma istekleri.</summary>
 public abstract record ModbusKomut
@@ -45,27 +47,43 @@ public abstract record ModbusKomut
 
 public sealed record CoilYazKomutu(int Adres, bool Deger) : ModbusKomut;
 
+/// <summary>Duz holding yazmasi; F7'den beri yalnizca HR 0-1 (TELEM, LOG).</summary>
 public sealed record HoldingYazKomutu(int Adres, IReadOnlyList<ushort> Degerler) : ModbusKomut;
 
 /// <summary>
-/// F4 siparis / urun getirme: SKU, km ve COMMAND tek FC16 ile (HR 10-12)
-/// yazilir. Kart komutu Dispatcher kuyruguna koyar; sonucu ozet blogundaki
-/// KOMUT_SAYACI / SON_SONUC gosterir.
+/// F4 siparis / urun getirme. F7: posta kutusundan ORDER_NEW (0x10: komut,
+/// sku, km16); kart dogrulayip HR 10-12'ye yazar, Dispatcher kuyruguna koyar.
+/// Sonucu ozet blogundaki KOMUT_SAYACI / SON_SONUC gosterir.
 /// </summary>
 public sealed record DispatcherKomutu(SiparisKomutu Tur, int Sku, int Km) : ModbusKomut
 {
-    public ushort[] Registerler() => [(ushort)Sku, (ushort)Km, (ushort)Tur];
+    public byte[] PostaMetni() => [(byte)MesajTipi.OrderNew, (byte)Tur, (byte)Sku, (byte)(Km >> 8), (byte)Km];
 }
 
 /// <summary>
-/// F5 sistem komutu: SYS_COMMAND, ARG1, ARG2 tek FC16 ile (HR 20-22). Kart
-/// komutu Safety gorevine verir; sonuc guvenlik blogunda (440-471) gorunur.
-/// Worker yazdiktan sonra KOMUT_SAYACI degisene kadar (en fazla ~200 ms)
+/// F5 sistem komutu. F7: posta kutusundan (ESTOP 0x7F, MODE_SET 0x40,
+/// CAPS 0x41, digerleri SISTEM 0xA0); kart dogrulayip HR 20-22'ye yazar ve
+/// Safety gorevine verir; sonuc guvenlik blogunda (440-471) gorunur.
+/// Worker gonderdikten sonra KOMUT_SAYACI degisene kadar (en fazla ~200 ms)
 /// blogu okur ve sonucu dondurur (RED: NACK, DOLU: SafetyQueue dolu).
 /// </summary>
 public sealed record SistemKomutu(SistemKomutTuru Tur, ushort Arg1 = 0, ushort Arg2 = 0) : ModbusKomut
 {
-    public ushort[] Registerler() => [(ushort)Tur, Arg1, Arg2];
+    public byte[] PostaMetni() => Tur switch
+    {
+        SistemKomutTuru.EstopKaldir => [(byte)MesajTipi.Estop, 0],
+        SistemKomutTuru.Mod => [(byte)MesajTipi.ModeSet, (byte)Arg1, (byte)Arg2],
+        SistemKomutTuru.Caps => [(byte)MesajTipi.CapsOverride, (byte)Arg1, (byte)(Arg2 >> 8), (byte)Arg2],
+        _ => [(byte)MesajTipi.Sistem, (byte)Tur, (byte)(Arg1 >> 8), (byte)Arg1, (byte)(Arg2 >> 8), (byte)Arg2],
+    };
+}
+
+/// <summary>F3 filo tohumu (RNG_SEED). F7: posta kutusundan FILO_URET (0xA1);
+/// yalnizca Debug derlemesi ve simulatorde izinli.</summary>
+public sealed record FiloUretKomutu(uint Tohum) : ModbusKomut
+{
+    public byte[] PostaMetni() =>
+        [(byte)MesajTipi.FiloUret, (byte)(Tohum >> 24), (byte)(Tohum >> 16), (byte)(Tohum >> 8), (byte)Tohum];
 }
 
 /// <summary>
@@ -85,6 +103,9 @@ public sealed record SistemKomutu(SistemKomutTuru Tur, ushort Arg1 = 0, ushort A
 ///    kaydirilir (istekler yigilmasin)
 ///  - baglanti koparsa ustel geri cekilmeyle (0,5-1-2-4-8 s) yeniden baglanir
 ///    ve SESSION_ID'yi yeniden okur; degistiyse kart yeniden baslamistir.
+///  - F7: komutlar AES-128-GCM ile muhurlenip posta kutusuna (HR 1000) yazilir;
+///    sayac karttaki SON_SAYAC'tan (IN 2080) devam eder, yanit (IN 2000)
+///    dogrulanir. Oturum anahtari SESSION_ID degisince yeniden turetilir.
 /// Arayuz guncellemesi IProgress ile (WinForms'ta Progress UI thread'ine tasir).
 /// </summary>
 public sealed class ModbusWorker : IAsyncDisposable
@@ -105,6 +126,8 @@ public sealed class ModbusWorker : IAsyncDisposable
     private readonly string ip;
     private readonly int port;
     private readonly IProgress<Anlik> ilerleme;
+    private readonly OnPaylasimliAnahtar anahtar;
+    private readonly PostaIstemcisi posta;
     private readonly Channel<(ModbusKomut Komut, TaskCompletionSource<string?> Sonuc)> kanal =
         Channel.CreateBounded<(ModbusKomut, TaskCompletionSource<string?>)>(
             new BoundedChannelOptions(KuyrukBoyu) { SingleReader = true });
@@ -128,6 +151,8 @@ public sealed class ModbusWorker : IAsyncDisposable
     private UrunKaydi[] urunler = [];
     private IsKaydi[] isler = [];
     private ushort[]? devir;
+    private ushort[]? postaSayaclari;
+    private (ulong Kimlik, byte[] Anahtar)? tlmAnahtari;
     private ulong? oturum;
     private long istekSayisi;
     private long istisnaSayisi;
@@ -143,15 +168,21 @@ public sealed class ModbusWorker : IAsyncDisposable
     private long sonrakiF4;
     private long simdikiZaman;
 
-    public ModbusWorker(IModbusBaglanti baglanti, string ip, int port, IProgress<Anlik> ilerleme)
+    public ModbusWorker(IModbusBaglanti baglanti, string ip, int port, IProgress<Anlik> ilerleme,
+                        OnPaylasimliAnahtar? anahtar = null)
     {
         this.baglanti = baglanti ?? throw new ArgumentNullException(nameof(baglanti));
         this.ip = ip ?? throw new ArgumentNullException(nameof(ip));
         this.port = port;
         this.ilerleme = ilerleme ?? throw new ArgumentNullException(nameof(ilerleme));
+        this.anahtar = anahtar ?? OnPaylasimliAnahtar.Yukle();
+        posta = new PostaIstemcisi(this.anahtar);
     }
 
     public string Hedef => $"{ip}:{port}";
+
+    /// <summary>Posta kutusunun PSK'si (kaynagi ve ornek anahtar mi).</summary>
+    public OnPaylasimliAnahtar Anahtar => anahtar;
 
     /// <summary>Arka plan gorevini baslatir (bir kez).</summary>
     public void Baslat()
@@ -333,18 +364,21 @@ public sealed class ModbusWorker : IAsyncDisposable
                         ayarlar = Istek(b => b.HoldingOku(0, Icd.HrSayisi)) ?? ayarlar;
                         break;
                     case DispatcherKomutu d:
-                        baglanti.HoldingYaz(Icd.HrOrderSku, d.Registerler());
-                        is_.Sonuc.TrySetResult(null);
+                        is_.Sonuc.TrySetResult(PostaGonder(d.PostaMetni()));
                         OzetOku();
                         break;
                     case SistemKomutu k:
                         {
                             ushort[]? once = GuvenlikOku();
-                            baglanti.HoldingYaz(Icd.HrSysKomut, k.Registerler());
-                            is_.Sonuc.TrySetResult(SistemSonucuBekle(once?[Icd.GvKomutSayaci]));
+                            string? hata = PostaGonder(k.PostaMetni());
+                            is_.Sonuc.TrySetResult(hata ?? SistemSonucuBekle(once?[Icd.GvKomutSayaci]));
                             SistemOku();
                             break;
                         }
+                    case FiloUretKomutu f:
+                        is_.Sonuc.TrySetResult(PostaGonder(f.PostaMetni()));
+                        ayarlar = Istek(b => b.HoldingOku(0, Icd.HrSayisi)) ?? ayarlar;
+                        break;
                     default:
                         throw new NotSupportedException(is_.Komut.GetType().Name);
                 }
@@ -365,6 +399,60 @@ public sealed class ModbusWorker : IAsyncDisposable
 
     /// <summary>Komut sirasinda baglanti koptu (yazma gitmis olabilir); sonuc metni bununla baslar.</summary>
     public const string GonderilemediOneki = "Gönderilemedi: ";
+
+    /// <summary>
+    /// F7: duz metni oturum anahtariyla muhurler, HR 1000'e tek FC16 ile yazar
+    /// ve IN 2000'deki yaniti dogrular. null: kart kabul etti; aksi halde hata
+    /// metni. Etiket tutmazsa SESSION_ID yeniden okunur; kart yeniden baslamissa
+    /// yeni anahtarla bir kez daha denenir.
+    /// </summary>
+    private string? PostaGonder(byte[] duz)
+    {
+        string? hata = null;
+        for (int deneme = 0; deneme < 2; deneme++)
+        {
+            ulong onceki = oturum ?? 0;
+            hata = PostaDene(duz, out bool oturumSorunu);
+            if (!oturumSorunu)
+            {
+                break;
+            }
+            SistemOku();
+            if ((oturum ?? 0) == onceki)
+            {
+                break;
+            }
+        }
+        return hata;
+    }
+
+    private string? PostaDene(byte[] duz, out bool oturumSorunu)
+    {
+        oturumSorunu = false;
+        if (oturum is null)
+        {
+            SistemOku();
+        }
+        istekSayisi += PostaIstemcisi.IstekSayisi;
+        try
+        {
+            PostaSonucu p = posta.Gonder(baglanti, oturum ?? 0, duz);
+            return (p == PostaSonucu.Tamam) ? null : $"Kart reddetti: {Posta.Ad(p)}";
+        }
+        catch (PostaHatasi e)
+        {
+            istisnaSayisi++;
+            oturumSorunu = e.Neden is PostaSonucu.Etiket or PostaSonucu.OturumYok;
+            sonHata = e.Message;
+            return sonHata;
+        }
+        catch (ModbusIstisnasi e)
+        {
+            istisnaSayisi++;
+            sonHata = (e.Kod == Icd.HataAdres) ? "Kart güvenli posta kutusunu tanımıyor (F7 öncesi yazılım?)" : e.Message;
+            return sonHata;
+        }
+    }
 
     private ushort[]? GuvenlikOku()
     {
@@ -451,6 +539,41 @@ public sealed class ModbusWorker : IAsyncDisposable
         arizaKaydi = Istek(b => b.InputOku(Icd.InFaultRecord, Icd.InFaultRecordBoyu)) ?? arizaKaydi;
         zamanlama = Istek(b => b.InputOku(Icd.InTimingTable, Icd.InTimingTableBoyu)) ?? zamanlama;
         GuvenlikOku();
+        PostaSayaclariniOku();
+    }
+
+    /// <summary>
+    /// F7 guvenlik sayaclari (IN 2080-2095): posta kutusu ve telemetri GMAC
+    /// sayaci. F7 oncesi kart exception 02 verir; o zaman sessizce atlanir
+    /// (her saniye hata gostermesin), posta komutu zaten anlamli hata verir.
+    /// </summary>
+    private void PostaSayaclariniOku()
+    {
+        istekSayisi++;
+        try
+        {
+            postaSayaclari = baglanti.InputOku(Icd.InSecureStat, Icd.InSecureStatBoyu);
+        }
+        catch (ModbusIstisnasi)
+        {
+            istisnaSayisi++;
+            postaSayaclari = null;
+        }
+    }
+
+    /// <summary>UdpDinleyici icin: oturum anahtari (SESSION_ID degisince yeniden) ve sayac.</summary>
+    private TelemetriOturumu? TelemetriOturumuUret()
+    {
+        if ((oturum is not ulong kimlik) || (postaSayaclari is null))
+        {
+            return null;
+        }
+        if (tlmAnahtari?.Kimlik != kimlik)
+        {
+            tlmAnahtari = (kimlik, Posta.Anahtar(anahtar.Psk, Posta.OturumBaytlari(kimlik)));
+        }
+        uint sayac = ((uint)postaSayaclari[Icd.GsTlmSayac] << 16) | postaSayaclari[Icd.GsTlmSayac + 1];
+        return new TelemetriOturumu(kimlik, tlmAnahtari.Value.Anahtar, sayac);
     }
 
     /// <summary>F4 bloklari. Bir parca gelmezse o tablonun eski hali kalir.</summary>
@@ -552,6 +675,8 @@ public sealed class ModbusWorker : IAsyncDisposable
             OturumDegisimSayisi: oturumDegisimi,
             SonGecikmeMs: sonGecikmeMs,
             SonHata: sonHata,
-            SonrakiDenemeMs: durum == BaglantiDurumu.Bekliyor ? Math.Max(0, sonrakiDeneme - simdikiZaman) : 0));
+            SonrakiDenemeMs: durum == BaglantiDurumu.Bekliyor ? Math.Max(0, sonrakiDeneme - simdikiZaman) : 0,
+            PostaSayaclari: postaSayaclari,
+            TelemetriOturumu: TelemetriOturumuUret()));
     }
 }

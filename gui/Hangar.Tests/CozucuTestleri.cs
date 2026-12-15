@@ -233,11 +233,12 @@ public class CozucuTestleri
     }
 
     [Test]
-    public void Dispatcher_komutu_SKU_km_COMMAND_sirasiyla()
+    public void Dispatcher_komutu_ORDER_NEW_komut_SKU_km16()
     {
         DispatcherKomutu k = new(SiparisKomutu.Siparis, 3, 120);
-        Assert.That(k.Registerler(), Is.EqualTo(new ushort[] { 3, 120, 1 }));
-        Assert.That(new DispatcherKomutu(SiparisKomutu.UrunGetir, 5, 10).Registerler(), Is.EqualTo(new ushort[] { 5, 10, 2 }));
+        Assert.That(k.PostaMetni(), Is.EqualTo(new byte[] { 0x10, 1, 3, 0, 120 }));
+        Assert.That(new DispatcherKomutu(SiparisKomutu.UrunGetir, 5, 2000).PostaMetni(),
+                    Is.EqualTo(new byte[] { 0x10, 2, 5, 0x07, 0xD0 }));
     }
 
     [Test]

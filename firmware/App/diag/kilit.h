@@ -4,7 +4,8 @@
  *
  * Kaynak: tasarim dokumani "Kilitlenme turleri ve onlemler" ve "Calisma
  * zamani kilit sirasi kontrolu":
- *  - Global kilit sirasi: JobTable (1) -> Reservation (2) -> Inventory (3).
+ *  - Global kilit sirasi: JobTable (1) -> Reservation (2) -> Inventory (3)
+ *    -> Crypto (4, F7: PSA cekirdegi ve CRYP birimi; yaprak kilit).
  *    Kucuk numarali kilit tutulmadan buyuk numarali alinabilir; tersi
  *    (buyuk numarali tutarken kucuk ya da esit numarali almak) yasaktir.
  *  - Kilit beklemesi en fazla 10 ms surer; zaman asimi bir hatadir, sayilir
@@ -32,10 +33,11 @@ typedef enum
 {
     KILIT_IS_TABLOSU  = 1,  /* JobTableMutex    */
     KILIT_REZERVASYON = 2,  /* ReservationMutex */
-    KILIT_ENVANTER    = 3   /* InventoryMutex   */
+    KILIT_ENVANTER    = 3,  /* InventoryMutex   */
+    KILIT_KRIPTO      = 4   /* CryptoMutex (F7) */
 } kilit_id_t;
 
-#define KILIT_SAYISI            4U      /* 1..3; 0 kullanilmaz */
+#define KILIT_SAYISI            5U      /* 1..4; 0 kullanilmaz */
 #define KILIT_BEKLEME_MS        10U
 
 typedef enum

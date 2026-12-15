@@ -21,7 +21,13 @@ public sealed record UdpAnlik(
     string? BeklenenKaynak,
     long YabanciPaket,
     string? SonYabanciKaynak,
-    double SonYabanciYasiMs);
+    double SonYabanciYasiMs,
+    bool GmacDenetimi = false,
+    bool GmacOturumu = false,
+    long GmacHatasi = 0,
+    long EtiketsizTelemetri = 0,
+    long OturumBekleyenTelemetri = 0,
+    double SonReddedilenYasiMs = double.PositiveInfinity);
 
 /// <summary>
 /// UDP 5001 (telemetri) ve 5002 (otobus aynasi) alicisi. Her port kendi
@@ -32,6 +38,10 @@ public sealed record UdpAnlik(
 /// KaynakSec ile bir adres secilirse yalnizca o adresten gelen paketler
 /// islenir; digerleri sayilip atilir. Boylece ayni PC'de calisan bir
 /// modbus_sim'in (127.0.0.1'e yollar) robotlari kartinkilere karismaz.
+/// F7: dogrulayici verilirse telemetri yalnizca GMAC etiketi tutarsa
+/// gosterilir; tutmayan (GmacHatasi), etiketsiz ve oturum anahtari gelmeden
+/// alinan cerceveler sayilip atilir (dokuman deney 12). Dogrulayicisiz
+/// kullanim yalnizca cerceve / port testleri icindir.
 /// </summary>
 public sealed class UdpDinleyici : IDisposable
 {
@@ -64,13 +74,28 @@ public sealed class UdpDinleyici : IDisposable
     private long yabanciPaket;
     private IPAddress? sonYabanci;
     private double sonYabanciZamani = double.NaN;
+    private readonly TelemetriDogrulayici? dogrulayici;
+    private long gmacHatasi;
+    private long etiketsiz;
+    private long oturumBekleyen;
+    private double sonReddedilen = double.NaN;
 
     public UdpDinleyici(int telemetriPortu = Icd.UdpTelemetriPortu, int busPortu = Icd.UdpBusPortu,
-                        IPAddress? adres = null)
+                        IPAddress? adres = null, TelemetriDogrulayici? dogrulayici = null)
     {
         this.telemetriPortu = telemetriPortu;
         this.busPortu = busPortu;
         this.adres = adres ?? IPAddress.Any;
+        this.dogrulayici = dogrulayici;
+    }
+
+    /// <summary>F7: ModbusWorker'in telemetri oturumu (anahtar ve sayac ipucu).</summary>
+    public void OturumAyarla(TelemetriOturumu? o)
+    {
+        lock (kilit)
+        {
+            dogrulayici?.OturumAyarla(o);
+        }
     }
 
     /// <summary>Soketleri acar ve dinlemeye baslar. Port tutuluysa hata Anlik().Hata'da gorunur.</summary>
@@ -118,6 +143,11 @@ public sealed class UdpDinleyici : IDisposable
             yabanciPaket = 0;
             sonYabanci = null;
             sonYabanciZamani = double.NaN;
+            dogrulayici?.Sifirla();
+            gmacHatasi = 0;
+            etiketsiz = 0;
+            oturumBekleyen = 0;
+            sonReddedilen = double.NaN;
         }
     }
 
@@ -157,7 +187,13 @@ public sealed class UdpDinleyici : IDisposable
                 BeklenenKaynak: kaynak?.ToString(),
                 YabanciPaket: yabanciPaket,
                 SonYabanciKaynak: sonYabanci?.ToString(),
-                SonYabanciYasiMs: double.IsNaN(sonYabanciZamani) ? double.PositiveInfinity : simdi - sonYabanciZamani);
+                SonYabanciYasiMs: double.IsNaN(sonYabanciZamani) ? double.PositiveInfinity : simdi - sonYabanciZamani,
+                GmacDenetimi: dogrulayici is not null,
+                GmacOturumu: dogrulayici?.OturumVar ?? false,
+                GmacHatasi: gmacHatasi,
+                EtiketsizTelemetri: etiketsiz,
+                OturumBekleyenTelemetri: oturumBekleyen,
+                SonReddedilenYasiMs: double.IsNaN(sonReddedilen) ? double.PositiveInfinity : simdi - sonReddedilen);
         }
     }
 
@@ -218,6 +254,24 @@ public sealed class UdpDinleyici : IDisposable
 
             if (telemetriPortundan && (c.Tip == MesajTipi.Telemetry))
             {
+                TelemetriDogrulama d = dogrulayici?.Dogrula(veri, c.Bayraklar, c.Sira) ?? TelemetriDogrulama.Tamam;
+                if (d != TelemetriDogrulama.Tamam)
+                {
+                    sonReddedilen = simdi;
+                    switch (d)
+                    {
+                        case TelemetriDogrulama.Etiket:
+                            gmacHatasi++;
+                            break;
+                        case TelemetriDogrulama.Etiketsiz:
+                            etiketsiz++;
+                            break;
+                        default:
+                            oturumBekleyen++;
+                            break;
+                    }
+                    return;
+                }
                 telemetriSayisi++;
                 if ((sonSira >= 0) && (c.Sira != ((sonSira + 1) & 0xFFFF)))
                 {
@@ -264,5 +318,6 @@ public sealed class UdpDinleyici : IDisposable
             // kapanirken gelen hatalar onemsiz
         }
         iptal.Dispose();
+        dogrulayici?.Dispose();
     }
 }

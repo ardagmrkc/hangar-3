@@ -57,7 +57,7 @@
 #define YIGIN_TMRSVC            384U
 #define YIGIN_MODBUS            1024U   /* dokuman: 1024 (Modbus TCP + GCM) */
 #define YIGIN_BUSROUTER         384U
-#define YIGIN_NETTX             768U
+#define YIGIN_NETTX             1024U   /* F7: telemetri GMAC (PSA AEAD baglami yiginda) */
 #define YIGIN_DISPATCHER        768U    /* dokuman: 768 */
 #define YIGIN_ROBOT             384U    /* her robot; 16 x 1,5 KB */
 #define YIGIN_UDP_ECHO          512U

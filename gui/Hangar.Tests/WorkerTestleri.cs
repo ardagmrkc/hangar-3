@@ -12,7 +12,7 @@ public class WorkerTestleri
     {
         sahte = new SahteBaglanti();
         toplayici = new Toplayici();
-        w = new ModbusWorker(sahte, "192.168.10.2", 502, toplayici);
+        w = new ModbusWorker(sahte, "192.168.10.2", 502, toplayici, SahteBaglanti.Anahtar);
     }
 
     [TearDown]
@@ -63,6 +63,7 @@ public class WorkerTestleri
         Assert.That(Say("FC04 400 32"), Is.EqualTo(2));
         Assert.That(Say("FC04 500 60"), Is.EqualTo(2));
         Assert.That(Say("FC04 440 32"), Is.EqualTo(2));
+        Assert.That(Say("FC04 2080 16"), Is.EqualTo(2));       // F7 guvenlik sayaclari
         // 4 F4 turu (150, 650, 1150, 1650): ozet, F6 devir blogu, siparisler, urunler (2), isler
         Assert.That(Say("FC04 600 48"), Is.EqualTo(4));
         Assert.That(Say("FC04 1600 32"), Is.EqualTo(4));
@@ -71,7 +72,7 @@ public class WorkerTestleri
         Assert.That(Say("FC04 864 64"), Is.EqualTo(4));
         Assert.That(Say("FC04 1200 125"), Is.EqualTo(4));
         // Saniyede ~37 istek: kartin 100/s sinirinin cok altinda
-        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 12 + 24));
+        Assert.That(sahte.Istekler, Has.Count.EqualTo(11 + 30 + 14 + 24));
         Assert.That(Son.IstekSayisi, Is.EqualTo(sahte.Istekler.Count));
     }
 
@@ -180,17 +181,37 @@ public class WorkerTestleri
     public async Task Ayarlar_FC16_ile_yazilir_ve_geri_okunur()
     {
         w.Tur(0);
-        Task<string?> sonuc = w.Calistir(new HoldingYazKomutu(Icd.HrTelemPeriodMs, [250, 3, 0xCAFE, 0xF00D]));
+        Task<string?> sonuc = w.Calistir(new HoldingYazKomutu(Icd.HrTelemPeriodMs, [250, 3]));
         w.Tur(10);
 
         Assert.That(await sonuc, Is.Null);
-        Assert.That(sahte.Istekler.TakeLast(2), Is.EqualTo(new[] { "FC16 0 4", "FC03 0 4" }));
-        Assert.That(sahte.Holding, Is.EqualTo(new ushort[] { 250, 3, 0xCAFE, 0xF00D }));
-        Assert.That(Son.Ayarlar, Is.EqualTo(new ushort[] { 250, 3, 0xCAFE, 0xF00D }));
+        Assert.That(sahte.Istekler.TakeLast(2), Is.EqualTo(new[] { "FC16 0 2", "FC03 0 4" }));
+        Assert.That(sahte.Holding, Is.EqualTo(new ushort[] { 250, 3, 0, 0 }));
+        Assert.That(Son.Ayarlar, Is.EqualTo(new ushort[] { 250, 3, 0, 0 }));
     }
 
     [Test]
-    public async Task Siparis_komutu_HR_10_12_tek_FC16_ve_ardindan_ozet_okunur()
+    public async Task F7_RNG_SEED_duz_yoldan_02_FILO_URET_posta_kutusundan()
+    {
+        w.Tur(0);
+        Task<string?> duz = w.Calistir(new HoldingYazKomutu(Icd.HrTelemPeriodMs, [250, 3, 0xCAFE, 0xF00D]));
+        w.Tur(10);
+        Task<string?> filo = w.Calistir(new FiloUretKomutu(0xCAFEF00D));
+        w.Tur(20);
+
+        Assert.That(await duz, Does.Contain("(02)"));
+        Assert.That(await filo, Is.Null);
+        Assert.That(sahte.Holding, Is.EqualTo(new ushort[] { 100, 2, 0xCAFE, 0xF00D }));
+        Assert.That(Son.Ayarlar, Is.EqualTo(new ushort[] { 100, 2, 0xCAFE, 0xF00D }));
+
+        sahte.FiloUretimiIzinli = false;
+        Task<string?> izin = w.Calistir(new FiloUretKomutu(1));
+        w.Tur(30);
+        Assert.That(await izin, Does.Contain("izin yok"));
+    }
+
+    [Test]
+    public async Task Siparis_komutu_posta_kutusundan_ve_ardindan_ozet_okunur()
     {
         w.Tur(0);
         Task<string?> sonuc = w.Calistir(new DispatcherKomutu(SiparisKomutu.Siparis, 3, 120));
@@ -198,14 +219,17 @@ public class WorkerTestleri
         w.Tur(10);
 
         Assert.That(await sonuc, Is.Null);
-        Assert.That(sahte.Istekler.Skip(once), Is.EqualTo(new[] { "FC16 10 3", "FC04 600 48" }));
+        // SON_SAYAC, muhurlu istek (6 + 5 + 16 = 27 bayt: boy + 14 register), yanit, ozet
+        Assert.That(sahte.Istekler.Skip(once),
+                    Is.EqualTo(new[] { "FC04 2080 2", "FC16 1000 15", "FC04 2000 72", "FC04 600 48" }));
+        Assert.That(sahte.PostaMetinleri.Single(), Is.EqualTo(new byte[] { 0x10, 1, 3, 0, 120 }));
         Assert.That(sahte.SiparisYazmalari.Single(), Is.EqualTo(new ushort[] { 3, 120, 1 }));
         Assert.That(Son.Ozet!.KomutSayaci, Is.EqualTo(1));
         Assert.That(Son.Ozet.SonSonuc, Is.EqualTo(KomutSonucu.Tamam));
     }
 
     [Test]
-    public async Task Sistem_komutu_HR_20_22_tek_FC16_sonuc_guvenlik_blogundan()
+    public async Task Sistem_komutu_posta_kutusundan_sonuc_guvenlik_blogundan()
     {
         w.Tur(0);
         Task<string?> sonuc = w.Calistir(new SistemKomutu(SistemKomutTuru.Mod, 1, (ushort)DepoModu.Yangin));
@@ -213,8 +237,13 @@ public class WorkerTestleri
         w.Tur(10);
 
         Assert.That(await sonuc, Is.Null);
-        // once sayac okunur, yazilir, sayac degisene kadar okunur, sistem blogu tazelenir
-        Assert.That(sahte.Istekler.Skip(once), Is.EqualTo(new[] { "FC04 440 32", "FC16 20 3", "FC04 440 32", "FC04 0 22" }));
+        // once sayac okunur, muhurlu MODE_SET gider, yanit dogrulanir, Safety sayaci
+        // degisene kadar okunur, sistem blogu tazelenir
+        Assert.That(sahte.Istekler.Skip(once), Is.EqualTo(new[]
+        {
+            "FC04 440 32", "FC04 2080 2", "FC16 1000 14", "FC04 2000 72", "FC04 440 32", "FC04 0 22",
+        }));
+        Assert.That(sahte.PostaMetinleri.Single(), Is.EqualTo(new byte[] { 0x40, 1, 1 }));
         Assert.That(sahte.SistemYazmalari.Single(), Is.EqualTo(new ushort[] { 3, 1, 1 }));
         GuvenlikOzeti g = TaniCozucu.Guvenlik(Son.GuvenlikBlogu)!;
         Assert.That((g.SonKomut, g.SonSonuc, g.KomutSayaci), Is.EqualTo((SistemKomutTuru.Mod, SistemSonucu.Tamam, (ushort)1)));
@@ -234,6 +263,65 @@ public class WorkerTestleri
         GuvenlikOzeti g = TaniCozucu.Guvenlik(Son.GuvenlikBlogu)!;
         Assert.That(g.CapsRed, Is.EqualTo(1));
         Assert.That(g.CapsOverride[2], Is.EqualTo(Yetenek.Move | Yetenek.Scan));
+    }
+
+    [Test]
+    public async Task F7_sayac_karttakinden_devam_eder_ESTOP_ve_SISTEM_metinleri()
+    {
+        w.Tur(0);
+        sahte.Input[Icd.InSecureStat + 1] = 41;            // baska istemci 41'e kadar gondermis
+        Task<string?> a = w.Calistir(new SistemKomutu(SistemKomutTuru.EstopKaldir));
+        w.Tur(10);
+        Task<string?> b = w.Calistir(new SistemKomutu(SistemKomutTuru.RobotAriza, 3, 0x42));
+        w.Tur(20);
+
+        Assert.That(await a, Is.Null);
+        Assert.That(await b, Is.Null);
+        Assert.That(sahte.Input[Icd.InSecureStat + 1], Is.EqualTo(43));
+        Assert.That(sahte.PostaMetinleri, Is.EqualTo(new[]
+        {
+            new byte[] { 0x7F, 0 },
+            new byte[] { 0xA0, 6, 0, 3, 0, 0x42 },
+        }));
+    }
+
+    [Test]
+    public async Task F7_yanlis_PSK_etiket_hatasi_olarak_bildirilir_komut_uygulanmaz()
+    {
+        await w.DisposeAsync();
+        OnPaylasimliAnahtar yanlis = new(new byte[16], "yanlis", false);
+        w = new ModbusWorker(sahte, "192.168.10.2", 502, toplayici, yanlis);
+        w.Tur(0);
+        Task<string?> sonuc = w.Calistir(new SistemKomutu(SistemKomutTuru.Mod, 0, 1));
+        w.Tur(10);
+
+        Assert.That(await sonuc, Does.Contain("etiket doğrulanamadı"));
+        Assert.That(sahte.SistemYazmalari, Is.Empty);
+        Assert.That(Son.Durum, Is.EqualTo(BaglantiDurumu.Bagli));
+    }
+
+    [Test]
+    public async Task F7_kart_yeniden_baslamissa_yeni_oturum_anahtariyla_yeniden_denenir()
+    {
+        w.Tur(0);
+        sahte.Oturum(0x0102030405060708UL);                // worker henuz eski SESSION_ID'yi biliyor
+        Task<string?> sonuc = w.Calistir(new DispatcherKomutu(SiparisKomutu.UrunGetir, 2, 10));
+        w.Tur(10);
+
+        Assert.That(await sonuc, Is.Null);
+        Assert.That(sahte.SiparisYazmalari.Single(), Is.EqualTo(new ushort[] { 2, 10, 2 }));
+        Assert.That(sahte.Istekler.Count(x => x == "FC16 1000 15"), Is.EqualTo(2));
+    }
+
+    [Test]
+    public async Task F7_oncesi_kart_posta_kutusunu_tanimiyorsa_anlasilir_hata()
+    {
+        w.Tur(0);
+        sahte.Hata = k => k.StartsWith("FC16 1000", StringComparison.Ordinal) ? new ModbusIstisnasi(0x10, Icd.HataAdres) : null;
+        Task<string?> sonuc = w.Calistir(new DispatcherKomutu(SiparisKomutu.Siparis, 0, 10));
+        w.Tur(10);
+
+        Assert.That(await sonuc, Does.Contain("F7 öncesi"));
     }
 
     [Test]

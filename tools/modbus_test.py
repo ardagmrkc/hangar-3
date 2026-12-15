@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HANGAR-3 F2-F5: Modbus TCP kabul testi.
+"""HANGAR-3 F2-F7: Modbus TCP kabul testi.
 
 Karta (varsayilan 192.168.10.2:502, Unit ID 1) baglanir ve ICD'deki register
 haritasini dogrular: FC01, FC02, FC03, FC04, FC05, FC06, FC16, exception
@@ -9,7 +9,11 @@ deger denetimleri ve AUTO_RESTOCK coil'i denenir (siparis verilmez; 50
 siparislik kabul tools/siparis_test.py'de). F5: fault kaydi (400-431) ve
 guvenlik blogu (440-471) okunur; sistem komutu (HR 20-22) ile BAKIM modu ve
 CAPS_OVERRIDE denenir (gecersiz maske NACK), sonra eski haline dondurulur.
-Yalnizca Python standart kutuphanesi kullanir (pymodbus gerekmez).
+F7: komutlar (HR 2-3, 10-12, 20-22) duz Modbus'tan yazilamaz (exception 02);
+hepsi AES-128-GCM ile muhurlenip guvenli posta kutusundan (HR 1000) gider
+(tools/hangar_guvenli.py). Replay, kurcalama, yanlis oturum ve bicim hatasi
+exception 03 alir ve sayaclarda (IN 2080-2095) gorunur.
+pymodbus gerekmez; F7 icin cryptography paketi gerekir.
 
 Ornekler:
     python tools/modbus_test.py                       # kart
@@ -19,16 +23,19 @@ Ornekler:
 Cikis kodu: 0 = butun denetimler gecti, 1 = en az biri basarisiz.
 
 Yazdigi her ayari (TELEM_PERIOD_MS, LOG_LEVEL, RNG_SEED, coil 1-2) test
-sonunda eski degerine geri yazar. F3: RNG_SEED yazmak filoyu o tohumla
-yeniden uretir; eski tohum geri yazilinca ayni filo geri gelir. E-STOP coil'i yalnizca --estop ile denenir;
-coil'e 0 yazmak E-STOP'u kaldirmaz (HNG-S-02); F5'te kaldirma sistem komutuyla
-(ESTOP_RELEASE, TODO(F7): guvenli posta kutusu) yapilir ve test sonunda yapilir.
+sonunda eski degerine geri yazar. F3: RNG_SEED yazmak (F7: FILO_URET, yalnizca
+Debug ve simulator) filoyu o tohumla yeniden uretir; eski tohum geri yazilinca
+ayni filo geri gelir. E-STOP coil'i yalnizca --estop ile denenir; coil'e 0
+yazmak E-STOP'u kaldirmaz (HNG-S-02); kaldirma posta kutusundan ESTOP 0
+komutuyla yapilir ve test sonunda yapilir.
 """
 import argparse
 import socket
 import struct
 import sys
 import time
+
+import hangar_guvenli as hg
 
 # ---- ICD (firmware/App/net/regmap.h ve hangar_types.h ile ayni) ------------
 FW_SURUMU = 0x0200
@@ -268,32 +275,48 @@ def robot_testi(m, r, robot_sayisi):
           f"satir {u32(f, 18)}; LOG_DROPS {u32(g, GV_LOG_DROPS)}, CAPS_RED {g[GV_CAPS_RED]}")
     r.denetle("fault tipi 0-7 (0: kayit yok)", 0 <= f[0] <= 7, f"({f[0]})")
     r.denetle("fault yoksa blok 0", f[0] != 0 or not any(f))
-    r.denetle("500-559, 2000-2071 okunabiliyor ve 0",
-              all(v == 0 for v in m.input_oku(IN_TIMING, 60) + m.input_oku(IN_SECURE, 72)))
+    r.denetle("500-559 okunabiliyor ve 0", all(v == 0 for v in m.input_oku(IN_TIMING, 60)))
+    r.denetle("2000-2071 (F7 yanit) ve 2080-2095 okunabiliyor",
+              len(m.input_oku(IN_SECURE, 72)) == 72 and len(m.input_oku(hg.IN_SECURE_STAT, 16)) == 16)
 
 
-def yazma_testi(m, r):
+def yazma_testi(m, gv, r):
     print("FC03 / FC16 / FC06 holding register'lar")
     eski = m.holding_oku(0, 4)
     print(f"    TELEM_PERIOD_MS {eski[0]}, LOG_LEVEL {eski[1]}, RNG_SEED {u32(eski, 2):#010x}")
     filo_once = filo_kimligi(m)
     try:
-        yeni = [250, 3, 0xCAFE, 0xF00D]
-        m.registerler_yaz(0, yeni)
-        r.denetle("FC16 4 register yazildi, geri okundu", m.holding_oku(0, 4) == yeni)
-        print(f"    RNG_SEED 0xCAFEF00D: filo yeniden uretildi, {m.input_oku(4, 1)[0]} robot")
+        m.registerler_yaz(0, [250, 3])
+        r.denetle("FC16 2 register yazildi, geri okundu", m.holding_oku(0, 2) == [250, 3])
         m.tek_register_yaz(HR_TELEM, 150)
         r.denetle("FC06 TELEM_PERIOD_MS = 150", m.holding_oku(HR_TELEM, 1) == [150])
         r.hata_bekle("FC06 TELEM_PERIOD_MS = 49 -> exception 03", 3,
                      lambda: m.tek_register_yaz(HR_TELEM, 49))
         r.hata_bekle("FC16 karisik (biri gecersiz) -> 03", 3,
                      lambda: m.registerler_yaz(0, [500, 9]))
-        r.denetle("gecersiz FC16 hicbir sey yazmadi (atomik)", m.holding_oku(0, 2) == [150, 3])
+        r.hata_bekle("FC16 0-3 (RNG_SEED duz yoldan, F7) -> 02", 2,
+                     lambda: m.registerler_yaz(0, [500, 3, 0xCAFE, 0xF00D]))
+        r.denetle("reddedilen FC16'lar hicbir sey yazmadi (atomik)",
+                  m.holding_oku(0, 4) == [150, 3] + eski[2:])
     finally:
-        m.registerler_yaz(0, eski)
+        m.registerler_yaz(0, eski[:2])
     r.denetle("eski degerler geri yazildi", m.holding_oku(0, 4) == eski)
-    filo_sonra = filo_kimligi(m)
-    r.denetle("eski tohumla ayni filo geri geldi (id, tip)", filo_sonra == filo_once)
+
+    print("F7: filo yeniden uretimi (FILO_URET, posta kutusu)")
+    p = gv.filo_uret(0xCAFEF00D)
+    if p == hg.IZIN:
+        print("    FILO_URET kapali (Release derleme): denenmedi")
+        r.denetle("FILO_URET -> IZIN, tohum degismedi", m.holding_oku(HR_SEED, 2) == eski[2:])
+        return
+    try:
+        r.denetle("FILO_URET 0xCAFEF00D -> TAMAM", p == hg.TAMAM, f"({hg.SONUC.get(p, p)})")
+        r.denetle("RNG_SEED = 0xCAFEF00D", m.holding_oku(HR_SEED, 2) == [0xCAFE, 0xF00D])
+        time.sleep(0.2)
+        print(f"    filo yeniden uretildi, {m.input_oku(4, 1)[0]} robot")
+    finally:
+        gv.filo_uret(u32(eski, 2))
+    time.sleep(0.2)
+    r.denetle("eski tohumla ayni filo geri geldi (id, tip)", filo_kimligi(m) == filo_once)
 
     print("FC01 / FC05 coil'ler, FC02 discrete input'lar")
     c = m.bitler(1, 0, 4)
@@ -318,7 +341,7 @@ def hata_testi(m, r):
     r.hata_bekle("FC04 21-22 (blok disina tasiyor) -> 02", 2, lambda: m.input_oku(21, 2))
     r.hata_bekle("FC04 356 -> 02", 2, lambda: m.input_oku(356, 1))
     r.hata_bekle("FC04 126 register -> 03", 3, lambda: m.input_oku(100, 126))
-    r.hata_bekle("FC03 adres 1000 (F7) -> 02", 2, lambda: m.holding_oku(1000, 1))
+    r.hata_bekle("FC03 adres 1071 (posta kutusu disi) -> 02", 2, lambda: m.holding_oku(1071, 1))
     r.hata_bekle("FC02 adres 4 -> 02", 2, lambda: m.bitler(2, 4, 1))
     r.hata_bekle("FC01 adres 4 -> 02", 2, lambda: m.bitler(1, 4, 1))
     r.hata_bekle("FC2B (desteklenmiyor) -> 01", 1, lambda: m.istek(bytes([0x2B, 0x0E, 0x01, 0x00])))
@@ -328,7 +351,7 @@ def hata_testi(m, r):
                  lambda: m.istek(struct.pack(">BHH", 4, 0, 1), unit=2))
 
 
-def f4_testi(m, r):
+def f4_testi(m, gv, r):
     print("F4: siparis ozeti 600-647, siparisler 650-761, urunler 800-927, isler 1200-1584")
     ozet = m.input_oku(IN_DSP, DSP_BOYU)
     siparis = m.input_oku(IN_SIPARIS, SIPARIS_BOYU)
@@ -355,10 +378,13 @@ def f4_testi(m, r):
     print("F4: siparis komutu register'lari (10-12) ve AUTO_RESTOCK (coil 3)")
     eski = m.holding_oku(HR_ORDER_SKU, 2)
     sayac = m.input_oku(IN_DSP + DSP_KOMUT_SAYACI, 1)[0]
-    r.hata_bekle("FC16 sku 6 -> 03", 3, lambda: m.registerler_yaz(HR_ORDER_SKU, [6, 10, 1]))
-    r.hata_bekle("FC16 km 0 -> 03", 3, lambda: m.registerler_yaz(HR_ORDER_SKU, [0, 0, 1]))
-    r.hata_bekle("FC16 km 2001 -> 03", 3, lambda: m.registerler_yaz(HR_ORDER_SKU, [0, 2001, 1]))
-    r.hata_bekle("FC06 COMMAND 3 -> 03", 3, lambda: m.tek_register_yaz(HR_COMMAND, 3))
+    r.hata_bekle("FC16 10-12 duz yoldan (F7) -> 02", 2,
+                 lambda: m.registerler_yaz(HR_ORDER_SKU, [0, 10, 1]))
+    r.hata_bekle("FC06 COMMAND duz yoldan (F7) -> 02", 2, lambda: m.tek_register_yaz(HR_COMMAND, 1))
+    r.denetle("ORDER_NEW sku 6 -> DEGER", gv.siparis(1, 6, 10) == hg.DEGER)
+    r.denetle("ORDER_NEW km 0 -> DEGER", gv.siparis(1, 0, 0) == hg.DEGER)
+    r.denetle("ORDER_NEW km 2001 -> DEGER", gv.siparis(1, 0, 2001) == hg.DEGER)
+    r.denetle("ORDER_NEW komut 3 -> DEGER", gv.siparis(3, 0, 10) == hg.DEGER)
     r.hata_bekle("FC03 adres 13 -> 02", 2, lambda: m.holding_oku(13, 1))
     r.hata_bekle("FC04 adres 648 (bosluk) -> 02", 2, lambda: m.input_oku(648, 1))
     r.hata_bekle("FC04 adres 928 -> 02", 2, lambda: m.input_oku(928, 1))
@@ -442,10 +468,20 @@ def hiz_testi(m, r):
     r.denetle("NET_POLICED_DROPS artti", sonrasi - oncesi >= mesgul, f"({sonrasi - oncesi})")
 
 
-def sys_komut(m, komut, arg1=0, arg2=0):
-    """Sistem komutu (FC16, HR 20-22); Safety'nin sonucu guvenlik blogundan."""
+def sys_komut(m, gv, komut, arg1=0, arg2=0):
+    """Sistem komutu (F7: posta kutusu); Safety'nin sonucu guvenlik blogundan.
+    Posta kutusu reddederse (DEGER, IZIN, TIP) None."""
     once = m.input_oku(IN_GUVENLIK + GV_SAYAC, 1)[0]
-    m.registerler_yaz(HR_SYS, [komut, arg1, arg2])
+    if komut == SYS_MOD:
+        p = gv.mod(arg1, arg2)
+    elif komut == SYS_CAPS:
+        p = gv.caps(arg1, arg2)
+    elif komut == SYS_ESTOP_KALDIR:
+        p = gv.estop_kaldir()
+    else:
+        p = gv.sistem(komut, arg1, arg2)
+    if p != hg.TAMAM:
+        return None
     for _ in range(20):
         g = m.input_oku(IN_GUVENLIK, 32)
         if g[GV_SAYAC] != once:
@@ -454,14 +490,14 @@ def sys_komut(m, komut, arg1=0, arg2=0):
     return g
 
 
-def f5_testi(m, r):
-    print("F5: sistem komutu (HR 20-22): BAKIM modu, CAPS_OVERRIDE, NACK")
+def f5_testi(m, gv, r):
+    print("F5: sistem komutlari (F7: posta kutusu): BAKIM modu, CAPS_OVERRIDE, NACK")
     s = m.input_oku(0, IN_SISTEM_BOYU)
     eski_modlar = list(s[5:8])
     t = robot_tablosu(m)
     robotlar = [robot_coz(t[i:i + ROBOT_BLOK]) for i in range(0, len(t), ROBOT_BLOK)]
     hedef = next((k for k, rb in enumerate(robotlar[:s[4]]) if rb["depo"] == 2), None)
-    g = sys_komut(m, SYS_MOD, 2, 3)                     # depo C BAKIM
+    g = sys_komut(m, gv, SYS_MOD, 2, 3) or [0] * 32     # depo C BAKIM
     r.denetle("MODE_SET -> TAMAM", SONUC.get(g[GV_SON_SONUC]) in ("TAMAM", "DEGISMEDI"),
               f"({SONUC.get(g[GV_SON_SONUC], g[GV_SON_SONUC])})")
     time.sleep(0.2)
@@ -469,34 +505,33 @@ def f5_testi(m, r):
     if hedef is not None:
         rb = robot_coz(m.input_oku(IN_ROBOT_TABAN + hedef * ROBOT_BLOK, ROBOT_BLOK))
         r.denetle("BAKIM deposundaki robotun efektif yetenegi 0", rb["eff"] == 0, f"({rb['eff']:#06x})")
-    sys_komut(m, SYS_MOD, 2, eski_modlar[2])
+    sys_komut(m, gv, SYS_MOD, 2, eski_modlar[2])
 
     red = m.input_oku(IN_GUVENLIK + GV_CAPS_RED, 1)[0]
-    g = sys_komut(m, SYS_CAPS, 0, 0x0018)               # CARRY | HEAVY, MOVE yok
+    g = sys_komut(m, gv, SYS_CAPS, 0, 0x0018) or [0] * 32   # CARRY | HEAVY, MOVE yok
     r.denetle("gecersiz CAPS_OVERRIDE -> RED (NACK)", g[GV_SON_SONUC] == 2,
               f"({SONUC.get(g[GV_SON_SONUC], g[GV_SON_SONUC])})")
     r.denetle("CAPS_RED artti", g[GV_CAPS_RED] == red + 1, f"({red} -> {g[GV_CAPS_RED]})")
     eski = g[GV_CAPS_OVERRIDE]
-    g = sys_komut(m, SYS_CAPS, 0, 0x0001)               # yalnizca MOVE
+    g = sys_komut(m, gv, SYS_CAPS, 0, 0x0001) or [0] * 32   # yalnizca MOVE
     r.denetle("gecerli CAPS_OVERRIDE -> TAMAM ve 456'da gorunur",
               g[GV_SON_SONUC] == 1 and g[GV_CAPS_OVERRIDE] == 0x0001)
     time.sleep(0.2)
     rb = robot_coz(m.input_oku(IN_ROBOT_TABAN, ROBOT_BLOK))
     r.denetle("robot 0x10 efektif yetenegi <= MOVE", (rb["eff"] & ~0x0001) == 0, f"({rb['eff']:#06x})")
-    sys_komut(m, SYS_CAPS, 0, eski)
-    r.hata_bekle("gecersiz depo (MODE_SET depo 3) -> 03", 3,
-                 lambda: m.registerler_yaz(HR_SYS, [SYS_MOD, 3, 0]))
+    sys_komut(m, gv, SYS_CAPS, 0, eski)
+    r.denetle("gecersiz depo (MODE_SET depo 3) -> DEGER", gv.mod(3, 0) == hg.DEGER)
+    r.hata_bekle("FC16 20-22 duz yoldan (F7) -> 02", 2,
+                 lambda: m.registerler_yaz(HR_SYS, [SYS_MOD, 2, 0]))
     if m.input_oku(IN_GUVENLIK + GV_ENJEKSIYON, 1)[0] != 0:
         # IAR Debug: gecerli tur karti gercekten fault ile resetler (ve
         # ardisik fault sayacini artirir); yalnizca gecersiz turler denenir.
         print("    Debug derleme (ENJEKSIYON = 1): gercek enjeksiyon denenmedi")
-        r.hata_bekle("FAULT_INJECT tur 0 -> 03", 3,
-                     lambda: m.registerler_yaz(HR_SYS, [5, 0, 0]))
-        r.hata_bekle("FAULT_INJECT tur 12 -> 03", 3,
-                     lambda: m.registerler_yaz(HR_SYS, [5, 12, 0]))
+        r.denetle("FAULT_INJECT tur 0 -> DEGER", gv.sistem(hg.SYS_ENJEKSIYON, 0) == hg.DEGER)
+        r.denetle("FAULT_INJECT tur 12 -> DEGER", gv.sistem(hg.SYS_ENJEKSIYON, 12) == hg.DEGER)
     else:
-        r.hata_bekle("FAULT_INJECT (release / simulator) -> 03", 3,
-                     lambda: m.registerler_yaz(HR_SYS, [5, 1, 0]))
+        r.denetle("FAULT_INJECT (release / simulator) -> IZIN",
+                  gv.sistem(hg.SYS_ENJEKSIYON, 1) == hg.IZIN)
 
     # F6: ariza devri blogu 1600-1631 ve ROBOT_ARIZA (6) dogrulamasi; gecerli
     # ariza enjekte edilmez (tools/failover_test.py)
@@ -508,18 +543,65 @@ def f5_testi(m, r):
     r.denetle("1600-1631 okunabiliyor, servis onarim <= ustlenme", dv[14] <= dv[13],
               f"({dv[13]}, {dv[14]})")
     r.hata_bekle("1631-1632 blok disi -> 02", 2, lambda: m.input_oku(IN_DEVIR + 31, 2))
-    r.hata_bekle("ROBOT_ARIZA robot 16 -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [6, 16, 3]))
-    r.hata_bekle("ROBOT_ARIZA kod 5 -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [6, 0, 5]))
-    r.hata_bekle("ROBOT_ARIZA kalici kod 5 -> 03", 3,
-                 lambda: m.registerler_yaz(HR_SYS, [6, 0, 0x45]))
-    r.hata_bekle("ROBOT_ARIZA kalici onarim (0x40) -> 03", 3,
-                 lambda: m.registerler_yaz(HR_SYS, [6, 0, 0x40]))
-    r.hata_bekle("sistem komutu 7 -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [7, 0, 0]))
-    if dv[11] == 0:
-        r.hata_bekle("ROBOT_ARIZA (release) -> 03", 3, lambda: m.registerler_yaz(HR_SYS, [6, 0, 3]))
+    if dv[11] != 0:
+        for ad, a1, a2 in (("robot 16", 16, 3), ("kod 5", 0, 5), ("kalici kod 5", 0, 0x45),
+                           ("kalici onarim (0x40)", 0, 0x40)):
+            p = gv.sistem(hg.SYS_ROBOT_ARIZA, a1, a2)
+            r.denetle(f"ROBOT_ARIZA {ad} -> DEGER", p == hg.DEGER, f"({hg.SONUC.get(p, p)})")
+    else:
+        p = gv.sistem(hg.SYS_ROBOT_ARIZA, 0, 3)
+        r.denetle("ROBOT_ARIZA (release) -> IZIN", p == hg.IZIN, f"({hg.SONUC.get(p, p)})")
+    r.denetle("SISTEM komut 7 -> TIP", gv.sistem(7) == hg.TIP)
+    r.denetle("SISTEM komut MOD (kendi tipi var) -> TIP", gv.sistem(SYS_MOD, 0, 0) == hg.TIP)
 
 
-def estop_testi(m, r):
+def f7_testi(m, gv, r):
+    print("F7: guvenli posta kutusu (HR 1000, IN 2000 / 2080): replay, kurcalama, bicim")
+    k = gv.sayaclar()
+    print(f"    SESSION_ID {gv.sid.hex().upper()}, son sayac {k['son_sayac']}, kabul {k['kabul']}, "
+          f"etiket {k['etiket']}, replay {k['replay']}, bicim {k['bicim']}, arka uc {k['arka_uc']}")
+    r.denetle("DI SECURE_SESSION_READY = 1", gv.hazir)
+    r.hata_bekle("FC06 HR 2 (RNG_SEED) duz yoldan -> 02", 2, lambda: m.tek_register_yaz(HR_SEED, 1))
+    r.hata_bekle("FC06 HR 20 (ESTOP_RELEASE) duz yoldan -> 02", 2,
+                 lambda: m.tek_register_yaz(HR_SYS, SYS_ESTOP_KALDIR))
+    r.denetle("HR 1000-1070 her zaman 0 okunur", not any(m.holding_oku(hg.HR_SECURE_REQ, 71)))
+
+    eski_mod = m.input_oku(5, 1)[0]
+    p = gv.mod(0, eski_mod)
+    r.denetle("dogru muhurlu MODE_SET -> TAMAM, yanit dogrulandi", p == hg.TAMAM,
+              f"({hg.SONUC.get(p, p)})")
+    sayac = gv.sayac
+    k1 = gv.sayaclar()
+    r.denetle("SON_SAYAC = gonderilen sayac", k1["son_sayac"] == sayac, f"({k1['son_sayac']}, {sayac})")
+    cerceve = gv.cerceve([hg.TIP_MODE_SET, 0, eski_mod], sayac)
+    r.hata_bekle("ayni cerceve tekrar (replay) -> 03", 3, lambda: gv.ham_yaz(cerceve))
+    eski = gv.cerceve([hg.TIP_MODE_SET, 0, eski_mod], sayac - 1)
+    r.hata_bekle("eski sayacli gecerli cerceve -> 03", 3, lambda: gv.ham_yaz(eski))
+    yeni = gv.cerceve([hg.TIP_MODE_SET, 0, eski_mod], sayac + 1)
+    for ad, i in (("sayac", 5), ("sifreli metin", 7), ("etiket", len(yeni) - 1)):
+        bozuk = bytearray(yeni)
+        bozuk[i] ^= 0x01
+        r.hata_bekle(f"kurcalanmis {ad} -> 03", 3, lambda: gv.ham_yaz(bytes(bozuk)))
+    yanlis = hg.GuvenliOturum.__new__(hg.GuvenliOturum)
+    yanlis.sid, yanlis.birim = bytes(8), 1
+    yanlis.aes = hg.AESGCM(hg.oturum_anahtari(gv.psk, yanlis.sid))
+    r.hata_bekle("baska oturumun anahtariyla -> 03", 3,
+                 lambda: gv.ham_yaz(yanlis.cerceve([hg.TIP_MODE_SET, 0, eski_mod], sayac + 1)))
+    r.hata_bekle("22 bayt (etiketten kisa) -> 03", 3, lambda: gv.ham_yaz(yeni[:22]))
+    r.hata_bekle("VER 2 -> 03", 3, lambda: gv.ham_yaz(b"\x02" + yeni[1:]))
+    r.hata_bekle("boy 141 -> 03", 3, lambda: m.registerler_yaz(hg.HR_SECURE_REQ, [141] + [0] * 70))
+    k2 = gv.sayaclar()
+    r.denetle("replay sayaci +2", k2["replay"] == k1["replay"] + 2, f"({k1['replay']} -> {k2['replay']})")
+    r.denetle("etiket hatasi +4", k2["etiket"] == k1["etiket"] + 4, f"({k1['etiket']} -> {k2['etiket']})")
+    r.denetle("bicim hatasi +3", k2["bicim"] == k1["bicim"] + 3, f"({k1['bicim']} -> {k2['bicim']})")
+    r.denetle("reddedilenler sayaci ilerletmedi, kabul degismedi",
+              k2["son_sayac"] == sayac and k2["kabul"] == k1["kabul"])
+    r.denetle("yanit hala son kabul edilen isteginki", gv.yanit_oku(sayac) == (hg.TIP_MODE_SET, hg.TAMAM))
+    p = gv.mod(0, eski_mod)
+    r.denetle("reddedilenlerden sonra gecerli komut kabul edilir", p == hg.TAMAM and gv.sayac == sayac + 1)
+
+
+def estop_testi(m, gv, r):
     print("E-STOP (HNG-S-02): sifresiz kurulur, coil'den kaldirilamaz")
     m.coil_yaz(COIL_ESTOP, True)
     time.sleep(0.1)
@@ -527,10 +609,10 @@ def estop_testi(m, r):
     r.denetle("SYSTEM_STATE = ESTOP", s == 2, f"({SISTEM.get(s, s)})")
     r.denetle("DI ESTOP_ACTIVE = 1", m.bitler(2, 0, 1) == [1])
     r.hata_bekle("E-STOP kaldirma (coil 0 = 0) -> 03", 3, lambda: m.coil_yaz(COIL_ESTOP, False))
-    g = sys_komut(m, SYS_ESTOP_KALDIR)
+    g = sys_komut(m, gv, SYS_ESTOP_KALDIR) or [0] * 32
     time.sleep(0.1)
     s = m.input_oku(1, 1)[0]
-    r.denetle("ESTOP_RELEASE (TODO(F7)) -> RUN", g[GV_SON_SONUC] == 1 and s == 1,
+    r.denetle("ESTOP_RELEASE (posta kutusu) -> RUN", g[GV_SON_SONUC] == 1 and s == 1,
               f"({SONUC.get(g[GV_SON_SONUC])}, {SISTEM.get(s, s)})")
 
 
@@ -557,12 +639,14 @@ def main():
 
     r = Rapor()
     try:
+        gv = hg.GuvenliOturum(m)
         s = sistem_testi(m, r)
         robot_testi(m, r, s[4])
-        yazma_testi(m, r)
+        yazma_testi(m, gv, r)
         hata_testi(m, r)
-        f4_testi(m, r)
-        f5_testi(m, r)
+        f4_testi(m, gv, r)
+        f5_testi(m, gv, r)
+        f7_testi(m, gv, r)
         akis_testi(m, r)
         istemci_testi(arg.ip, arg.port, r)
 
@@ -579,8 +663,8 @@ def main():
             time.sleep(1.0)
             hiz_testi(m, r)
         if arg.estop:
-            estop_testi(m, r)
-    except (OSError, ValueError, ModbusHatasi) as h:
+            estop_testi(m, gv, r)
+    except (OSError, ValueError, ModbusHatasi, hg.GuvenliHata) as h:
         r.denetle("beklenmeyen hata", False, f"({type(h).__name__}: {h})")
     finally:
         m.kapat()

@@ -45,6 +45,38 @@ add_library(unity STATIC unity/unity.c)
 target_include_directories(unity PUBLIC unity)
 target_compile_options(unity PRIVATE ${HNG_EK_DERLEME})
 
+# ---- TF-PSA-Crypto 1.3.0 (F7; degistirilmeden kopyalandi) ------------------
+# Yalnizca kutuphane kaynaklari; yapilandirma firmware/App/sec/
+# hng_kripto_config.h (kartla ayni). Kutuphane kodu kendi uyari kurallarina
+# tabidir, -Werror uygulanmaz; basliklari SYSTEM olarak eklenir.
+set(HNG_TFPSA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../firmware/Middlewares/TF-PSA-Crypto)
+file(GLOB HNG_TFPSA_KAYNAK
+    ${HNG_TFPSA_DIR}/core/*.c
+    ${HNG_TFPSA_DIR}/drivers/builtin/src/*.c
+    ${HNG_TFPSA_DIR}/extras/*.c
+    ${HNG_TFPSA_DIR}/platform/*.c
+    ${HNG_TFPSA_DIR}/utilities/*.c
+)
+# kripto_host.c: kutuphanenin cagirdigi entropi kaynagi (PC); kutuphaneyle
+# ayni arsivde olmali (statik baglamada geriye donulmez).
+add_library(tfpsa STATIC ${HNG_TFPSA_KAYNAK} kripto_host.c)
+target_compile_definitions(tfpsa PUBLIC TF_PSA_CRYPTO_CONFIG_FILE="hng_kripto_config.h")
+target_include_directories(tfpsa SYSTEM PUBLIC
+    ${HNG_APP_DIR}/sec
+    ${HNG_TFPSA_DIR}/include
+    ${HNG_TFPSA_DIR}/drivers/builtin/include
+    ${HNG_TFPSA_DIR}/drivers/pqcp/include
+)
+target_include_directories(tfpsa PRIVATE
+    ${HNG_TFPSA_DIR}/core
+    ${HNG_TFPSA_DIR}/dispatch
+    ${HNG_TFPSA_DIR}/extras
+    ${HNG_TFPSA_DIR}/drivers/builtin/src
+    ${HNG_TFPSA_DIR}/platform
+    ${HNG_TFPSA_DIR}/utilities
+)
+target_compile_options(tfpsa PRIVATE ${HNG_EK_DERLEME})
+
 # ---- Uygulama modulleri (firmware/App, donanimdan bagimsiz olanlar) --------
 #   proto/  frame, crc16, hangar_types.h     (F1)
 #   fleet/  robot.h, fleet_gen               (F2)
@@ -58,6 +90,8 @@ target_compile_options(unity PRIVATE ${HNG_EK_DERLEME})
 #           fault_kayit, log_kayit, wdg      (F5; fault.c, logger.c, wdg_mgr.c,
 #           enjeksiyon.c firmware'e ozgu)
 #   safety/ modlar                           (F5; safety.c firmware'e ozgu)
+#   sec/    kripto                           (F7; kripto_entropi.c firmware'e ozgu,
+#           PC'de kripto_host.c)
 # Firmware'e ozgu kilit ve otobus yerine PC uygulamalari baglanir:
 #   kilit_host.c (kilit.h), bus_host.c (bus_router.h: bus_gonder),
 #   log_host.c (log_kayit.h: log_olay)
@@ -85,6 +119,9 @@ add_library(hng_app STATIC
     ${HNG_APP_DIR}/diag/log_kayit.c
     ${HNG_APP_DIR}/diag/wdg.c
     ${HNG_APP_DIR}/safety/modlar.c
+    ${HNG_APP_DIR}/sec/kripto.c
+    ${HNG_APP_DIR}/sec/oturum.c
+    ${HNG_APP_DIR}/sec/posta_kutusu.c
     kilit_host.c
     log_host.c
     bus_host.c
@@ -97,8 +134,16 @@ target_include_directories(hng_app PUBLIC
     ${HNG_APP_DIR}/diag
     ${HNG_APP_DIR}/dispatch
     ${HNG_APP_DIR}/safety
+    ${HNG_APP_DIR}/sec
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
+target_link_libraries(hng_app PUBLIC tfpsa)
+# F7: on paylasimli anahtar secrets.h'den (.gitignore). Yoksa (CI) herkese
+# acik ornek anahtar: simulator ve araclar da ayni ornegi kullanir.
+if(NOT EXISTS ${HNG_APP_DIR}/sec/secrets.h)
+    message(WARNING "firmware/App/sec/secrets.h yok: ornek anahtar (secrets.example.h) kullaniliyor")
+    target_compile_definitions(hng_app PUBLIC HNG_ORNEK_ANAHTAR)
+endif()
 target_compile_options(hng_app PRIVATE ${HNG_SIKI_UYARILAR} ${HNG_EK_DERLEME})
 
 # ---- Testler ---------------------------------------------------------------
@@ -135,6 +180,8 @@ hng_test(test_log_kayit test_log_kayit.c)
 hng_test(test_wdg test_wdg.c)
 hng_test(test_modlar test_modlar.c)
 hng_test(test_devir test_devir.c)
+hng_test(test_kripto test_kripto.c)
+hng_test(test_posta test_posta.c)
 
 # ---- Kartsiz Modbus TCP simulatoru (tools/modbus_test.py, GUI, NUnit) -------
 # Testlerle ayni uygulama kodunu TCP (Modbus) ve UDP (telemetri, otobus

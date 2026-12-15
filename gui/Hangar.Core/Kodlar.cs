@@ -61,6 +61,8 @@ public enum MesajTipi : byte
     Estop = 0x7F,
     Ack = 0x80,
     LogRecord = 0x90,
+    Sistem = 0xA0,      // F7 posta kutusu: KARA_KUTU / ENJEKSIYON / ROBOT_ARIZA
+    FiloUret = 0xA1,    // F7 posta kutusu: filo tohumu (debug / simulator)
     Stats = 0xF0,
 }
 

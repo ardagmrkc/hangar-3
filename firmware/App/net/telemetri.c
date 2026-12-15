@@ -41,9 +41,10 @@ void tlm_robot_coz(const uint8_t giris[TLM_ROBOT_BOYU], robot_t *r)
     }
 }
 
-cerceve_sonuc_t tlm_cerceve_kodla(const robot_t *robotlar, uint8_t adet, uint16_t sira,
+cerceve_sonuc_t tlm_cerceve_kodla(const robot_t *robotlar, uint8_t adet, uint16_t sira, uint8_t imzali,
                                   uint8_t *cikis, size_t cikis_boyu, size_t *yazilan)
 {
+    static const uint8_t etiket_yeri[HNG_ETIKET_BOYU] = { 0U };
     cerceve_sonuc_t sonuc = CERCEVE_HATA_PARAMETRE;
 
     if ((robotlar != NULL) && (adet > 0U) && (adet <= HNG_AZAMI_ROBOT))
@@ -60,11 +61,11 @@ cerceve_sonuc_t tlm_cerceve_kodla(const robot_t *robotlar, uint8_t adet, uint16_
         c.tip = HNG_TIP_TELEMETRY;
         c.kaynak = HNG_DUGUM_STM32;
         c.hedef = HNG_DUGUM_PC;
-        c.bayraklar = 0U;
+        c.bayraklar = (imzali != 0U) ? (uint8_t)HNG_BAYRAK_AUTH : 0U;
         c.sira = sira;
         c.yuk_boyu = (uint16_t)((uint16_t)adet * TLM_ROBOT_BOYU);
         c.yuk = yuk;
-        c.etiket = NULL;
+        c.etiket = (imzali != 0U) ? etiket_yeri : NULL;
         sonuc = cerceve_kodla(&c, cikis, cikis_boyu, yazilan);
     }
     return sonuc;

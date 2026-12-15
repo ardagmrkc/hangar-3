@@ -87,7 +87,7 @@ static void test_16_robot_416_bayt_tek_pakette(void)
     }
 
     TEST_ASSERT_EQUAL_INT(CERCEVE_TAMAM,
-        tlm_cerceve_kodla(robotlar, HNG_AZAMI_ROBOT, 513U, tampon, sizeof(tampon), &yazilan));
+        tlm_cerceve_kodla(robotlar, HNG_AZAMI_ROBOT, 513U, 0U, tampon, sizeof(tampon), &yazilan));
     TEST_ASSERT_EQUAL_size_t(430U, yazilan);                /* 12 + 416 + 2 */
     TEST_ASSERT_TRUE(yazilan <= HNG_UDP_AZAMI);
 
@@ -107,9 +107,17 @@ static void test_16_robot_416_bayt_tek_pakette(void)
         TEST_ASSERT_EQUAL_INT32((int32_t)k * 1000, r.pos.x_mm);
     }
 
+    /* F7: imzali -> AUTH, etiket yeri sifir (oturum_tlm_imzala doldurur) */
+    TEST_ASSERT_EQUAL_INT(CERCEVE_TAMAM,
+        tlm_cerceve_kodla(robotlar, HNG_AZAMI_ROBOT, 513U, 1U, tampon, sizeof(tampon), &yazilan));
+    TEST_ASSERT_EQUAL_size_t(446U, yazilan);                /* 12 + 416 + 2 + 16 */
+    TEST_ASSERT_EQUAL_INT(CERCEVE_TAMAM, cerceve_coz(tampon, yazilan, &c));
+    TEST_ASSERT_EQUAL_UINT8(HNG_BAYRAK_AUTH, c.bayraklar);
+    TEST_ASSERT_EQUAL_UINT8(0U, tampon[445]);
+
     /* 12 robot: 312 bayt yuk */
     TEST_ASSERT_EQUAL_INT(CERCEVE_TAMAM,
-        tlm_cerceve_kodla(robotlar, 12U, 0U, tampon, sizeof(tampon), &yazilan));
+        tlm_cerceve_kodla(robotlar, 12U, 0U, 0U, tampon, sizeof(tampon), &yazilan));
     TEST_ASSERT_EQUAL_size_t(12U + 312U + 2U, yazilan);
 }
 
@@ -120,13 +128,16 @@ static void test_telemetri_hatali_girdiler(void)
 
     (void)memset(robotlar, 0, sizeof(robotlar));
     TEST_ASSERT_EQUAL_INT(CERCEVE_HATA_PARAMETRE,
-        tlm_cerceve_kodla(robotlar, 0U, 0U, tampon, sizeof(tampon), &yazilan));
+        tlm_cerceve_kodla(robotlar, 0U, 0U, 0U, tampon, sizeof(tampon), &yazilan));
     TEST_ASSERT_EQUAL_INT(CERCEVE_HATA_PARAMETRE,
-        tlm_cerceve_kodla(robotlar, HNG_AZAMI_ROBOT + 1U, 0U, tampon, sizeof(tampon), &yazilan));
+        tlm_cerceve_kodla(robotlar, HNG_AZAMI_ROBOT + 1U, 0U, 0U, tampon, sizeof(tampon), &yazilan));
     TEST_ASSERT_EQUAL_INT(CERCEVE_HATA_PARAMETRE,
-        tlm_cerceve_kodla(NULL, 1U, 0U, tampon, sizeof(tampon), &yazilan));
+        tlm_cerceve_kodla(NULL, 1U, 0U, 0U, tampon, sizeof(tampon), &yazilan));
     TEST_ASSERT_EQUAL_INT(CERCEVE_HATA_YER,
-        tlm_cerceve_kodla(robotlar, 16U, 0U, tampon, 429U, &yazilan));
+        tlm_cerceve_kodla(robotlar, 16U, 0U, 0U, tampon, 429U, &yazilan));
+    /* F7 AUTH: etiket yeri dahil 446 bayt gerekir */
+    TEST_ASSERT_EQUAL_INT(CERCEVE_HATA_YER,
+        tlm_cerceve_kodla(robotlar, 16U, 0U, 1U, tampon, 445U, &yazilan));
 }
 
 static void test_otobus_teslim_kurali(void)

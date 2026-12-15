@@ -31,11 +31,17 @@
  *
  * F5:
  *  - Sistem komutu (HR 20-22): BLACKBOX_DUMP Logger'a, ESTOP_KALDIR /
- *    MODE_SET / CAPS_OVERRIDE SafetyQueue'ya (TODO(F7): guvenli posta
- *    kutusu), FAULT_INJECT (yalnizca debug) enjeksiyon modulune gider.
+ *    MODE_SET / CAPS_OVERRIDE SafetyQueue'ya, FAULT_INJECT (yalnizca
+ *    debug) enjeksiyon modulune gider.
  *  - Acilistaki fault kaydi 400-431'e, Safety / Logger / boot sayaci
  *    guvenlik bloguna (440-471) kodlanir; LOG_LEVEL ve LOG_STREAM_ENABLE
  *    Logger'a verilir. Her turda wdg_checkin(WDG_MODBUS).
+ *
+ * F7: siparis komutu, sistem komutu ve RNG_SEED yalnizca guvenli posta
+ * kutusundan (HR 1000, posta_kutusu.c) yazilir; dogrulanan komut ayni
+ * alanlara yazilir ve yukaridaki yoldan yurur. Oturum anahtari acilista
+ * PSK ve SESSION_ID'den turetilir (oturum.c). Etiket hatasi ve replay
+ * SEC_TAG_FAIL / SEC_REPLAY olarak log'a yazilir.
  *
  * HNG-R-01: sonsuz bekleme yok (select 1 s, alma DONTWAIT, gonderme 10 ms).
  * HNG-R-02: gorev statik; soketler ve select kumesi Plus-TCP'nin heap'inden
@@ -68,6 +74,10 @@
 #include "robot_gorevi.h"
 #include "monitor.h"
 #include "wdg.h"
+#include "kripto.h"
+#include "posta_kutusu.h"
+#include "anahtar.h"
+#include "net_tx.h"
 
 #include <string.h>
 
@@ -114,6 +124,7 @@ static uint8_t           son_sys_komut;
 static uint8_t           son_sys_sonuc;
 static uint8_t           son_sys_safety;    /* son komutun sonucu Safety'den */
 static uint16_t          sys_komut_sayaci;
+static posta_kutusu_t    posta;             /* F7 guvenli posta kutusu */
 
 /* GUI ELF'teki bu sembolu okuyup input 20-21 ile karsilastirir. */
 __root const uint32_t hng_build_hash = HNG_BUILD_HASH;
@@ -271,6 +282,8 @@ static void goruntu_guncelle(uint32_t f4)
         goruntu.hb_yasi_ms[k] = filo_hb_yasi(k);
     }
     guvenlik_kodla();
+    posta_kodla(&posta, g_net_tx.telemetri_sayac, (uint16_t)kripto_arka_uc(), goruntu.guvenli_yanit,
+                goruntu.guvenli_sayac);
 
     if (f4 != 0U)
     {
@@ -352,6 +365,19 @@ static void sys_komut_isle(void)
     }
     sys_komut_sayaci++;
     ayarlar.sys_komut = SYS_KOMUT_YOK;
+}
+
+/* F7: posta kutusunun reddettigi istek log'a (arg: sayac u32, BE). */
+static void guvenlik_olayi(void)
+{
+    if (posta.olay != 0U)
+    {
+        uint8_t a[4];
+
+        log_arg32(a, 0U, posta.olay_sayac);
+        log_olay(LOG_SRC_MODBUS, HNG_LOG_WARN, posta.olay, a, 4U);
+        posta.olay = 0U;
+    }
 }
 
 /* Islenen istegin ayar degisikliklerini uygular. */
@@ -492,7 +518,7 @@ static void kapat(istemci_t *c)
 /* Tampondaki tam ADU'lari isler. 0: baglanti saglam, 1: kapatilmali. */
 static uint32_t adulari_isle(istemci_t *c)
 {
-    modbus_baglam_t const baglam = { &goruntu, &ayarlar };
+    modbus_baglam_t const baglam = { &goruntu, &ayarlar, &posta };
     uint32_t kapat_gerek = 0U;
     uint32_t tur;
 
@@ -518,6 +544,7 @@ static uint32_t adulari_isle(istemci_t *c)
             goruntu_guncelle(1U);
             ayarlar.rng_tohumu = filo_tohumu();     /* RNG_SEED okumasi */
             cevap_boyu = modbus_isle(c->tampon, adu_boyu, cevap, &baglam, (izin != 0) ? 0 : 1);
+            guvenlik_olayi();
             ayarlari_uygula();
             goruntu_guncelle(0U);   /* E-STOP coil'i yazildiysa durum hemen gorunsun */
 
@@ -679,17 +706,38 @@ void modbus_srv_init(const acilis_bilgisi_t *a)
      * (exception 03, guvenlik blogunda ENJEKSIYON = 0). */
     ayarlar.enjeksiyon_izinli = (a->guvenli_mod == 0U) ? 1U : 0U;
     ayarlar.robot_ariza_izinli = ayarlar.enjeksiyon_izinli;    /* F6 */
+    ayarlar.filo_uretimi_izinli = 1U;                           /* F7: debug derlemesi */
 #endif
     logger_ayar((uint8_t)ayarlar.log_seviyesi, ayarlar.log_akisi_acik);
-    /* SESSION_ID: her acilista yeni (F7: nonce'un ilk 7 bayti buradan). */
-    goruntu.oturum[0] = (uint16_t)(ust >> 16U);
-    goruntu.oturum[1] = (uint16_t)(ust & 0xFFFFU);
-    goruntu.oturum[2] = (uint16_t)(alt >> 16U);
-    goruntu.oturum[3] = (uint16_t)(alt & 0xFFFFU);
+    /* SESSION_ID: her acilista yeni; nonce'un ilk 7 bayti ve HKDF tuzu.
+     * Oturum anahtari PSK'den turetilir; basarisizsa SECURE_SESSION_READY
+     * 0 kalir ve posta kutusu her istegi reddeder. */
+    {
+        static const uint8_t psk[OTURUM_PSK_BOYU] = HNG_PSK;
+        uint8_t id[OTURUM_ID_BOYU];
+        uint32_t i;
+
+        for (i = 0U; i < 4U; i++)
+        {
+            id[i] = (uint8_t)(ust >> (24U - (8U * i)));
+            id[4U + i] = (uint8_t)(alt >> (24U - (8U * i)));
+        }
+        oturum_id_reg(id, goruntu.oturum);
+        if (kripto_baslat() == KRIPTO_TAMAM)
+        {
+            (void)posta_baslat(&posta, id, psk);
+        }
+        goruntu.guvenli_oturum_hazir = posta.oturum.hazir;
+    }
 
     modbus_gorevi_h = xTaskCreateStatic(modbus_gorevi, "ModbusSrv", YIGIN_MODBUS, NULL,
                                         ONCELIK_MODBUS, modbus_yigini, &modbus_tcb);
     configASSERT(modbus_gorevi_h != NULL);
+}
+
+const oturum_t *modbus_srv_oturum(void)
+{
+    return &posta.oturum;
 }
 
 void modbus_srv_telemetri_ayari(uint8_t *acik, uint16_t *periyot_ms)

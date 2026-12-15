@@ -197,7 +197,9 @@ internal sealed partial class AnaForm : Form
         base.OnLoad(e);
         F5Baslat();
         // Telemetri Modbus baglantisindan bagimsiz akar: form acilinca dinlenir.
-        udp = new UdpDinleyici();
+        // F7: yalnizca GMAC etiketi tutan telemetri gosterilir; anahtar ve
+        // sayac Modbus baglantisindan (SESSION_ID, IN 2091-2092) gelir.
+        udp = new UdpDinleyici(dogrulayici: new TelemetriDogrulayici());
         udp.Baslat();
         udpBaslangic = Environment.TickCount64;
         KaynagiUygula();
@@ -348,7 +350,8 @@ internal sealed partial class AnaForm : Form
         [
             tohumTablosu,
             filoUretDugmesi,
-            Not("Holding 2-3'e yazılır (FC16). Tohum karttakinden farklıysa\n" +
+            Not("Güvenli posta kutusundan FILO_URET komutuyla gider (F7; yalnızca\n" +
+                "Debug derlemesi ve simülatör). Tohum karttakinden farklıysa\n" +
                 "filo bu tohumla yeniden üretilir; register her zaman kullanılan\n" +
                 "tohumu gösterir (0 yazılırsa donanım RNG'nin seçtiği)."),
         ]);
@@ -406,8 +409,23 @@ internal sealed partial class AnaForm : Form
         });
         ayarlarGeldi = false;
         bilinenOturumDegisimi = 0;
-        worker = new ModbusWorker(new EasyModbusBaglanti(), ip, (int)portKutusu.Value, ilerleme);
+        OnPaylasimliAnahtar psk;
+        try
+        {
+            psk = OnPaylasimliAnahtar.Yukle();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or FormatException or OverflowException)
+        {
+            MessageBox.Show(this, $"PSK okunamadı, örnek anahtar kullanılacak: {ex.Message}", Text,
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            psk = OnPaylasimliAnahtar.OrnekAnahtar;
+        }
+        worker = new ModbusWorker(new EasyModbusBaglanti(), ip, (int)portKutusu.Value, ilerleme, psk);
         worker.Baslat();
+        Bildir(psk.Ornek
+            ? "Uyarı: herkese açık örnek PSK kullanılıyor (secrets.h bulunamadı); kart gerçek anahtarla derlendiyse güvenli komutlar reddedilir."
+            : $"Güvenli komutlar için PSK: {psk.Kaynak}");
         baglanDugmesi.Text = "Bağlantıyı kes";
         ipKutusu.Enabled = false;
         portKutusu.Enabled = false;
@@ -504,14 +522,13 @@ internal sealed partial class AnaForm : Form
         }
 
         filoUretDugmesi.Enabled = false;
-        string? hata = await worker.Calistir(
-            new HoldingYazKomutu(Icd.HrRngSeed, [(ushort)(tohum >> 16), (ushort)(tohum & 0xFFFF)]));
+        string? hata = await worker.Calistir(new FiloUretKomutu(tohum));
         filoUretDugmesi.Enabled = worker is not null;
         if (hata is null)
         {
             // Kart kullanilan tohumu geri okutur (0 yazildiysa RNG'nin sectigi): alanlari tazele.
             ayarlarGeldi = false;
-            Bildir($"RNG_SEED 0x{tohum:X8} yazıldı: tohum farklıysa filo yeniden üretildi.");
+            Bildir($"FILO_URET 0x{tohum:X8} kabul edildi: tohum farklıysa filo yeniden üretildi.");
         }
         else
         {
@@ -538,6 +555,7 @@ internal sealed partial class AnaForm : Form
     private void Goster(Anlik? a)
     {
         son = a;
+        udp?.OturumAyarla(a?.TelemetriOturumu);
         BaglantiDurumu durum = a?.Durum ?? BaglantiDurumu.Kesik;
         (string metin, Color renk) = durum switch
         {
@@ -668,6 +686,14 @@ internal sealed partial class AnaForm : Form
         {
             metin += string.Format(Kultur, "   |   E-STOP çerçevesi: {0}", u.EstopSayisi);
         }
+        if (u.GmacDenetimi)
+        {
+            metin += string.Format(Kultur, "   |   GMAC hatası {0:N0}", u.GmacHatasi);
+            if (u.EtiketsizTelemetri > 0)
+            {
+                metin += string.Format(Kultur, ", etiketsiz {0:N0}", u.EtiketsizTelemetri);
+            }
+        }
         if (haritaDurumu.Text != metin)
         {
             haritaDurumu.Text = metin;
@@ -691,6 +717,19 @@ internal sealed partial class AnaForm : Form
         if ((u.SonTelemetriYasiMs < TelemetriUyariMs) || (Environment.TickCount64 - udpBaslangic < TelemetriUyariMs))
         {
             return null;
+        }
+        // F7: telemetri geliyor ama son 3 s'de hepsi GMAC denetiminde atildi
+        if (u.SonReddedilenYasiMs < TelemetriUyariMs)
+        {
+            if (!u.GmacOturumu)
+            {
+                return "Telemetri geliyor ama doğrulanamıyor: GMAC anahtarı Modbus oturumundan (SESSION_ID) türetilir. " +
+                       "Karta bağlanın; doğrulanmamış telemetri gösterilmez.";
+            }
+            return string.Format(Kultur,
+                "Telemetri geliyor ama GMAC doğrulaması tutmuyor ({0:N0} hatalı, {1:N0} etiketsiz çerçeve atıldı): " +
+                "PSK farklı (secrets.h), kart F7 öncesi yazılımda ya da çerçeveler değiştiriliyor.",
+                u.GmacHatasi, u.EtiketsizTelemetri);
         }
         if (u.SonYabanciYasiMs < TelemetriUyariMs)
         {

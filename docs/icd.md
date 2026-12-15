@@ -398,8 +398,19 @@ bütün alanlar big-endian). Wireshark'ta çözmek için: `wireshark/hangar.lua`
 
 ### TELEMETRY (TYPE 02, SRC 01, DST 00)
 
-Yük: filodaki her robot için 26 bayt, robot sırasıyla (16 robot → 416 bayt yük, 430 bayt çerçeve).
+Yük: filodaki her robot için 26 bayt, robot sırasıyla (16 robot → 416 bayt yük; F7 etiketiyle 446 bayt çerçeve).
 SEQ her periyotta bir artar (gönderme başarısız olsa da): PC'deki SEQ boşluğu kayıp paket sayısıdır.
+
+**F7 — GMAC:** telemetri şifrelenmez, yalnızca doğrulanır (Wireshark'ta okunur kalır, değiştirilemez).
+Güvenli oturum açıkken `FLAGS.AUTH` = 1 ve CRC'den sonra 16 bayt etiket gelir:
+
+- etiket = AES-128-GCM(oturum anahtarı, nonce, düz metin boş, AAD = çerçevenin etiketten önceki bütün baytları, SYNC dahil),
+- nonce = SESSION_ID'nin ilk 7 baytı + `03` (telemetri yönü) + 32 bit telemetri sayacı (BE),
+- sayaç oturum boyunca hiç tekrar etmez; SEQ onun alt 16 bitidir. Üst kısmı alıcı input 2091–2092'deki
+  "sonraki telemetri sayacı"ndan bulur (SEQ'i ona en yakın sayaca tamamlar).
+
+GUI etiketi tutmayan, etiketsiz ya da oturum anahtarı gelmeden alınan çerçeveyi göstermez, sayar
+(dokümandaki deney 12). Etiket hesaplanamazsa kart çerçeveyi hiç göndermez.
 
 | Ofset | Boy | Alan | Kodlama |
 |---|---|---|---|

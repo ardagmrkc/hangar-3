@@ -176,20 +176,30 @@ static void test_holding_oku_yaz(void)
 {
     uint16_t const yeni[REG_HR_SAYISI] = { 250U, HNG_LOG_DEBUG, 0xCAFEU, 0xF00DU };
     uint16_t r[REG_HR_SAYISI];
+    regmap_ayarlar_t once;
 
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, 0U, REG_HR_SAYISI, yeni));
+    /* Duz yol: TELEM ve LOG yazilir; RNG_SEED (F7) yalnizca posta kutusundan */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, 0U, 2U, yeni));
     TEST_ASSERT_EQUAL_UINT16(250U, a.telem_periyot_ms);
     TEST_ASSERT_EQUAL_UINT16(HNG_LOG_DEBUG, a.log_seviyesi);
+    once = a;
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, 0U, REG_HR_SAYISI, yeni));
+    TEST_ASSERT_EQUAL_MEMORY(&once, &a, sizeof(a));     /* atomik: hicbiri */
+
+    /* Guvenli yol: filo yeniden uretimi izinliyse (debug, simulator) */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_RNG_SEED, 2U, &yeni[2]));
+    a.filo_uretimi_izinli = 1U;
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, 0U, REG_HR_SAYISI, yeni));
     TEST_ASSERT_EQUAL_HEX32(0xCAFEF00DU, a.rng_tohumu);
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_oku(&a, 0U, REG_HR_SAYISI, r));
     TEST_ASSERT_EQUAL_HEX16_ARRAY(yeni, r, REG_HR_SAYISI);
 
-    /* Tohumun yarilari ayri ayri yazilabilir (FC06). */
+    /* Tohumun yarilari ayri ayri yazilabilir. */
     r[0] = 0x0001U;
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_RNG_SEED + 1U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_RNG_SEED + 1U, 1U, r));
     TEST_ASSERT_EQUAL_HEX32(0xCAFE0001U, a.rng_tohumu);
     r[0] = 0x0000U;
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_RNG_SEED, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_RNG_SEED, 1U, r));
     TEST_ASSERT_EQUAL_HEX32(0x00000001U, a.rng_tohumu);
     TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_oku(&a, REG_HR_RNG_SEED + 1U, 1U, r));
     TEST_ASSERT_EQUAL_HEX16(0x0001U, r[0]);
@@ -230,7 +240,8 @@ static void test_holding_adres_hatalari(void)
 
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 4U, 1U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 0U, 5U, r));
-    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 1000U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 999U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 1070U, 2U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 0U, 0U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, 3U, 2U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, 1000U, 1U, r));
@@ -272,7 +283,10 @@ static void test_siparis_komutu(void)
     uint16_t r[REG_HR_SIPARIS_SAYISI];
     regmap_ayarlar_t once;
 
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_ORDER_SKU, REG_HR_SIPARIS_SAYISI, komut));
+    /* F7: duz Modbus'tan yazilamaz, yalnizca posta kutusundan */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, REG_HR_ORDER_SKU, REG_HR_SIPARIS_SAYISI, komut));
+    TEST_ASSERT_EQUAL_UINT8(0U, a.komut);
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_ORDER_SKU, REG_HR_SIPARIS_SAYISI, komut));
     TEST_ASSERT_EQUAL_UINT8(3U, a.siparis_sku);
     TEST_ASSERT_EQUAL_UINT16(120U, a.siparis_km);
     TEST_ASSERT_EQUAL_UINT8(DSP_KOMUT_SIPARIS, a.komut);
@@ -286,24 +300,24 @@ static void test_siparis_komutu(void)
     /* Gecersiz degerler: hicbiri yazilmaz. */
     once = a;
     r[0] = ENV_SKU_SAYISI;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_SKU, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_ORDER_SKU, 1U, r));
     r[0] = 0U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_KM, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_ORDER_KM, 1U, r));
     r[0] = DSP_KM_AZAMI + 1U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_KM, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_ORDER_KM, 1U, r));
     r[0] = DSP_KOMUT_URUN_GETIR + 1U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_COMMAND, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_COMMAND, 1U, r));
     r[0] = 1U;
     r[1] = DSP_KM_AZAMI;
     r[2] = 9U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_ORDER_SKU, 3U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_ORDER_SKU, 3U, r));
     TEST_ASSERT_EQUAL_MEMORY(&once, &a, sizeof(a));
 
     /* Bloklar arasindaki bosluk ve sinirlar. */
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 9U, 1U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 3U, 8U, r));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 12U, 2U, r));
-    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, 13U, 1U, r));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_guvenli_yaz(&a, 13U, 1U, r));
 }
 
 /* F4 ozet / siparis / urun / is bloklari. */
@@ -546,8 +560,12 @@ static void test_sistem_komutu(void)
     uint16_t r[3];
     uint16_t d[3];
 
-    /* Uc register tek istekte (FC16): komut ve argumanlar birlikte */
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, mod));
+    /* F7: duz Modbus'tan yazilamaz, yalnizca posta kutusundan */
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, mod));
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_YOK, a.sys_komut);
+
+    /* Uc register tek istekte: komut ve argumanlar birlikte */
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, mod));
     TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_MOD, a.sys_komut);
     TEST_ASSERT_EQUAL_UINT16(2U, a.sys_arg1);
     TEST_ASSERT_EQUAL_UINT16(HNG_MOD_YANGIN, a.sys_arg2);
@@ -558,61 +576,61 @@ static void test_sistem_komutu(void)
     /* Argumanlar once, komut sonra (FC06): saklanan argumanlarla denetlenir */
     a.sys_komut = SYS_KOMUT_YOK;
     d[0] = 15U;
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_ARG1, 1U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_ARG1, 1U, d));
     d[0] = SYS_KOMUT_CAPS;
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 1U, d));
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, caps));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 1U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, caps));
     /* Gecersiz maske regmap'te reddedilmez: Safety NACK eder ve sayar */
     d[0] = SYS_KOMUT_CAPS; d[1] = 3U; d[2] = 0x0018U;   /* CARRY | HEAVY, MOVE yok */
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
 
     /* Gecersiz degerler: hicbiri yazilmaz */
     a.sys_komut = SYS_KOMUT_YOK;
     d[0] = SYS_KOMUT_SAYISI; d[1] = 0U; d[2] = 0U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[0] = SYS_KOMUT_MOD; d[1] = HNG_DEPO_SAYISI; d[2] = HNG_MOD_NORMAL;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[1] = 0U; d[2] = HNG_MOD_BAKIM + 1U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[0] = SYS_KOMUT_CAPS; d[1] = HNG_AZAMI_ROBOT; d[2] = 0U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_YOK, a.sys_komut);
 
     /* FAULT_INJECT yalnizca izin varken (debug derlemesi) */
     d[0] = SYS_KOMUT_ENJEKSIYON; d[1] = ENJ_NULL_YAZ; d[2] = 0U;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     a.enjeksiyon_izinli = 1U;
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[1] = ENJ_SAYISI;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[1] = ENJ_YOK;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
 
     /* F6 robot arizasi: izin (debug / simulator), robot ve kod sinirlari;
      * kod 0 onarim */
     TEST_ASSERT_EQUAL_UINT8(0U, a.robot_ariza_izinli);
     d[0] = SYS_KOMUT_ROBOT_ARIZA; d[1] = 3U; d[2] = HNG_ARIZA_COMM;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     a.robot_ariza_izinli = 1U;
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_ROBOT_ARIZA, a.sys_komut);
     d[2] = HNG_ARIZA_YOK;
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[2] = HNG_ARIZA_SAYISI;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[2] = HNG_ARIZA_COMM | HNG_ARIZA_KALICI;          /* kalici ariza */
-    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_TAMAM, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[2] = HNG_ARIZA_KALICI;                            /* kalici onarim yok */
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[2] = HNG_ARIZA_SAYISI | HNG_ARIZA_KALICI;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[2] = 0x0100U | HNG_ARIZA_MOTOR;                   /* ust bayt */
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
     d[1] = HNG_AZAMI_ROBOT; d[2] = HNG_ARIZA_MOTOR;
-    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_holding_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_DEGER, regmap_guvenli_yaz(&a, REG_HR_SYS_KOMUT, 3U, d));
 
     /* Blok disi */
-    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_yaz(&a, REG_HR_SYS_ARG2, 2U, d));
+    TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_guvenli_yaz(&a, REG_HR_SYS_ARG2, 2U, d));
     TEST_ASSERT_EQUAL_INT(REG_HATA_ADRES, regmap_holding_oku(&a, 19U, 2U, r));
 }
 

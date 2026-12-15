@@ -30,18 +30,20 @@ static const blok_t input_bloklari[] =
     { REG_IN_URUN_TABAN,    REG_IN_URUN_BOYU },
     { REG_IN_IS_TABAN,      REG_IN_IS_BOYU },
     { REG_IN_DEVIR_TABAN,   REG_IN_DEVIR_BOYU },
-    { REG_IN_SECURE_RESP,   REG_IN_SECURE_RESP_BOYU }
+    { REG_IN_SECURE_RESP,   REG_IN_SECURE_RESP_BOYU },
+    { REG_IN_SECURE_STAT,   REG_IN_SECURE_STAT_BOYU }
 };
 
 #define INPUT_BLOK_SAYISI   (sizeof(input_bloklari) / sizeof(input_bloklari[0]))
 
 /* Holding bloklari: ayarlar 0-3, siparis komutu 10-12 (F4), sistem komutu
- * 20-22 (F5). */
+ * 20-22 (F5), guvenli posta kutusu 1000-1070 (F7). */
 static const blok_t holding_bloklari[] =
 {
     { REG_HR_TELEM_PERIOD_MS, REG_HR_SAYISI },
     { REG_HR_ORDER_SKU,       REG_HR_SIPARIS_SAYISI },
-    { REG_HR_SYS_KOMUT,       REG_HR_SYS_SAYISI }
+    { REG_HR_SYS_KOMUT,       REG_HR_SYS_SAYISI },
+    { REG_HR_SECURE_REQ,      REG_HR_SECURE_REQ_BOYU }
 };
 
 #define HOLDING_BLOK_SAYISI (sizeof(holding_bloklari) / sizeof(holding_bloklari[0]))
@@ -363,9 +365,17 @@ static uint16_t f4_registeri(const regmap_goruntu_t *g, uint16_t a)
     {
         d = g->devir[a - REG_IN_DEVIR_TABAN];
     }
+    else if ((a >= REG_IN_SECURE_RESP) && (a < (REG_IN_SECURE_RESP + REG_IN_SECURE_RESP_BOYU)))
+    {
+        d = g->guvenli_yanit[a - REG_IN_SECURE_RESP];
+    }
+    else if ((a >= REG_IN_SECURE_STAT) && (a < (REG_IN_SECURE_STAT + REG_IN_SECURE_STAT_BOYU)))
+    {
+        d = g->guvenli_sayac[a - REG_IN_SECURE_STAT];
+    }
     else
     {
-        /* F7/F8 bloklari: henuz doldurulmuyor */
+        /* F8 zamanlama tablosu: henuz doldurulmuyor */
     }
     return d;
 }
@@ -487,7 +497,7 @@ reg_sonuc_t regmap_holding_oku(const regmap_ayarlar_t *a, uint16_t adres, uint16
             case REG_HR_ORDER_KM:           d = a->siparis_km; break;
             case REG_HR_SYS_ARG1:           d = a->sys_arg1; break;
             case REG_HR_SYS_ARG2:           d = a->sys_arg2; break;
-            default:                        d = 0U; break;     /* COMMAND, SYS_KOMUT: tek seferlik */
+            default:                        d = 0U; break;     /* COMMAND, SYS_KOMUT: tek seferlik; posta kutusu */
             }
             cikis[i] = d;
         }
@@ -598,8 +608,17 @@ static reg_sonuc_t sys_komut_gecerli(const regmap_ayarlar_t *a, uint16_t komut,
     return sonuc;
 }
 
-reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t adet,
-                               const uint16_t *giris)
+/* F7: duz Modbus'tan yazilamayan register'lar (posta kutusu dahil). */
+static int korumali(uint16_t r)
+{
+    return ((r == REG_HR_RNG_SEED) || (r == (REG_HR_RNG_SEED + 1U)) ||
+            ((r >= REG_HR_ORDER_SKU) && (r < (REG_HR_ORDER_SKU + REG_HR_SIPARIS_SAYISI))) ||
+            ((r >= REG_HR_SYS_KOMUT) && (r < (REG_HR_SYS_KOMUT + REG_HR_SYS_SAYISI))) ||
+            (r >= REG_HR_SECURE_REQ)) ? 1 : 0;
+}
+
+static reg_sonuc_t holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t adet,
+                               const uint16_t *giris, int guvenli)
 {
     reg_sonuc_t sonuc = REG_HATA_ADRES;
 
@@ -616,6 +635,17 @@ reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t ade
         {
             uint16_t const r = (uint16_t)(adres + i);
 
+            if ((korumali(r) != 0) && ((guvenli == 0) || (r >= REG_HR_SECURE_REQ)))
+            {
+                sonuc = REG_HATA_ADRES;
+                break;
+            }
+            if ((guvenli != 0) && (a->filo_uretimi_izinli == 0U) &&
+                ((r == REG_HR_RNG_SEED) || (r == (REG_HR_RNG_SEED + 1U))))
+            {
+                sonuc = REG_HATA_DEGER;     /* filo yeniden uretimi: debug */
+                break;
+            }
             if (holding_degeri_gecerli(r, giris[i]) != REG_TAMAM)
             {
                 sonuc = REG_HATA_DEGER;
@@ -687,6 +717,18 @@ reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t ade
     }
 
     return sonuc;
+}
+
+reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t adet,
+                               const uint16_t *giris)
+{
+    return holding_yaz(a, adres, adet, giris, 0);
+}
+
+reg_sonuc_t regmap_guvenli_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t adet,
+                               const uint16_t *giris)
+{
+    return holding_yaz(a, adres, adet, giris, 1);
 }
 
 reg_sonuc_t regmap_coil_oku(const regmap_ayarlar_t *a, uint16_t adres, uint16_t adet,

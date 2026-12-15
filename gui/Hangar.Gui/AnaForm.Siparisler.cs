@@ -138,7 +138,7 @@ internal sealed partial class AnaForm
         otomatikStokKutusu.Click += OtomatikStokKutusu_Click;
 
         ipucu.SetToolTip(siparisDugmesi,
-            "SKU, km ve COMMAND = 1 tek FC16 ile yazılır (holding 10-12).\n" +
+            "ORDER_NEW komutu (komut 1, SKU, km) güvenli posta kutusundan gider (F7, AES-GCM).\n" +
             "Dispatcher stoktan bir ürün ayırır: PICK → INSPECT → TRANSFER → LOAD.\n" +
             "Stok yoksa sipariş STOK BEKLİYOR olur; otomatik stok açıksa girişe ürün gelir.");
         ipucu.SetToolTip(urunGetirDugmesi,
@@ -203,7 +203,7 @@ internal sealed partial class AnaForm
             bekleyenKomutAdi = ad;
             komutSonucuEtiketi.ForeColor = SystemColors.ControlText;
             komutSonucuEtiketi.Text = $"Son komut: {ad} gönderildi, sonuç bekleniyor…";
-            Bildir($"{ad} karta yazıldı (FC16, holding 10-12).");
+            Bildir($"{ad} kart tarafından kabul edildi (güvenli posta kutusu).");
         }
         else
         {

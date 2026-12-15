@@ -15,6 +15,7 @@
 #include "net_tx.h"
 #include "telemetri.h"
 #include "modbus_srv.h"
+#include "oturum.h"
 #include "filo.h"
 #include "logger.h"
 #include "wdg.h"
@@ -103,19 +104,34 @@ static uint32_t gonder(const uint8_t *veri, size_t boy, const struct freertos_so
     return tamam;
 }
 
+/* F7: oturum aciksa cerceve FLAGS.AUTH ve GMAC etiketiyle gider (oturum.h).
+ * Sayac her cercevede artar (gonderme basarisiz olsa da): PC'deki SEQ
+ * boslugu kaybi gosterir ve ayni anahtarla nonce hicbir zaman tekrar etmez.
+ * Etiket hesaplanamazsa cerceve gonderilmez (etiketsiz telemetri PC'de
+ * zaten reddedilir). */
 static void telemetri_gonder(void)
 {
     uint8_t const adet = filo_kopyala(tlm_robotlar);
+    const oturum_t *const o = modbus_srv_oturum();
+    uint8_t const imzali = ((o != NULL) && (o->hazir != 0U)) ? 1U : 0U;
+    uint32_t const sayac = g_net_tx.telemetri_sayac;
     size_t yazilan = 0U;
 
-    if (tlm_cerceve_kodla(tlm_robotlar, adet, g_net_tx.telemetri_sira,
+    if (tlm_cerceve_kodla(tlm_robotlar, adet, (uint16_t)sayac, imzali,
                           tlm_cerceve, sizeof(tlm_cerceve), &yazilan) == CERCEVE_TAMAM)
     {
-        /* SEQ gonderme basarisiz olsa da artar: PC'deki bosluk kaybi gosterir. */
-        g_net_tx.telemetri_sira++;
-        if (gonder(tlm_cerceve, yazilan, &pc_telemetri) != 0U)
+        g_net_tx.telemetri_sayac = sayac + 1U;
+        if ((imzali != 0U) && (oturum_tlm_imzala(o, sayac, tlm_cerceve, (uint32_t)yazilan) != KRIPTO_TAMAM))
+        {
+            g_net_tx.imza_hatasi++;
+        }
+        else if (gonder(tlm_cerceve, yazilan, &pc_telemetri) != 0U)
         {
             g_net_tx.telemetri++;
+        }
+        else
+        {
+            /* gonderme_hatasi gonder() icinde sayildi */
         }
     }
 }

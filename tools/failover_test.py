@@ -6,8 +6,8 @@ PC simulatorune baglanir. Her ariza turu icin (varsayilan COMM, MOTOR,
 BATARYA, TAKILI):
   1. iki siparis verir, siparis isini tasiyan (tercihen urunu ustunde) bir
      robot secer,
-  2. robota ariza enjekte eder (HR 20-22: SYS_KOMUT_ROBOT_ARIZA = 6,
-     arg1 robot k, arg2 HNG_ARIZA_*; FC16 tek istek),
+  2. robota ariza enjekte eder (F7: posta kutusundan SISTEM komutu
+     ROBOT_ARIZA = 6, arg1 robot k, arg2 HNG_ARIZA_*),
   3. Dispatcher'in arizayi gormesini (IN 1609 ARIZALI_MASKE bit k) ve isin
      yeni robota atanmasini (IN 1602 DEVIR artar) bekler,
   4. robotun onarilmasini bekler: COMM 5 s, TAKILI 3 s sonra kendini
@@ -41,10 +41,10 @@ Simulatorde robot arizasi hep aciktir:
     build/host/modbus_sim 1502 12345 --tlm 0 --bus 0
     python tools/failover_test.py --ip 127.0.0.1 --port 1502
 Kartta yalnizca FAULT_INJECT'li derlemede (Debug) acik; Release'de komut
-exception 03 ile reddedilir (IN 1611 = 0).
+posta kutusu IZIN ile reddeder (IN 1611 = 0).
 Test sirasinda arayuzden siparis verilmemeli. Cikis kodu: 0 = gecti,
 1 = en az bir denetim basarisiz, 2 = baglanti / on kosul hatasi.
-Yalnizca Python standart kutuphanesi.
+F7 icin cryptography paketi gerekir (tools/hangar_guvenli.py).
 """
 import argparse
 import os
@@ -53,6 +53,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from modbus_test import Istemci, ModbusHatasi, Rapor, robot_coz  # noqa: E402
+import hangar_guvenli as hg  # noqa: E402
 from siparis_test import (Izleyici, siparis_ver, siparis_tablosu,  # noqa: E402
                           AKTIF_SIPARIS, SIP_TESLIM, SIP_BASARISIZ, URUN_TASINAN)
 
@@ -60,7 +61,6 @@ from siparis_test import (Izleyici, siparis_ver, siparis_tablosu,  # noqa: E402
 IN_SISTEM_DURUMU, IN_ROBOT_SAYISI = 1, 4
 SISTEM = {0: "INIT", 1: "RUN", 2: "ESTOP", 3: "SAFE"}
 ROBOT_TABAN, ROBOT_BLOK = 100, 16
-HR_SYS_KOMUT = 20
 SYS_KOMUT_ROBOT_ARIZA = 6
 
 DEVIR, DEVIR_BOYU = 1600, 32
@@ -141,7 +141,8 @@ def devir_oku(m):
 
 
 def ariza_yaz(m, k, kod):
-    m.registerler_yaz(HR_SYS_KOMUT, [SYS_KOMUT_ROBOT_ARIZA, k, kod])
+    """ROBOT_ARIZA (F7: posta kutusu); POSTA_* sonucunu dondurur."""
+    return hg.oturum(m).sistem(SYS_KOMUT_ROBOT_ARIZA, k, kod)
 
 
 def aday_bul(m, adet, siparisler, urunlu):
@@ -199,10 +200,9 @@ def senaryo(m, iz, r, ad, adet, arg, sira):
           f"{', '.join('%02X' % b for b in bos) if bos else 'YOK (is bekleyecek)'}")
     d0 = devir_oku(m)
     t0 = time.perf_counter()
-    try:
-        ariza_yaz(m, k, kod)
-    except ModbusHatasi as h:
-        r.denetle(f"{ad}: ariza komutu kabul", False, str(h))
+    p = ariza_yaz(m, k, kod)
+    if p != hg.TAMAM:
+        r.denetle(f"{ad}: ariza komutu kabul", False, f"({hg.SONUC.get(p, p)})")
         return
 
     # 3. tespit ve devir
@@ -375,7 +375,7 @@ def main():
         if d[DV_IZINLI] != 1:
             print("On kosul: robot arizasi bu derlemede kapali (IN 1611 = 0); kartta "
                   "FAULT_INJECT'li Debug derlemesi gerekir.")
-            r.hata_bekle("izin yokken ROBOT_ARIZA -> exception 03", 3, lambda: ariza_yaz(m, 0, 3))
+            r.denetle("izin yokken ROBOT_ARIZA -> IZIN", ariza_yaz(m, 0, 3) == hg.IZIN)
             return 2
         if d[DV_MASKE] != 0:
             print(f"On kosul: arizali robot var (maske {d[DV_MASKE]:#06x}).")
@@ -388,10 +388,10 @@ def main():
         print(f"  {adet} robot; devir sayaclari: ariza {d[DV_ROBOT_ARIZA]}, devir {d[DV_DEVIR]}, "
               f"en uzun devir {d[DV_EN_UZUN_DEVIR_MS]} ms, STALE {d[DV_STALE]}")
 
-        print("\nGecersiz komutlar (exception 03)")
-        r.hata_bekle("robot k >= 16", 3, lambda: ariza_yaz(m, 16, 3))
-        r.hata_bekle("ariza kodu >= 5", 3, lambda: ariza_yaz(m, 0, 5))
-        r.hata_bekle("yalniz KALICI bayragi (0x40)", 3, lambda: ariza_yaz(m, 0, ARIZA_KALICI))
+        print("\nGecersiz komutlar (posta kutusu DEGER)")
+        r.denetle("robot k >= 16", ariza_yaz(m, 16, 3) == hg.DEGER)
+        r.denetle("ariza kodu >= 5", ariza_yaz(m, 0, 5) == hg.DEGER)
+        r.denetle("yalniz KALICI bayragi (0x40)", ariza_yaz(m, 0, ARIZA_KALICI) == hg.DEGER)
 
         for i, t in enumerate(turler):
             senaryo(m, iz, r, t, adet, arg, i)
@@ -405,7 +405,7 @@ def main():
               f"{d[DV_SV_EN_UZUN_DS] / 10:.1f} s; tasinan urun {iz.son[URUN_TASINAN]}")
         r.denetle("envanter her ornekte tutarli", iz.tutarsiz == 0, f"({iz.tutarsiz}/{iz.ornek})")
         r.denetle("sonda arizali robot yok", d[DV_MASKE] == 0, f"(maske {d[DV_MASKE]:#06x})")
-    except (OSError, ValueError, ModbusHatasi) as h:
+    except (OSError, ValueError, ModbusHatasi, hg.GuvenliHata) as h:
         print(f"Baglanti / protokol hatasi: {h}")
         return 2
     finally:

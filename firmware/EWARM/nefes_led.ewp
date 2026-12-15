@@ -237,6 +237,8 @@
                     <state>HSE_VALUE=5000000</state>
                     <state>STM32H7</state>
                     <state>DATA_IN_D2_SRAM</state>
+                    <state>TF_PSA_CRYPTO_CONFIG_FILE="hng_kripto_config.h"</state>
+                    <state>__STDC_WANT_LIB_EXT1__=0</state>
                 </option>
                 <option>
                     <name>CCPreprocFile</name>
@@ -364,6 +366,7 @@
                     <state>$PROJ_DIR$\..\App\diag</state>
                     <state>$PROJ_DIR$\..\App\dispatch</state>
                     <state>$PROJ_DIR$\..\App\safety</state>
+                    <state>$PROJ_DIR$\..\App\sec</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\STM32H7xx_HAL_Driver\Inc</state>
@@ -373,6 +376,15 @@
                     <state>$PROJ_DIR$\..\Middlewares\FreeRTOS-Plus-TCP\source\portable\Compiler\IAR</state>
                     <state>$PROJ_DIR$\..\Middlewares\FreeRTOS-Plus-TCP\source\portable\NetworkInterface\include</state>
                     <state>$PROJ_DIR$\..\Middlewares\FreeRTOS-Plus-TCP\source\portable\NetworkInterface\STM32\Drivers\H7</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\include</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\include</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\pqcp\include</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\core</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\dispatch</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\extras</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\platform</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\utilities</state>
                 </option>
                 <option>
                     <name>CCStdIncCheck</name>
@@ -1385,6 +1397,8 @@
                     <state>HSE_VALUE=5000000</state>
                     <state>STM32H7</state>
                     <state>DATA_IN_D2_SRAM</state>
+                    <state>TF_PSA_CRYPTO_CONFIG_FILE="hng_kripto_config.h"</state>
+                    <state>__STDC_WANT_LIB_EXT1__=0</state>
                 </option>
                 <option>
                     <name>CCPreprocFile</name>
@@ -1512,6 +1526,7 @@
                     <state>$PROJ_DIR$\..\App\diag</state>
                     <state>$PROJ_DIR$\..\App\dispatch</state>
                     <state>$PROJ_DIR$\..\App\safety</state>
+                    <state>$PROJ_DIR$\..\App\sec</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\CMSIS\Device\ST\STM32H7xx\Include</state>
                     <state>$PROJ_DIR$\..\Drivers\STM32H7xx_HAL_Driver\Inc</state>
@@ -1521,6 +1536,15 @@
                     <state>$PROJ_DIR$\..\Middlewares\FreeRTOS-Plus-TCP\source\portable\Compiler\IAR</state>
                     <state>$PROJ_DIR$\..\Middlewares\FreeRTOS-Plus-TCP\source\portable\NetworkInterface\include</state>
                     <state>$PROJ_DIR$\..\Middlewares\FreeRTOS-Plus-TCP\source\portable\NetworkInterface\STM32\Drivers\H7</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\include</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\include</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\pqcp\include</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\core</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\dispatch</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\extras</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\platform</state>
+                    <state>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\utilities</state>
                 </option>
                 <option>
                     <name>CCStdIncCheck</name>
@@ -2551,6 +2575,39 @@
                 <name>$PROJ_DIR$\..\App\safety\sys_olaylar.h</name>
             </file>
         </group>
+        <group>
+            <name>sec</name>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\anahtar.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\hng_kripto_config.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\kripto.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\kripto.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\kripto_rng.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\oturum.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\oturum.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\posta_kutusu.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\posta_kutusu.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\..\App\sec\secrets.example.h</name>
+            </file>
+        </group>
     </group>
     <group>
         <name>Application</name>
@@ -2805,6 +2862,63 @@
         </file>
         <file>
             <name>$PROJ_DIR$\..\Drivers\STM32H7xx_HAL_Driver\Src\stm32h7xx_hal_rcc.c</name>
+        </file>
+    </group>
+    <group>
+        <name>TF-PSA-Crypto</name>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\aes.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\block_cipher.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\utilities\constant_time.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\gcm.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\platform\platform.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\platform\platform_util.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\core\psa_crypto.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\psa_crypto_aead.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\psa_crypto_cipher.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\core\psa_crypto_client.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\core\psa_crypto_driver_wrappers_no_static.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\psa_crypto_hash.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\psa_crypto_mac.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\psa_crypto_rsa.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\core\psa_crypto_slot_management.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\core\psa_util.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\psa_util_internal.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\Middlewares\TF-PSA-Crypto\drivers\builtin\src\sha256.c</name>
         </file>
     </group>
     <group>

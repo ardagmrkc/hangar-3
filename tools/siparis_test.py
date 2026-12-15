@@ -2,7 +2,7 @@
 """HANGAR-3 F4: 50 siparis kabul testi (Modbus TCP).
 
 Karta (varsayilan 192.168.10.2:502) ya da PC simulatorune baglanir, siparis
-komutunu (HR 10-12: ORDER_SKU, ORDER_KM, COMMAND; FC16 tek istek) yazar ve
+komutunu (F7: ORDER_NEW, guvenli posta kutusu HR 1000) gonderir ve
 Dispatcher ozet blogunu (IN 600-647) ile siparis tablosunu (IN 650-761)
 izleyerek F4 kabul olcutunu denetler: "50 siparis sonuclaniyor, envanter
 tutarli".
@@ -26,7 +26,7 @@ hizlandirilir (betige de ayni --hiz verilir; aralik ve zaman asimi bolunur):
 Test sirasinda arayuzden siparis verilmemeli (sayaclar farkla olculur).
 AUTO_RESTOCK coil'i test sonunda eski degerine geri yazilir.
 Cikis kodu: 0 = gecti, 1 = en az bir denetim basarisiz, 2 = baglanti /
-on kosul hatasi. Yalnizca Python standart kutuphanesi.
+on kosul hatasi. F7 icin cryptography paketi gerekir (tools/hangar_guvenli.py).
 """
 import argparse
 import os
@@ -35,12 +35,12 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from modbus_test import Istemci, ModbusHatasi, Rapor  # noqa: E402
+import hangar_guvenli as hg  # noqa: E402
 
 # ---- ICD (firmware/App/net/regmap.h, dispatch/*.h ile ayni) ----------------
 IN_SISTEM_DURUMU, IN_ROBOT_SAYISI = 1, 4
 SISTEM = {0: "INIT", 1: "RUN", 2: "ESTOP", 3: "SAFE"}
 COIL_AUTO_RESTOCK = 3
-HR_ORDER_SKU = 10           # 10 sku, 11 km, 12 COMMAND
 KOMUT_SIPARIS = 1
 
 DSP, DSP_BOYU = 600, 48
@@ -133,10 +133,12 @@ class Izleyici:
 
 
 def siparis_ver(m, iz, sku, km, bekleme):
-    """COMMAND yazar, Dispatcher'in komutu islemesini bekler (kartta CmdQueue,
-    en gec 50 ms). Dondurur: (DSP_SONUC_*, siparis id)."""
+    """ORDER_NEW gonderir, Dispatcher'in komutu islemesini bekler (kartta
+    CmdQueue, en gec 50 ms). Dondurur: (DSP_SONUC_*, siparis id); posta kutusu
+    reddederse (None, 0)."""
     once = iz.oku()[KOMUT_SAYACI]
-    m.registerler_yaz(HR_ORDER_SKU, [sku, km, KOMUT_SIPARIS])
+    if hg.oturum(m).siparis(KOMUT_SIPARIS, sku, km) != hg.TAMAM:
+        return None, 0
     son_an = time.monotonic() + bekleme
     while True:
         d = iz.oku()
@@ -325,7 +327,7 @@ def main():
         r.denetle("semaforlar baslangic degerini asmadi (DockSem 2, ChargeSem 2)", not iz.semafor_asimi,
                   f"({iz.semafor_asimi[:3]})")
         r.denetle(f"kontrol tablasi en fazla {K_KAPASITE} urun", iz.k_asimi == 0)
-    except (OSError, ValueError, ModbusHatasi) as h:
+    except (OSError, ValueError, ModbusHatasi, hg.GuvenliHata) as h:
         r.denetle("beklenmeyen hata", False, f"({type(h).__name__}: {h})")
     finally:
         if eski_oto is not None:

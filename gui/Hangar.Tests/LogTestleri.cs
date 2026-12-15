@@ -264,6 +264,7 @@ public class F5SimTestleri
         using SimSureci sim = SimSureci.Baslat(logPortu: port, ek: "--fault 5");
         using EasyModbusBaglanti m = new();
         m.Baglan("127.0.0.1", sim.Port, 1000);
+        PostaIstemcisi posta = new(OnPaylasimliAnahtar.Yukle());
 
         // Fault kaydi (sim: ASSERT, Dispatcher, satir 123) ve korunan kara kutu
         FaultKaydi f = TaniCozucu.Fault(m.InputOku(Icd.InFaultRecord, Icd.InFaultRecordBoyu))!;
@@ -277,7 +278,7 @@ public class F5SimTestleri
         Assert.That(log.Anlik().Canli.Any(s => s.Kayit.Olay == OlayKodu.Boot), Is.True, "EVT_BOOT");
 
         // BLACKBOX_DUMP: 51 kayit REPLAY ile, son kayit FAULT_RECORD
-        m.HoldingYaz(Icd.HrSysKomut, new SistemKomutu(SistemKomutTuru.KaraKutu).Registerler());
+        posta.Gonder(m, new SistemKomutu(SistemKomutTuru.KaraKutu).PostaMetni());
         Bekle(() => log.Anlik().DokumTamam);
         LogAnlik a = log.Anlik();
         Assert.That(a.DokumTamam, Is.True);
@@ -288,24 +289,23 @@ public class F5SimTestleri
         Assert.That(TaniCozucu.Guvenlik(m.InputOku(Icd.InGuvenlikTaban, Icd.InGuvenlikBoyu))!.KorunanKayit, Is.Zero);
 
         // MODE_SET: depo B YANGIN -> DEPOT_MODE_B, MODE_CHANGE logu; sonra NORMAL
-        m.HoldingYaz(Icd.HrSysKomut, new SistemKomutu(SistemKomutTuru.Mod, 1, (ushort)DepoModu.Yangin).Registerler());
+        posta.Gonder(m, new SistemKomutu(SistemKomutTuru.Mod, 1, (ushort)DepoModu.Yangin).PostaMetni());
         Bekle(() => m.InputOku(Icd.InDepotModeA + 1, 1)[0] == (ushort)DepoModu.Yangin);
         Assert.That(m.InputOku(Icd.InDepotModeA + 1, 1)[0], Is.EqualTo((ushort)DepoModu.Yangin));
         Bekle(() => log.Anlik().Canli.Any(s => s.Kayit.Olay == OlayKodu.ModeChange));
         Assert.That(log.Anlik().Canli.Single(s => s.Kayit.Olay == OlayKodu.ModeChange).Aciklama,
                     Is.EqualTo("depo B: NORMAL → YANGIN"));
-        m.HoldingYaz(Icd.HrSysKomut, new SistemKomutu(SistemKomutTuru.Mod, 1, 0).Registerler());
+        posta.Gonder(m, new SistemKomutu(SistemKomutTuru.Mod, 1, 0).PostaMetni());
 
         // Gecersiz CAPS_OVERRIDE: NACK
-        m.HoldingYaz(Icd.HrSysKomut, new SistemKomutu(SistemKomutTuru.Caps, 0, (ushort)Yetenek.Carry).Registerler());
+        posta.Gonder(m, new SistemKomutu(SistemKomutTuru.Caps, 0, (ushort)Yetenek.Carry).PostaMetni());
         Bekle(() => TaniCozucu.Guvenlik(m.InputOku(Icd.InGuvenlikTaban, Icd.InGuvenlikBoyu))!.CapsRed == 1);
         g = TaniCozucu.Guvenlik(m.InputOku(Icd.InGuvenlikTaban, Icd.InGuvenlikBoyu))!;
         Assert.That((g.SonKomut, g.SonSonuc, g.CapsRed), Is.EqualTo((SistemKomutTuru.Caps, SistemSonucu.Red, (ushort)1)));
 
-        // FAULT_INJECT simulatorde (release gibi) exception 03
-        ModbusIstisnasi e = Assert.Throws<ModbusIstisnasi>(() =>
-            m.HoldingYaz(Icd.HrSysKomut, new SistemKomutu(SistemKomutTuru.Enjeksiyon, 1).Registerler()))!;
-        Assert.That(e.Kod, Is.EqualTo(Icd.HataDeger));
+        // FAULT_INJECT simulatorde (release gibi) kapali: posta kutusu IZIN
+        Assert.That(posta.Gonder(m, new SistemKomutu(SistemKomutTuru.Enjeksiyon, 1).PostaMetni()),
+                    Is.EqualTo(PostaSonucu.Izin));
 
         Assert.That(log.Anlik().KayipKayit, Is.Zero, "SEQ boslugu yok");
     }

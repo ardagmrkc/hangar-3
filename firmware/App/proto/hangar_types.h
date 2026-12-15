@@ -72,6 +72,9 @@
 #define HNG_TIP_ESTOP           0x7FU
 #define HNG_TIP_ACK             0x80U   /* ACK / NACK */
 #define HNG_TIP_LOG_RECORD      0x90U
+/* F7 guvenli posta kutusu: dokumanin tablosunda kodu olmayan komutlar */
+#define HNG_TIP_SISTEM          0xA0U   /* BLACKBOX_DUMP, FAULT_INJECT, ROBOT_ARIZA */
+#define HNG_TIP_FILO_URET       0xA1U   /* filo yeniden uretimi (tohum, debug)      */
 #define HNG_TIP_STATS           0xF0U
 
 /* ---- SRC / DST: dugum adresleri ---------------------------------------- */

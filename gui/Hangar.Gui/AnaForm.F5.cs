@@ -6,7 +6,7 @@ namespace Hangar.Gui;
 /// F5 sekmeleri: "Mod ve guvenlik" (E-STOP, depo modlari, CAPS_OVERRIDE),
 /// "Fault ve kara kutu" (fault kaydi 400-431, addr2line, BLACKBOX_DUMP,
 /// FAULT_INJECT) ve "Log" (UDP 5003, SQLite, SEQ boslugu gostergesi).
-/// Komutlar sistem komutu olarak (HR 20-22) ModbusWorker'a verilir.
+/// Komutlar ModbusWorker'a verilir; F7'den beri guvenli posta kutusundan gider.
 /// </summary>
 internal sealed partial class AnaForm
 {
@@ -125,9 +125,9 @@ internal sealed partial class AnaForm
             estopKaldirDugmesi,
             Not("E-STOP tek tıkla gider, onay sorulmaz; robotlar aynı anda\n" +
                 "durur. Kartta PC13 (mavi buton) da E-STOP kurar.\n" +
-                "Kaldırma şimdilik şifresiz bir sistem komutudur (TODO(F7):\n" +
-                "kimliği doğrulanmış güvenli posta kutusu). Coil 0'a 0 yazmak\n" +
-                "E-STOP'u kaldırmaz (exception 03)."),
+                "Kaldırma yalnızca kimliği doğrulanmış güvenli posta kutusundan\n" +
+                "gider (F7, AES-GCM). Coil 0'a 0 yazmak E-STOP'u kaldırmaz\n" +
+                "(exception 03)."),
             guvenliModUyarisi,
         ]);
 
@@ -194,7 +194,7 @@ internal sealed partial class AnaForm
         duzen.Controls.Add(Grup("Yetenek kısıtlaması (CAPS_OVERRIDE)", caps), 1, 1);
         FlowLayoutPanel komut = Dikey();
         komut.Controls.Add(sonKomutEtiketi);
-        duzen.Controls.Add(Grup("Son sistem komutu (HR 20-22, güvenlik bloğu 440-471)", komut), 0, 2);
+        duzen.Controls.Add(Grup("Son sistem komutu (posta kutusu, güvenlik bloğu 440-471)", komut), 0, 2);
         duzen.SetColumnSpan(duzen.GetControlFromPosition(0, 2)!, 2);
 
         estopKaldirDugmesi.Click += EstopKaldirDugmesi_Click;
@@ -202,8 +202,8 @@ internal sealed partial class AnaForm
         capsKaldirDugmesi.Click += async (_, _) => await CapsUygulaAsync(0xFFFF);
         robotKutusu.SelectedIndexChanged += (_, _) => CapsKutulariniDoldur();
         ipucu.SetToolTip(estopKaldirDugmesi,
-            "SYS_COMMAND = 2 (ESTOP_RELEASE). Geçici: F7'de kimliği doğrulanmış\n" +
-            "güvenli komutla değişecek (TODO(F7)).");
+            "ESTOP 0 komutu (ESTOP_RELEASE), güvenli posta kutusundan (F7):\n" +
+            "AES-128-GCM ile mühürlenir, kart sayaçla replay'i reddeder.");
 
         TabPage sayfa = new("Mod ve güvenlik");
         sayfa.Controls.Add(duzen);

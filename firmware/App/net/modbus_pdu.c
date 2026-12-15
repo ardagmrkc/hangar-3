@@ -275,7 +275,18 @@ static size_t coklu_yaz(const uint8_t *istek, size_t pdu_boyu, uint8_t *cevap,
             regs[i] = be16_oku(&istek[PDU_VERI + 5U + (2U * (size_t)i)]);
         }
 
-        s = regmap_holding_yaz(b->ayarlar, adres, adet, regs);
+        if ((adres == REG_HR_SECURE_REQ) && (b->posta != NULL))
+        {
+            /* F7: dogrulanamayan istek exception 03; dogrulanmis NACK
+             * yanit blogundadir. */
+            posta_sonuc_t const p = posta_isle(b->posta, b->ayarlar, istek[MBAP_UNIT], regs, adet);
+
+            s = (p < POSTA_BICIM) ? REG_TAMAM : REG_HATA_DEGER;
+        }
+        else
+        {
+            s = regmap_holding_yaz(b->ayarlar, adres, adet, regs);
+        }
         if (s != REG_TAMAM)
         {
             boy = hata_cevabi(istek, cevap, (uint8_t)s);

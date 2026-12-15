@@ -95,8 +95,23 @@
 #define REG_GV_CAPS_OVERRIDE        16U /* 16-31: robot k'nin caps_override'i  */
 #define REG_IN_TIMING_TABLE         500U    /* 500-559 (F8) */
 #define REG_IN_TIMING_TABLE_BOYU    60U
-#define REG_IN_SECURE_RESP          2000U   /* 2000-2071 (F7) */
+/* F7 guvenli posta kutusu yaniti 2000-2071: 2000 cerceve boyu (bayt, 0 yok),
+ * 2001-2070 cerceve baytlari (buyuk uclu paketli, 140 bayt), 2071 yedek. */
+#define REG_IN_SECURE_RESP          2000U
 #define REG_IN_SECURE_RESP_BOYU     72U
+/* F7 guvenli oturum sayaclari 2080-2095. 32 bit degerler ust kelime once. */
+#define REG_IN_SECURE_STAT          2080U
+#define REG_IN_SECURE_STAT_BOYU     16U
+#define REG_GS_SON_SAYAC            0U  /* 0-1: son kabul edilen istek sayaci  */
+#define REG_GS_KABUL                2U  /* 2-3: kabul edilen istek             */
+#define REG_GS_ETIKET_HATASI        4U  /* 4-5: SEC_TAG_FAIL                   */
+#define REG_GS_REPLAY               6U  /* 6-7: SEC_REPLAY                     */
+#define REG_GS_BICIM                8U  /* bicim hatasi (boy, VER, DIR)        */
+#define REG_GS_SON_SONUC            9U  /* POSTA_* (posta_kutusu.h)            */
+#define REG_GS_SON_TIP              10U /* son dogrulanan istegin HANGAR tipi  */
+#define REG_GS_TLM_SAYAC            11U /* 11-12: sonraki telemetri sayaci     */
+#define REG_GS_ARKA_UC              13U /* 0 yazilim GCM, 1 CRYP               */
+                                        /* 14-15 yedek                         */
 
 /* ---- F4: siparisler ------------------------------------------------------ */
 /* Ozet blogu 600-647. Sayaclar 16 bit, 0xFFFF'te doyar. */
@@ -233,10 +248,12 @@
 #define REG_HR_COMMAND              12U /* DSP_KOMUT_SIPARIS 1, DSP_KOMUT_URUN_GETIR 2 */
 #define REG_HR_SIPARIS_SAYISI       3U
 
-/* F5 sistem komutu 20-22: FC16 ile tek istekte yazilir; SYS_KOMUT her
- * zaman 0 okunur. Mod, CAPS ve E-STOP kaldirma SafetyQueue uzerinden Safety
- * gorevine gider; sonuc guvenlik blogunda (REG_GV_SON_SONUC).
- * TODO(F7): ESTOP_KALDIR, MOD ve CAPS guvenli posta kutusuna tasinacak. */
+/* F5 sistem komutu 20-22; SYS_KOMUT her zaman 0 okunur. Mod, CAPS ve
+ * E-STOP kaldirma SafetyQueue uzerinden Safety gorevine gider; sonuc
+ * guvenlik blogunda (REG_GV_SON_SONUC).
+ * F7: RNG_SEED (2-3), siparis komutu (10-12) ve sistem komutu (20-22) duz
+ * Modbus'tan yazilamaz (exception 02); yalnizca guvenli posta kutusu
+ * (posta_kutusu.c, regmap_guvenli_yaz) yazar. Okuma serbesttir. */
 #define REG_HR_SYS_KOMUT            20U
 #define REG_HR_SYS_ARG1             21U
 #define REG_HR_SYS_ARG2             22U
@@ -257,7 +274,11 @@
 #define SYS_SONUC_DEGISMEDI         3U  /* zaten oyleydi                       */
 #define SYS_SONUC_DOLU              4U  /* SafetyQueue dolu: tekrar deneyin    */
 #define REG_KM_VARSAYILAN           10U
-/* 1000-1070 SECURE_REQ (F7'de eklenecek; o zamana kadar gecersiz adres) */
+/* F7 guvenli posta kutusu istegi 1000-1070: 1000 cerceve boyu (bayt),
+ * 1001-1070 cerceve baytlari (buyuk uclu paketli). Tek FC16 ile 1000'den
+ * baslayarak tam yazilir; modbus_pdu.c posta_kutusu.c'ye verir. 0 okunur. */
+#define REG_HR_SECURE_REQ           1000U
+#define REG_HR_SECURE_REQ_BOYU      71U
 
 #define REG_TELEM_PERIYOT_ASGARI    50U
 #define REG_TELEM_PERIYOT_AZAMI     1000U
@@ -301,6 +322,9 @@ typedef struct
     uint16_t guvenlik[REG_IN_GUVENLIK_BOYU];
     /* F6: regmap_f4_kodla doldurur */
     uint16_t devir[REG_IN_DEVIR_BOYU];
+    /* F7: posta_kodla doldurur */
+    uint16_t guvenli_yanit[REG_IN_SECURE_RESP_BOYU];
+    uint16_t guvenli_sayac[REG_IN_SECURE_STAT_BOYU];
 } regmap_goruntu_t;
 
 /* F4 ozetinin dispatcher / envanter disindaki kaynaklari. */
@@ -339,6 +363,7 @@ typedef struct
     uint16_t sys_arg2;          /* HR 22 */
     uint8_t  enjeksiyon_izinli; /* 1: FAULT_INJECT kabul edilir (debug)   */
     uint8_t  robot_ariza_izinli;/* F6: 1: ROBOT_ARIZA kabul edilir (debug, simulator) */
+    uint8_t  filo_uretimi_izinli;/* F7: 1: FILO_URET (RNG_SEED) kabul edilir (debug, simulator) */
 } regmap_ayarlar_t;
 
 /* Acilis degerleri: TELEM 100 ms, LOG INFO, tohum 0, TELEMETRY_ENABLE 1,
@@ -359,8 +384,14 @@ reg_sonuc_t regmap_discrete_oku(const regmap_goruntu_t *g, uint16_t adres, uint1
                                 uint8_t *cikis);
 
 /* Yazmalar atomiktir: once butun adresler ve degerler denetlenir, biri
- * gecersizse hicbiri yazilmaz. */
+ * gecersizse hicbiri yazilmaz. Duz Modbus yolu: korumali register'lar
+ * (RNG_SEED, siparis ve sistem komutu) ve posta kutusu REG_HATA_ADRES. */
 reg_sonuc_t regmap_holding_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t adet,
+                               const uint16_t *giris);
+/* Kimligi dogrulanmis yol (yalnizca posta_kutusu.c): korumali register'lar
+ * da yazilir. RNG_SEED (filo yeniden uretimi) yalnizca filo_uretimi_izinli
+ * iken (debug derlemesi, simulator). */
+reg_sonuc_t regmap_guvenli_yaz(regmap_ayarlar_t *a, uint16_t adres, uint16_t adet,
                                const uint16_t *giris);
 /* deger: 0 veya 1. E-STOP coil'ine 1 yazmak kilitlenir; 0 yazmak (E-STOP
  * kaldirma) kimlik dogrulama ister (HNG-S-02, F7: guvenli posta kutusu),

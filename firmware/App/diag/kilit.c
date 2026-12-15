@@ -41,7 +41,7 @@ static const UBaseType_t kaynak_baslangic[KAYNAK_SAYISI] =
 
 static const char *const mutex_adi[KILIT_SAYISI] =
 {
-    "", "JobTableMtx", "ReservMtx", "InventoryMtx"
+    "", "JobTableMtx", "ReservMtx", "InventoryMtx", "CryptoMtx"
 };
 
 static const char *const kaynak_adi[KAYNAK_SAYISI] =

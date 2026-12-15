@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "regmap.h"
+#include "posta_kutusu.h"
 
 #define MB_TCP_PORT             502U
 #define MB_UNIT_ID              1U
@@ -57,6 +58,9 @@ typedef struct
 {
     const regmap_goruntu_t *goruntu;
     regmap_ayarlar_t       *ayarlar;
+    /* F7: HR 1000'den baslayan FC16 buraya gider (NULL: exception 02).
+     * POSTA_BICIM / ETIKET / REPLAY / OTURUM_YOK exception 03 doner. */
+    posta_kutusu_t         *posta;
 } modbus_baglam_t;
 
 /* TCP akisinin basinda tam bir ADU var mi? MB_ADU_TAM ise *adu_boyu

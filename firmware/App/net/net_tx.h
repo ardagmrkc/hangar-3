@@ -56,7 +56,9 @@ typedef struct
     uint32_t gelen_atilan;      /* 5001'e gelip atilan paket                */
     uint32_t log;               /* 5003'e gonderilen LOG_RECORD (F5)        */
     uint32_t en_az_yigin;       /* kelime                                   */
-    uint16_t telemetri_sira;    /* bir sonraki TELEMETRY SEQ                */
+    uint32_t telemetri_sayac;   /* bir sonraki telemetri sayaci: SEQ alt 16
+                                   biti, GMAC nonce'u (F7); IN 2091-2092    */
+    uint32_t imza_hatasi;       /* GMAC hesaplanamadi, cerceve gonderilmedi */
 } net_tx_durumu_t;
 
 extern net_tx_durumu_t g_net_tx;

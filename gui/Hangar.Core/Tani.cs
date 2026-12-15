@@ -27,7 +27,7 @@ public enum SistemKomutTuru : ushort
 {
     Yok = 0,
     KaraKutu = 1,       // BLACKBOX_DUMP
-    EstopKaldir = 2,    // ESTOP_RELEASE (TODO(F7): guvenli posta kutusu)
+    EstopKaldir = 2,    // ESTOP_RELEASE (F7: yalnizca guvenli posta kutusundan)
     Mod = 3,            // MODE_SET: arg1 depo, arg2 mod
     Caps = 4,           // CAPS_OVERRIDE: arg1 robot k, arg2 maske
     Enjeksiyon = 5,     // FAULT_INJECT: arg1 tur (yalnizca debug)

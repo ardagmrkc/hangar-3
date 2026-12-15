@@ -14,8 +14,9 @@
  *   +10 4  z             +21 1  ariza kodu
  *                        +22 2  job_id
  *                        +24 2  job_epoch
- * Cerceve: TYPE 0x02, SRC 01 (STM32 cekirdek), DST 00 (PC), FLAGS 0
- * (F7'de AUTH + GMAC etiketi), yuk = robot_sayisi x 26 bayt, id sirasiyla.
+ * Cerceve: TYPE 0x02, SRC 01 (STM32 cekirdek), DST 00 (PC), yuk =
+ * robot_sayisi x 26 bayt, id sirasiyla. F7: FLAGS.AUTH = 1 ve CRC'den sonra
+ * 16 bayt GMAC etiketi (oturum_tlm_imzala; kodlayici yeri sifirla ayirir).
  */
 #ifndef TELEMETRI_H
 #define TELEMETRI_H
@@ -26,7 +27,8 @@
 #include "robot.h"
 
 #define TLM_ROBOT_BOYU      26U
-#define TLM_CERCEVE_AZAMI   (HNG_BASLIK_BOYU + (HNG_AZAMI_ROBOT * TLM_ROBOT_BOYU) + HNG_CRC_BOYU)  /* 430 */
+#define TLM_CERCEVE_AZAMI   (HNG_BASLIK_BOYU + (HNG_AZAMI_ROBOT * TLM_ROBOT_BOYU) + HNG_CRC_BOYU + \
+                             HNG_ETIKET_BOYU)   /* 446 */
 
 void tlm_robot_kodla(const robot_t *r, uint8_t cikis[TLM_ROBOT_BOYU]);
 
@@ -34,8 +36,9 @@ void tlm_robot_kodla(const robot_t *r, uint8_t cikis[TLM_ROBOT_BOYU]);
  * last_hb_us) degismez. */
 void tlm_robot_coz(const uint8_t giris[TLM_ROBOT_BOYU], robot_t *r);
 
-/* robotlar[0 .. adet-1] icin TELEMETRY cercevesi. adet 1..16. */
-cerceve_sonuc_t tlm_cerceve_kodla(const robot_t *robotlar, uint8_t adet, uint16_t sira,
+/* robotlar[0 .. adet-1] icin TELEMETRY cercevesi. adet 1..16. imzali != 0:
+ * FLAGS.AUTH ve sonda 16 bayt sifir (etiket yeri; oturum_tlm_imzala doldurur). */
+cerceve_sonuc_t tlm_cerceve_kodla(const robot_t *robotlar, uint8_t adet, uint16_t sira, uint8_t imzali,
                                   uint8_t *cikis, size_t cikis_boyu, size_t *yazilan);
 
 #endif /* TELEMETRI_H */

@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 #include "fault.h"
+#include "oturum.h"
 
 #define MODBUS_ISTEMCI_AZAMI    2U
 #define MODBUS_ORAN_HZ          100U    /* uzun vadede istek/s          */
@@ -48,5 +49,9 @@ void modbus_srv_ag_hazir(void);
 
 /* NetTx icin: TELEMETRY_ENABLE coil'i (0/1) ve TELEM_PERIOD_MS (50-1000). */
 void modbus_srv_telemetri_ayari(uint8_t *acik, uint16_t *periyot_ms);
+
+/* NetTx icin (F7 telemetri GMAC): guvenli oturum. modbus_srv_init'te bir kez
+ * kurulur, sonra yalnizca okunur. Anahtar kripto katmanindadir. */
+const oturum_t *modbus_srv_oturum(void);
 
 #endif /* MODBUS_SRV_H */

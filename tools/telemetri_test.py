@@ -5,6 +5,8 @@ Kart (ya da PC simulatoru) UDP 5001'e TELEMETRY (0x02, varsayilan 10 Hz),
 UDP 5002'ye robot otobusu aynasini (her robottan 10 Hz HEARTBEAT, E-STOP)
 yollar. Betik iki portu dinler, Modbus'tan filoyu okur ve dogrular:
   - cerceve: SYNC A5 5A, VER 02, CRC-16/CCITT-FALSE, LEN = 26 x robot sayisi
+  - F7: FLAGS.AUTH ve GMAC etiketi oturum anahtariyla tutuyor; bir bit ya da
+    sayac degisirse tutmuyor (PSK secrets.h'den, hangar_guvenli.py)
   - telemetri: periyot ve jitter, SEQ boslugu (kayip), robot id'leri, konum
     F4 haritasinin icinde, z tip sinirinda, hiz v_max altinda, robotlar
     hareketli (F4: is / devriye / sarj), MOVE yetenegi olmayanlar yatayda yerinde
@@ -16,7 +18,8 @@ yollar. Betik iki portu dinler, Modbus'tan filoyu okur ve dogrular:
 Yalnizca --ip adresinden gelen UDP paketleri sayilir (GUI'deki kaynak
 filtresi gibi): kart ve simulator ayni anda yayin yapsa da akislar karismaz;
 baska adresten gelenler sayilip yazdirilir.
-Yalnizca Python standart kutuphanesi; Modbus istemcisi modbus_test.py'den.
+Modbus istemcisi modbus_test.py'den; --tohum (F7: FILO_URET, posta kutusu)
+icin cryptography paketi gerekir.
 
 Ornekler:
     python tools/telemetri_test.py                               # kart
@@ -40,6 +43,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hangar_guvenli as hg  # noqa: E402
 from modbus_test import (COIL_ESTOP, COIL_TELEM, DEPO, DURUM, HR_SEED, HR_TELEM,  # noqa: E402
                          IN_SISTEM_BOYU, ROBOT_BLOK, TIP, Istemci, ModbusHatasi, Rapor,
                          robot_coz, robot_tablosu, u32)
@@ -55,10 +59,10 @@ KAYIT = 26
 KAYIT_YAPISI = struct.Struct(">BBiiihhhBBHH")
 DURUM_STOPPED = 5
 
-# ---- Robot tipleri (firmware/App/fleet/davranis.c, F4) ---------------------
-V_YATAY = {0: 2000, 1: 1500, 2: 800, 3: 1000, 4: 2500, 5: 0, 6: 0}
-V_DIKEY = {0: 0, 1: 1000, 2: 750, 3: 750, 4: 1500, 5: 0, 6: 500}
-Z_AZAMI = {0: 0, 1: 4500, 2: 3000, 3: 3000, 4: 6000, 5: 0, 6: 1500}
+# ---- Robot tipleri (firmware/App/fleet/davranis.c, F4; 7 = SERVIS, F6) ------
+V_YATAY = {0: 2000, 1: 1500, 2: 800, 3: 1000, 4: 2500, 5: 0, 6: 0, 7: 1500}
+V_DIKEY = {0: 0, 1: 1000, 2: 750, 3: 750, 4: 1500, 5: 0, 6: 500, 7: 0}
+Z_AZAMI = {0: 0, 1: 4500, 2: 3000, 3: 3000, 4: 6000, 5: 0, 6: 1500, 7: 0}
 CAP_MOVE = 0x0001
 # F4 haritasi (firmware/App/fleet/harita.h): hucre 2500 mm, sutun -1..30,
 # satir -1..10 (dis halka dahil; GIRIS ve TESLIM dis halkada).
@@ -94,7 +98,7 @@ def cerceve_coz(b):
     if crc16(b[2:BASLIK + ln]) != crc:
         raise ValueError("CRC")
     return {"tip": tip, "src": src, "dst": dst, "bayrak": bayrak, "sira": sira,
-            "yuk": b[BASLIK:BASLIK + ln]}
+            "yuk": b[BASLIK:BASLIK + ln], "ham": bytes(b)}
 
 
 def kayitlar(yuk):
@@ -181,7 +185,32 @@ def guvenlik_duvari_ipucu(ip):
     print("    Arayuz adi farkliysa: Get-NetIPAddress -IPAddress 192.168.10.1")
 
 
-def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip):
+def gmac_testi(r, gv, tlm):
+    """F7: telemetri AUTH bayragini ve GMAC etiketini tasir; etiket bu
+    oturumun anahtari ve 32 bit sayaciyla tutar; bir bit degisirse tutmaz."""
+    gv.yenile()
+    sonraki = gv.sayaclar()["tlm_sayac"]
+    if not gv.hazir:
+        r.denetle("guvenli oturum hazir (SECURE_SESSION_READY)", False)
+        return
+    auth = all(c["bayrak"] & BAYRAK_AUTH for _, c in tlm)
+    r.denetle("TELEMETRY FLAGS.AUTH = 1, CRC'den sonra 16 bayt etiket", auth)
+    tutan = sum(gv.tlm_dogrula(c["ham"], c["sira"], sonraki) for _, c in tlm)
+    r.denetle("GMAC etiketi tutuyor (oturum anahtari, nonce yonu 03)", tutan == len(tlm),
+              f"({tutan}/{len(tlm)}, sonraki sayac {sonraki})")
+    if not tlm:
+        return
+    c = tlm[-1][1]
+    bozuk = bytearray(c["ham"])
+    bozuk[BASLIK + 1] ^= 0x01                       # ilk robotun durum bayti
+    r.denetle("kurcalanmis cerceve (1 bit) dogrulanmaz",
+              not gv.tlm_dogrula(bytes(bozuk), c["sira"], sonraki))
+    r.denetle("baska sayacla (yeniden oynatma) dogrulanmaz",
+              not hg.tlm_dogrula(gv.anahtar, gv.sid, c["ham"],
+                                 hg.tlm_sayaci(c["sira"], sonraki) + 0x10000))
+
+
+def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip, gv):
     print(f"Telemetri (UDP 5001) ve otobus aynasi (UDP 5002), {sure:.0f} s dinleniyor")
     d.bosalt()
     g = d.topla(sure)
@@ -199,8 +228,9 @@ def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip):
     r.denetle("bozuk cerceve yok (SYNC, VER, LEN, CRC)", not g["bozuk"])
 
     basliklar = all(c["tip"] == TIP_TLM and c["src"] == DUGUM_STM32 and c["dst"] == DUGUM_PC
-                    and c["bayrak"] == 0 for _, c in tlm)
-    r.denetle("TELEMETRY basligi: TYPE 02, SRC 01, DST 00, FLAGS 0", basliklar)
+                    and (c["bayrak"] & ~BAYRAK_AUTH) == 0 for _, c in tlm)
+    r.denetle("TELEMETRY basligi: TYPE 02, SRC 01, DST 00", basliklar)
+    gmac_testi(r, gv, tlm)
     r.denetle(f"LEN = 26 x {robot_sayisi} = {26 * robot_sayisi}",
               all(len(c["yuk"]) == KAYIT * robot_sayisi for _, c in tlm),
               f"({sorted({len(c['yuk']) for _, c in tlm})})")
@@ -279,12 +309,13 @@ def telemetri_testi(r, d, filo, robot_sayisi, periyot_ms, sure, ip):
               f"({len(hareketli)})")
     r.denetle("MOVE yetenegi olmayanlar yatayda yerinde", yerinde_mi)
 
-    # Otobus aynasi: heartbeat'ler
+    # Otobus aynasi: heartbeat'ler (F6: yuk 6 bayt = durum, batarya, ariza
+    # kodu, 0, dugum u16; firmware/App/net/bus.h BUS_HB_YUK_BOYU)
     hb = [(t, c) for t, c in bus if c["tip"] == TIP_HB]
     diger = len(bus) - len(hb)
     hb_basligi = all(ROBOT_ILK <= c["src"] < ROBOT_ILK + robot_sayisi and c["dst"] == DUGUM_STM32
-                     and len(c["yuk"]) == 4 for _, c in hb)
-    r.denetle("HEARTBEAT: SRC robot, DST 01, LEN 4", bool(hb) and hb_basligi,
+                     and len(c["yuk"]) == 6 for _, c in hb)
+    r.denetle("HEARTBEAT: SRC robot, DST 01, LEN 6", bool(hb) and hb_basligi,
               f"({len(hb)} heartbeat, {diger} diger)")
     sayim = {ROBOT_ILK + k: [] for k in range(robot_sayisi)}
     for _, c in hb:
@@ -402,7 +433,8 @@ def main():
     try:
         if arg.tohum is not None:
             print(f"RNG_SEED = {arg.tohum} ({arg.tohum:#010x}): filo yeniden uretiliyor")
-            m.registerler_yaz(HR_SEED, [arg.tohum >> 16, arg.tohum & 0xFFFF])
+            p = hg.oturum(m).filo_uret(arg.tohum)
+            r.denetle("FILO_URET kabul (Release'de kapali)", p == hg.TAMAM, f"({hg.SONUC.get(p, p)})")
             okunan = u32(m.holding_oku(HR_SEED, 2), 0)
             r.denetle("RNG_SEED geri okundu", okunan == arg.tohum or arg.tohum == 0,
                       f"({okunan:#010x})")
@@ -427,12 +459,12 @@ def main():
         print("     id  tip        depo")
         for rb in filo[:robot_sayisi]:
             print(f"    {rb['id']:#04x} {TIP.get(rb['tip'], '?'):10s} {DEPO[rb['depo']]}")
-        telemetri_testi(r, d, filo, robot_sayisi, 100, arg.sure, arg.ip)
+        telemetri_testi(r, d, filo, robot_sayisi, 100, arg.sure, arg.ip, hg.oturum(m))
         hb_yasi_testi(m, r, robot_sayisi)
         ayar_testi(m, r, d)
         if arg.estop:
             estop_testi(m, r, d, robot_sayisi)
-    except (OSError, ValueError, ModbusHatasi) as h:
+    except (OSError, ValueError, ModbusHatasi, hg.GuvenliHata) as h:
         r.denetle("beklenmeyen hata", False, f"({type(h).__name__}: {h})")
     finally:
         try:

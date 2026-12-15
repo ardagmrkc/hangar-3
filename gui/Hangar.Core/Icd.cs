@@ -127,11 +127,28 @@ public static class Icd
     public const int ServisRobotSayisi = 3;   // filonun son uc kimligi (robot.h)
     public const int DvRobot = 16;         // 16-31: robot k, ust bayt tespit, alt bayt kod
 
-    // Sonraki fazlarin bloklari (sifir okunur)
+    // Sonraki fazin blogu (F8, sifir okunur)
     public const int InTimingTable = 500;
     public const int InTimingTableBoyu = 60;
+
+    // F7 guvenli posta kutusu (PostaKutusu.cs): istek HR 1000 (boy) + 1001-1070,
+    // yanit IN 2000 (boy) + 2001-2070, sayaclar IN 2080-2095. Komut register'lari
+    // (HR 2-3, 10-12, 20-22) duz Modbus'tan yazilamaz (exception 02).
     public const int InSecureResp = 2000;
     public const int InSecureRespBoyu = 72;
+    public const int HrSecureReq = 1000;
+    public const int HrSecureReqBoyu = 71;
+    public const int InSecureStat = 2080;
+    public const int InSecureStatBoyu = 16;
+    public const int GsSonSayac = 0;      // u32
+    public const int GsKabul = 2;         // u32
+    public const int GsEtiketHatasi = 4;  // u32
+    public const int GsReplay = 6;        // u32
+    public const int GsBicim = 8;
+    public const int GsSonSonuc = 9;      // PostaSonucu
+    public const int GsSonTip = 10;
+    public const int GsTlmSayac = 11;     // u32
+    public const int GsArkaUc = 13;       // 0 yazilim, 1 CRYP
 
     // F4 Dispatcher ozeti 600-647
     public const int InDspTaban = 600;

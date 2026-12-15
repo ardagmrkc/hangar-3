@@ -3,6 +3,7 @@
  * formatlara gore elle yazildi. */
 #include "unity.h"
 #include "modbus_pdu.h"
+#include "kripto.h"
 
 #include <string.h>
 
@@ -188,20 +189,26 @@ static void test_fc01_fc02_bit_paketleme(void)
 
 static void test_fc16_yaz_ve_geri_oku(void)
 {
-    uint8_t const fc16[] = { 0x10U, 0x00U, 0x00U, 0x00U, 0x04U, 0x08U,
-                             0x00U, 0xC8U, 0x00U, 0x03U, 0x12U, 0x34U, 0x56U, 0x78U };
-    uint8_t const fc03[] = { 0x03U, 0x00U, 0x00U, 0x00U, 0x04U };
+    uint8_t const fc16[] = { 0x10U, 0x00U, 0x00U, 0x00U, 0x02U, 0x04U,
+                             0x00U, 0xC8U, 0x00U, 0x03U };
+    uint8_t const fc03[] = { 0x03U, 0x00U, 0x00U, 0x00U, 0x02U };
     uint8_t const beklenen[] = { 0x12U, 0x34U, 0x00U, 0x00U, 0x00U, 0x06U, 0x01U,
-                                 0x10U, 0x00U, 0x00U, 0x00U, 0x04U };
+                                 0x10U, 0x00U, 0x00U, 0x00U, 0x02U };
+    /* F7: RNG_SEED duz yoldan yazilamaz; dort register'lik yazim atomik reddedilir */
+    uint8_t const fc16_tohum[] = { 0x10U, 0x00U, 0x00U, 0x00U, 0x04U, 0x08U,
+                                   0x00U, 0x64U, 0x00U, 0x01U, 0x12U, 0x34U, 0x56U, 0x78U };
 
     TEST_ASSERT_EQUAL_size_t(sizeof(beklenen), isle(fc16, sizeof(fc16)));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(beklenen, cevap, sizeof(beklenen));
     TEST_ASSERT_EQUAL_UINT16(200U, a.telem_periyot_ms);
     TEST_ASSERT_EQUAL_UINT16(HNG_LOG_DEBUG, a.log_seviyesi);
-    TEST_ASSERT_EQUAL_HEX32(0x12345678U, a.rng_tohumu);
 
-    TEST_ASSERT_EQUAL_size_t(17U, isle(fc03, sizeof(fc03)));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(&fc16[6], &cevap[9], 8U);
+    TEST_ASSERT_EQUAL_size_t(13U, isle(fc03, sizeof(fc03)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&fc16[6], &cevap[9], 4U);
+
+    hata_bekle(fc16_tohum, sizeof(fc16_tohum), MB_HATA_ADRES);
+    TEST_ASSERT_EQUAL_UINT16(200U, a.telem_periyot_ms);
+    TEST_ASSERT_EQUAL_HEX32(0U, a.rng_tohumu);
 }
 
 static void test_fc06_yankilanir(void)
@@ -291,7 +298,7 @@ static void test_adet_ve_uzunluk_hatalari(void)
 static void test_adres_hatalari(void)
 {
     uint8_t const fc04[] = { 0x04U, 0x00U, 0x16U, 0x00U, 0x01U };     /* 22 */
-    uint8_t const fc03[] = { 0x03U, 0x03U, 0xE8U, 0x00U, 0x01U };     /* 1000 (F7) */
+    uint8_t const fc03[] = { 0x03U, 0x04U, 0x2FU, 0x00U, 0x01U };     /* 1071 */
     uint8_t const fc06[] = { 0x06U, 0x00U, 0x04U, 0x00U, 0x01U };
     uint8_t const fc16[] = { 0x10U, 0x00U, 0x03U, 0x00U, 0x02U, 0x04U, 0x00U, 0x01U, 0x00U, 0x02U };
     uint8_t const fc05[] = { 0x05U, 0x00U, 0x04U, 0xFFU, 0x00U };     /* coil 4 (F4: 0-3) */
@@ -323,6 +330,92 @@ static void test_unit_id_ve_mesgul(void)
     TEST_ASSERT_EQUAL_HEX8(MB_HATA_HEDEF_YOK, cevap[8]);
 }
 
+/* ---- F7 guvenli posta kutusu (HR 1000) ----------------------------------- */
+
+/* test_posta.c'deki Python vektoru: PSK 00..0F, SESSION_ID 01..08, CTR 1,
+ * MODE_SET depo 1 mod 2. FC16 1000, 14 register (boy + 13 kelime). */
+static size_t posta_fc16(uint8_t *pdu, const uint8_t *c, size_t n)
+{
+    size_t const adet = 1U + ((n + 1U) / 2U);
+    size_t i;
+
+    pdu[0] = 0x10U;
+    pdu[1] = 0x03U;
+    pdu[2] = 0xE8U;
+    pdu[3] = 0x00U;
+    pdu[4] = (uint8_t)adet;
+    pdu[5] = (uint8_t)(2U * adet);
+    pdu[6] = 0x00U;
+    pdu[7] = (uint8_t)n;
+    (void)memset(&pdu[8], 0, 2U * (adet - 1U));
+    for (i = 0U; i < n; i++)
+    {
+        pdu[8U + i] = c[i];
+    }
+    return 6U + (2U * adet);
+}
+
+static void test_posta_kutusu(void)
+{
+    static const uint8_t psk[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    static const uint8_t sid[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    static const uint8_t istek[25] =
+    {
+        0x01, 0x01, 0x00, 0x00, 0x00, 0x01, 0x42, 0x9E, 0x74, 0x69, 0x47, 0x90, 0x94,
+        0x63, 0xDB, 0x38, 0xE3, 0x96, 0xE7, 0x50, 0x00, 0xAE, 0x99, 0x75, 0xC1
+    };
+    static posta_kutusu_t p;
+    uint8_t pdu[MB_PDU_AZAMI];
+    size_t const n = posta_fc16(pdu, istek, sizeof(istek));
+    uint8_t const fc06_sys[] = { 0x06U, 0x00U, 0x14U, 0x00U, 0x02U };  /* HR 20 = ESTOP_KALDIR */
+    uint8_t const fc16_sip[] = { 0x10U, 0x00U, 0x0AU, 0x00U, 0x03U, 0x06U,
+                                 0x00U, 0x01U, 0x00U, 0x0AU, 0x00U, 0x01U };
+    uint8_t const fc03_yanit[] = { 0x04U, 0x07U, 0xD0U, 0x00U, 0x0EU };   /* IN 2000, 14 */
+
+    /* Posta kutusu bagli degil: adres yok */
+    hata_bekle(pdu, n, MB_HATA_ADRES);
+    /* Duz komut yollari kapali */
+    hata_bekle(fc06_sys, sizeof(fc06_sys), MB_HATA_ADRES);
+    hata_bekle(fc16_sip, sizeof(fc16_sip), MB_HATA_ADRES);
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_YOK, a.sys_komut);
+    TEST_ASSERT_EQUAL_UINT8(0U, a.komut);
+
+    /* Oturum acilmadan: 03 */
+    (void)memset(&p, 0, sizeof(p));
+    b.posta = &p;
+    hata_bekle(pdu, n, MB_HATA_DEGER);
+
+    TEST_ASSERT_EQUAL(KRIPTO_TAMAM, kripto_baslat());
+    TEST_ASSERT_EQUAL(KRIPTO_TAMAM, posta_baslat(&p, sid, psk));
+    TEST_ASSERT_EQUAL_size_t(12U, isle(pdu, n));
+    TEST_ASSERT_EQUAL_HEX8(0x10U, cevap[7]);
+    TEST_ASSERT_EQUAL_HEX8(0x0EU, cevap[11]);       /* 14 register yazildi */
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_MOD, a.sys_komut);
+    TEST_ASSERT_EQUAL_UINT16(1U, a.sys_arg1);
+    TEST_ASSERT_EQUAL_UINT16(2U, a.sys_arg2);
+
+    /* Yanit IN 2000'den okunur (sahibi goruntuyu tazeler) */
+    posta_kodla(&p, 0U, 0U, g.guvenli_yanit, g.guvenli_sayac);
+    TEST_ASSERT_EQUAL_size_t(37U, isle(fc03_yanit, sizeof(fc03_yanit)));
+    TEST_ASSERT_EQUAL_HEX8(25U, cevap[10]);         /* boy */
+    TEST_ASSERT_EQUAL_HEX8(0x01U, cevap[11]);       /* VER */
+    TEST_ASSERT_EQUAL_HEX8(0x02U, cevap[12]);       /* DIR yanit */
+    TEST_ASSERT_EQUAL_HEX8(0x01U, cevap[16]);       /* CTR alt bayt */
+
+    /* Replay: 03, komut uygulanmaz */
+    a.sys_komut = SYS_KOMUT_YOK;
+    hata_bekle(pdu, n, MB_HATA_DEGER);
+    TEST_ASSERT_EQUAL_UINT8(SYS_KOMUT_YOK, a.sys_komut);
+    TEST_ASSERT_EQUAL_UINT32(1U, p.replay);
+
+    /* Kurcalanmis: 03 */
+    pdu[10] ^= 0x01U;
+    hata_bekle(pdu, n, MB_HATA_DEGER);
+    TEST_ASSERT_EQUAL_UINT32(1U, p.etiket_hatasi);
+    kripto_anahtar_sil();
+    b.posta = NULL;
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -342,5 +435,6 @@ int main(void)
     RUN_TEST(test_adet_ve_uzunluk_hatalari);
     RUN_TEST(test_adres_hatalari);
     RUN_TEST(test_unit_id_ve_mesgul);
+    RUN_TEST(test_posta_kutusu);
     return UNITY_END();
 }

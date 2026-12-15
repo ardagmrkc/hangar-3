@@ -98,6 +98,7 @@ public class SimulatorTestleri
 {
     private SimSureci sim = null!;
     private EasyModbusBaglanti m = null!;
+    private readonly PostaIstemcisi posta = new(OnPaylasimliAnahtar.Yukle());
 
     [OneTimeSetUp]
     public void SimBaslat() => sim = SimSureci.Baslat();
@@ -127,7 +128,7 @@ public class SimulatorTestleri
         Assert.That(s.FwSurumu, Is.EqualTo(Icd.FwSurumu));
         Assert.That(s.Durum, Is.EqualTo(SistemDurumu.Run));
         Assert.That(s.RobotSayisi, Is.EqualTo(15));             // tohum 12345: 12 + 3 servis
-        Assert.That(s.OturumKimligi, Is.EqualTo(0x0000_3039_51A1_0001UL));
+        Assert.That(s.OturumKimligi, Is.Not.Zero, "F7: SESSION_ID rastgele (psa_generate_random)");
         Assert.That(s.SonReset, Is.EqualTo(ResetNedeni.Por));
     }
 
@@ -174,7 +175,8 @@ public class SimulatorTestleri
         Assert.That(once.EnvanterTutarli, Is.True);
         Assert.That(once.UrunAktif, Is.GreaterThan(0));
 
-        m.HoldingYaz(Icd.HrOrderSku, new DispatcherKomutu(SiparisKomutu.Siparis, 0, 30).Registerler());
+        Assert.That(posta.Gonder(m, new DispatcherKomutu(SiparisKomutu.Siparis, 0, 30).PostaMetni()),
+                    Is.EqualTo(PostaSonucu.Tamam));
         Assert.That(m.HoldingOku(Icd.HrOrderSku, Icd.HrSiparisSayisi), Is.EqualTo(new ushort[] { 0, 30, 0 }),
                     "COMMAND hep 0 okunur");
 
@@ -201,9 +203,10 @@ public class SimulatorTestleri
         IsKaydi[] isler = Cozucu.Isler(m.InputOku(Icd.InIsTaban, Icd.RegOkumaAzami));
         Assert.That(isler.All(j => j.Id != 0 && j.Durum != IsDurumu.Bos), Is.True);
 
-        ModbusIstisnasi e = Assert.Throws<ModbusIstisnasi>(
-            () => m.HoldingYaz(Icd.HrOrderSku, [(ushort)Skular.Sayi, 10, 1]))!;
-        Assert.That(e.Kod, Is.EqualTo(Icd.HataDeger), "gecersiz SKU");
+        Assert.That(posta.Gonder(m, new DispatcherKomutu(SiparisKomutu.Siparis, Skular.Sayi, 10).PostaMetni()),
+                    Is.EqualTo(PostaSonucu.Deger), "gecersiz SKU");
+        ModbusIstisnasi e = Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrOrderSku, [0, 10, 1]))!;
+        Assert.That(e.Kod, Is.EqualTo(Icd.HataAdres), "F7: duz yol kapali");
     }
 
     [Test]
@@ -212,12 +215,12 @@ public class SimulatorTestleri
         ushort[] eski = m.HoldingOku(0, Icd.HrSayisi);
         try
         {
-            m.HoldingYaz(Icd.HrRngSeed, [0xCAFE, 0xF00D]);
+            Assert.That(posta.Gonder(m, new FiloUretKomutu(0xCAFEF00D).PostaMetni()), Is.EqualTo(PostaSonucu.Tamam));
             Assert.That(m.HoldingOku(Icd.HrRngSeed, 2), Is.EqualTo(new ushort[] { 0xCAFE, 0xF00D }));
         }
         finally
         {
-            m.HoldingYaz(0, eski);
+            posta.Gonder(m, new FiloUretKomutu(Cozucu.U32(eski[2], eski[3])).PostaMetni());
         }
         Assert.That(m.HoldingOku(0, Icd.HrSayisi), Is.EqualTo(eski));
     }
@@ -229,18 +232,18 @@ public class SimulatorTestleri
         Assert.That(((uint)eski[0] << 16) | eski[1], Is.EqualTo(SimSureci.Tohum));
         try
         {
-            m.HoldingYaz(Icd.HrRngSeed, [0, 73]);
+            posta.Gonder(m, new FiloUretKomutu(73).PostaMetni());
             Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.EqualTo(16));
 
             // 0: donanim RNG; register secilen (sifir olmayan) tohumu gosterir
-            m.HoldingYaz(Icd.HrRngSeed, [0, 0]);
+            posta.Gonder(m, new FiloUretKomutu(0).PostaMetni());
             ushort[] secilen = m.HoldingOku(Icd.HrRngSeed, 2);
             Assert.That(((uint)secilen[0] << 16) | secilen[1], Is.Not.Zero);
             Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.InRange(12 + Icd.ServisRobotSayisi, 16));
         }
         finally
         {
-            m.HoldingYaz(Icd.HrRngSeed, eski);
+            posta.Gonder(m, new FiloUretKomutu(Cozucu.U32(eski[0], eski[1])).PostaMetni());
         }
         Assert.That(Cozucu.Sistem(m.InputOku(0, Icd.InSistemBoyu)).RobotSayisi, Is.EqualTo(15));
     }
@@ -255,6 +258,35 @@ public class SimulatorTestleri
         ModbusIstisnasi d = Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrTelemPeriodMs, [49]))!;
         Assert.That(d.Kod, Is.EqualTo(Icd.HataDeger));
         Assert.That(m.Bagli, Is.True, "exception baglantiyi koparmamali");
+    }
+
+    [Test]
+    public void F7_posta_kutusu_replay_ve_kurcalamayi_reddeder()
+    {
+        Assert.That(Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrSysKomut, [3, 0, 0]))!.Kod,
+                    Is.EqualTo(Icd.HataAdres), "duz sistem komutu kapali");
+        byte[] mod = new SistemKomutu(SistemKomutTuru.Mod, 0, m.InputOku(Icd.InDepotModeA, 1)[0]).PostaMetni();
+        Assert.That(posta.Gonder(m, mod), Is.EqualTo(PostaSonucu.Tamam));
+
+        // Ayni sayacla tekrar: replay; biti degismis: etiket
+        ushort[] s = m.InputOku(Icd.InSessionId, 4);
+        byte[] sid = Posta.OturumBaytlari(((ulong)Cozucu.U32(s[0], s[1]) << 32) | Cozucu.U32(s[2], s[3]));
+        byte[] k = Posta.Anahtar(OnPaylasimliAnahtar.Yukle().Psk, sid);
+        byte[] tekrar = Posta.Muhurle(k, sid, Posta.YonIstek, posta.Sayac, Icd.UnitId, mod);
+        ushort[] st = m.InputOku(Icd.InSecureStat, Icd.InSecureStatBoyu);
+        Assert.That(Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrSecureReq, Posta.Paketle(tekrar)))!.Kod,
+                    Is.EqualTo(Icd.HataDeger));
+        byte[] bozuk = Posta.Muhurle(k, sid, Posta.YonIstek, posta.Sayac + 1, Icd.UnitId, mod);
+        bozuk[7] ^= 1;
+        Assert.That(Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(Icd.HrSecureReq, Posta.Paketle(bozuk)))!.Kod,
+                    Is.EqualTo(Icd.HataDeger));
+        ushort[] st2 = m.InputOku(Icd.InSecureStat, Icd.InSecureStatBoyu);
+        Assert.That(Cozucu.U32(st2[Icd.GsReplay], st2[Icd.GsReplay + 1]),
+                    Is.EqualTo(Cozucu.U32(st[Icd.GsReplay], st[Icd.GsReplay + 1]) + 1));
+        Assert.That(Cozucu.U32(st2[Icd.GsEtiketHatasi], st2[Icd.GsEtiketHatasi + 1]),
+                    Is.EqualTo(Cozucu.U32(st[Icd.GsEtiketHatasi], st[Icd.GsEtiketHatasi + 1]) + 1));
+        Assert.That((PostaSonucu)st2[Icd.GsSonSonuc], Is.EqualTo(PostaSonucu.Etiket));
+        Assert.That(posta.Gonder(m, mod), Is.EqualTo(PostaSonucu.Tamam), "reddedilenlerden sonra kabul");
     }
 
     [Test]
@@ -362,13 +394,24 @@ public class SimulatorUdpTestleri
     {
         int tlm = CerceveTestleri.BosUdpPort();
         int bus = CerceveTestleri.BosUdpPort();
-        using UdpDinleyici d = new(tlm, bus, System.Net.IPAddress.Loopback);
+        using UdpDinleyici d = new(tlm, bus, System.Net.IPAddress.Loopback, new TelemetriDogrulayici());
         d.Baslat();
         Assert.That(d.Anlik().Hata, Is.Null);
         using SimSureci sim = SimSureci.Baslat(tlm, bus, 73);
 
-        await SimulatorTestleri.BekleAsync(() => d.Anlik().TelemetriSayisi >= 25, 5000);
+        // F7: oturum anahtari gelmeden telemetri gosterilmez (GMAC dogrulanamaz)
+        await SimulatorTestleri.BekleAsync(() => d.Anlik().OturumBekleyenTelemetri >= 3, 3000);
+        Assert.That(d.Anlik().TelemetriSayisi, Is.Zero);
+        Assert.That(d.Anlik().Robotlar, Is.Empty);
+
+        // Worker'in goruntusu AnaForm.Goster'deki gibi dinleyiciye oturumu verir
+        Toplayici t = new() { Ilet = x => d.OturumAyarla(x.TelemetriOturumu) };
+        await using ModbusWorker w = new(new EasyModbusBaglanti(), "127.0.0.1", sim.Port, t);
+        w.Baslat();
+        await SimulatorTestleri.BekleAsync(() => d.Anlik().TelemetriSayisi >= 25, 8000);
         UdpAnlik a = d.Anlik();
+        Assert.That(a.GmacOturumu, Is.True);
+        Assert.That(a.GmacHatasi + a.EtiketsizTelemetri, Is.Zero, "simulatorun butun telemetrisi GMAC'li ve tutmali");
         Assert.That(a.Robotlar, Has.Count.EqualTo(16));
         Assert.That(a.TelemetriHz, Is.InRange(8.0, 12.0));
         Assert.That(a.SiraBoslugu, Is.Zero);
@@ -382,10 +425,7 @@ public class SimulatorUdpTestleri
             Assert.That(r.ZMm, Is.InRange(0, 6000));
         }
 
-        Toplayici t = new();
-        await using ModbusWorker w = new(new EasyModbusBaglanti(), "127.0.0.1", sim.Port, t);
-        w.Baslat();
-        await SimulatorTestleri.BekleAsync(() => t.Son?.Durum == BaglantiDurumu.Bagli);
+        Assert.That(t.Son?.Durum, Is.EqualTo(BaglantiDurumu.Bagli));
         Assert.That(await w.Calistir(ModbusKomut.EstopKur), Is.Null);
         await SimulatorTestleri.BekleAsync(() => d.Anlik().EstopSayisi >= 1);
         long sira = d.Anlik().TelemetriSayisi;

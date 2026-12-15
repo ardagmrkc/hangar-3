@@ -30,6 +30,10 @@
  *  - F6: robot arizasi (SYS_KOMUT_ROBOT_ARIZA) simulatorde hep aciktir:
  *    robot hemen arizalanir / onarilir; COMM'daki robotun heartbeat'i
  *    kesilir, Modbus robot kaydi (kartta filo tablosu) donar.
+ *  - F7: siparis, sistem komutu ve RNG_SEED yalnizca guvenli posta
+ *    kutusundan (HR 1000, kartla ayni posta_kutusu.c); SESSION_ID her
+ *    acilista rastgele, oturum anahtari PSK'den (secrets.h; yoksa ornek
+ *    anahtar) turetilir. Filo yeniden uretimi (FILO_URET) acik.
  * Kartta Dispatcher komutu CmdQueue uzerinden en gec 50 ms sonra isler;
  * burada komut istek islenirken hemen islenir.
  * Kartta 192.168.10.1:5001 (telemetri), 192.168.10.255:5002 (otobus
@@ -69,6 +73,10 @@
 #include "dunya_host.h"
 #include "dispatcher.h"
 #include "kilit.h"
+#include "kripto.h"
+#include "posta_kutusu.h"
+#include "anahtar.h"
+#include "psa/crypto.h"
 #include "rezervasyon.h"
 #include "modlar.h"
 #include "log_kayit.h"
@@ -136,7 +144,7 @@ static struct sockaddr_in bus_hedef;
 static unsigned tlm_portu = 5001U;
 static unsigned bus_portu = 5002U;
 static unsigned hiz = 1U;
-static uint16_t tlm_sira;
+static uint32_t tlm_sayac;      /* F7: SEQ alt 16 biti, GMAC nonce'u */
 static uint16_t estop_sira;
 
 /* F5: Safety, Logger ve kara kutu (kartta safety.c, logger.c) */
@@ -163,6 +171,7 @@ static uint8_t son_sys_komut;
 static uint8_t son_sys_sonuc;
 static uint16_t sys_sayaci;
 static uint8_t fault_vardi;
+static posta_kutusu_t posta;        /* F7 */
 
 static uint64_t simdi_ms(void)
 {
@@ -201,11 +210,20 @@ static void telemetri_gonder(void)
     uint8_t cerceve[TLM_CERCEVE_AZAMI];
     size_t yazilan = 0U;
 
-    if (tlm_cerceve_kodla(filo.w.robotlar, filo.w.adet, tlm_sira, cerceve, sizeof(cerceve),
+    /* Kartla ayni (net_tx.c): oturum aciksa AUTH + GMAC; etiket
+     * hesaplanamazsa cerceve gonderilmez. */
+    uint8_t const imzali = posta.oturum.hazir;
+    uint32_t const sayac = tlm_sayac;
+
+    if (tlm_cerceve_kodla(filo.w.robotlar, filo.w.adet, (uint16_t)sayac, imzali, cerceve, sizeof(cerceve),
                           &yazilan) == CERCEVE_TAMAM)
     {
-        tlm_sira++;
-        udp_gonder(cerceve, yazilan, &tlm_hedef, tlm_portu);
+        tlm_sayac = sayac + 1U;
+        if ((imzali == 0U) ||
+            (oturum_tlm_imzala(&posta.oturum, sayac, cerceve, (uint32_t)yazilan) == KRIPTO_TAMAM))
+        {
+            udp_gonder(cerceve, yazilan, &tlm_hedef, tlm_portu);
+        }
     }
 }
 
@@ -704,6 +722,24 @@ static void goruntu_guncelle(void)
     }
     f4_guncelle();
     guvenlik_kodla();
+    posta_kodla(&posta, tlm_sayac, (uint16_t)kripto_arka_uc(), goruntu.guvenli_yanit, goruntu.guvenli_sayac);
+}
+
+/* F7: posta kutusunun reddettigi istek log'a (kartla ayni: arg sayac u32). */
+static void guvenlik_olayi(void)
+{
+    if (posta.olay != 0U)
+    {
+        uint8_t a[4];
+
+        log_arg32(a, 0U, posta.olay_sayac);
+        log_yaz(LOG_SRC_MODBUS, HNG_LOG_WARN, posta.olay, a, 4U);
+        printf("modbus_sim: guvenli istek reddedildi: %s, sayac %lu\n",
+               (posta.olay == EVT_SEC_REPLAY) ? "SEC_REPLAY" : "SEC_TAG_FAIL",
+               (unsigned long)posta.olay_sayac);
+        fflush(stdout);
+        posta.olay = 0U;
+    }
 }
 
 static void ayarlari_uygula(void)
@@ -736,7 +772,7 @@ static void ayarlari_uygula(void)
 
 static int istemciye_hizmet(istemci_t *c)
 {
-    modbus_baglam_t const baglam = { &goruntu, &ayarlar };
+    modbus_baglam_t const baglam = { &goruntu, &ayarlar, &posta };
     uint8_t cevap[MB_ADU_AZAMI];
     int n = (int)recv(c->soket, (char *)&c->tampon[c->dolu], (int)(sizeof(c->tampon) - c->dolu), 0);
 
@@ -764,6 +800,7 @@ static int istemciye_hizmet(istemci_t *c)
         {
             int const izin = kova_izin(&kova, (uint32_t)simdi_ms());
             size_t const cb = modbus_isle(c->tampon, boy, cevap, &baglam, izin ? 0 : 1);
+            guvenlik_olayi();
             ayarlari_uygula();
             goruntu_guncelle();
             if ((cb > 0U) && (send(c->soket, (const char *)cevap, (int)cb, 0) != (int)cb))
@@ -876,6 +913,7 @@ int main(int argc, char **argv)
     srand((unsigned)baslangic_ms);
     regmap_ayarlar_varsayilan(&ayarlar);
     ayarlar.robot_ariza_izinli = 1U;    /* F6: simulatorde robot arizasi hep acik */
+    ayarlar.filo_uretimi_izinli = 1U;   /* F7: FILO_URET (araclar ve GUI filo uretir) */
     safety_durum_baslat(&guv);
     log_host_sifirla();
     log_host_kapasite(LOG_KUYRUK);              /* kartta LogQueue 128 */
@@ -886,10 +924,23 @@ int main(int argc, char **argv)
     goruntu.sistem_durumu = HNG_SISTEM_RUN;
     goruntu.son_reset = HNG_RESET_POR;
     goruntu.min_bos_tampon = 20U;
-    goruntu.oturum[0] = (uint16_t)(tohum >> 16);
-    goruntu.oturum[1] = (uint16_t)tohum;
-    goruntu.oturum[2] = 0x51A1U;    /* "SIM" */
-    goruntu.oturum[3] = 0x0001U;
+    {
+        /* F7: SESSION_ID her acilista rastgele (kartta donanim RNG) */
+        static const uint8_t psk[OTURUM_PSK_BOYU] = HNG_PSK;
+        uint8_t id[OTURUM_ID_BOYU];
+
+        if ((kripto_baslat() != KRIPTO_TAMAM) || (psa_generate_random(id, sizeof(id)) != PSA_SUCCESS) ||
+            (posta_baslat(&posta, id, psk) != KRIPTO_TAMAM))
+        {
+            fprintf(stderr, "modbus_sim: guvenli oturum acilamadi\n");
+            return 1;
+        }
+        oturum_id_reg(id, goruntu.oturum);
+        goruntu.guvenli_oturum_hazir = posta.oturum.hazir;
+#if defined(HNG_ORNEK_ANAHTAR)
+        printf("modbus_sim: UYARI: secrets.h yok, herkese acik ornek anahtar kullaniliyor\n");
+#endif
+    }
     goruntu.surum_ozeti = 0x51A10000U;
     if (fault_tipi != 0U)
     {

@@ -83,13 +83,27 @@ public class KartTestleri
         ushort[] eski = m.HoldingOku(0, Icd.HrSayisi);
         try
         {
-            m.HoldingYaz(0, [250, 3, 0xCAFE, 0xF00D]);
-            Assert.That(m.HoldingOku(0, Icd.HrSayisi), Is.EqualTo(new ushort[] { 250, 3, 0xCAFE, 0xF00D }));
+            m.HoldingYaz(0, [250, 3]);
+            Assert.That(m.HoldingOku(0, Icd.HrSayisi), Is.EqualTo(new ushort[] { 250, 3, eski[2], eski[3] }));
+            // F7: RNG_SEED duz yoldan yazilamaz, dort register'lik yazim atomik reddedilir
+            Assert.That(Assert.Throws<ModbusIstisnasi>(() => m.HoldingYaz(0, [100, 2, 0xCAFE, 0xF00D]))!.Kod,
+                        Is.EqualTo(Icd.HataAdres));
         }
         finally
         {
-            m.HoldingYaz(0, eski);
+            m.HoldingYaz(0, eski[..2]);
         }
+        Assert.That(m.HoldingOku(0, Icd.HrSayisi), Is.EqualTo(eski));
+    }
+
+    [Test]
+    public void F7_posta_kutusu_kartin_PSK_si_ile_kabul_edilir()
+    {
+        PostaIstemcisi posta = new(OnPaylasimliAnahtar.Yukle());
+        ushort mod = m.InputOku(Icd.InDepotModeA, 1)[0];
+        Assert.That(posta.Gonder(m, new SistemKomutu(SistemKomutTuru.Mod, 0, mod).PostaMetni()),
+                    Is.EqualTo(PostaSonucu.Tamam));
+        Assert.That(m.DiscreteOku(Icd.DiSecureSessionReady, 1)[0], Is.True);
     }
 
     [Test]
