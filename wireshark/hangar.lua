@@ -17,10 +17,22 @@
 -- katalogdaki bicimle aciklanir.
 -- F6: FAULT_REPORT (0x51), SERVIS (0x52), HEARTBEAT'te robotun hucresi ve
 -- ariza devri log olaylari (ROBOT_FAULT, FAILOVER, ROBOT_ARIZA, SERVIS).
+-- F7: telemetrinin TAG (GMAC) alani; ayrica "hangar_posta" postdissector'u
+-- Modbus TCP'deki guvenli posta kutusunu cozer: HR 1000'e FC16 istegi ve
+-- IN 2000'den okunan yanit (VER, DIR, CTR, sifreli metin, etiket). Icerik
+-- sifrelidir (AES-128-GCM); Lua'da AES olmadigi icin etiket burada
+-- dogrulanmaz. Ayni cerceve ikinci kez gorulurse "hangar_posta.tekrar"
+-- uzman uyarisi eklenir (dokuman deney 11, replay).
 --
 -- Kurulum: Wireshark > Help > About > Folders > "Personal Lua Plugins"
 -- klasorune kopyalayin ve Analyze > Reload Lua Plugins (Ctrl+Shift+L).
 -- Ya da: tshark -X lua_script:wireshark/hangar.lua -r yakalama.pcapng
+-- Ayni adli eski bir kopya baska bir eklenti klasorunde (ornegin Program
+-- Files\Wireshark\plugins) kaldiysa "two protocols with the same
+-- description" hatasi verir: eskisini silin ya da yenisiyle degistirin.
+-- Simulator Modbus'u 1502'de dinler: posta kutusu icin Modbus/TCP'nin
+-- portunu da verin (tshark -o mbtcp.tcp.port:1502; Wireshark'ta Modbus/TCP
+-- protokol tercihleri), yoksa istek / yanit ayrilamaz.
 --
 -- Ornek filtreler:
 --   hangar.type == 0x7f          E-STOP
@@ -43,6 +55,11 @@
 --   hangar.log.event == 0x0021   FAILOVER (is devri) log kayitlari
 --   hangar.servis.islem == 3     servis robotunun bitirdigi onarimlar (F6)
 --   hangar.servis.robot == 0x12  robot 0x12 icin servis mesajlari
+--   hangar_posta                 guvenli posta kutusu istek ve yanitlari (F7)
+--   hangar_posta.yon == 1        yalnizca istekler (GUI -> MCU)
+--   hangar_posta.tekrar          ayni istegin tekrari (replay denemesi)
+--   modbus.exception_code == 3 && modbus.func_code == 16   reddedilen istekler
+--   hangar.log.event == 0x0041   SEC_REPLAY log kayitlari
 --
 -- Lua 5.2 (Wireshark 4.2 ve oncesi) ve 5.4 (Wireshark 4.4+) ile calisir:
 -- bit islemleri icin varsa "bit" / "bit32" kutuphanesi, yoksa 5.3+'in kendi
@@ -585,6 +602,9 @@ local function olay_aciklama(ev, a)
     elseif ev == 0x0023 then
         return string.format("(%d, %d, %d) mm %s %%%d is %d", i32(0), i32(4), i32(8), ad(DURUM, u8(12)),
                              u8(13), u16(14))
+    elseif ev == 0x0040 or ev == 0x0041 then
+        -- F7 posta kutusu (modbus_srv.c): toplam etiket hatasi / replay sayisi
+        return string.format("posta kutusu, toplam %d", u32(0))
     end
     return ""
 end
@@ -732,6 +752,121 @@ function hangar.dissector(tvb, pinfo, tree)
     pinfo.cols.info:set(bilgi)
     return boy
 end
+
+---------------------------------------------------------------------------
+-- F7 guvenli posta kutusu (Modbus TCP uzerinde; postdissector)
+--   istek: FC16, HR 1000 = boy, 1001-1070 = cerceve (buyuk uclu paketli)
+--   yanit: FC04 ile IN 2000 = boy, 2001-2071 = cerceve
+--   cerceve: VER 01 | DIR (01 istek, 02 yanit) | CTR (4) | SIFRELI | TAG (16)
+---------------------------------------------------------------------------
+local posta = Proto("hangar_posta", "HANGAR-3 posta kutusu (F7)")
+local POSTA_YON = { [1] = "istek (GUI -> MCU)", [2] = "yanit (MCU -> GUI)" }
+local fp = posta.fields
+fp.boy     = ProtoField.uint16("hangar_posta.boy", "Boy (HR 1000 / IN 2000)", base.DEC)
+fp.ver     = ProtoField.uint8("hangar_posta.ver", "VER", base.HEX)
+fp.yon     = ProtoField.uint8("hangar_posta.yon", "DIR", base.HEX, POSTA_YON)
+fp.ctr     = ProtoField.uint32("hangar_posta.ctr", "CTR (sayac)", base.DEC)
+fp.sifreli = ProtoField.bytes("hangar_posta.sifreli", "Sifreli metin (AES-128-GCM)")
+fp.etiket  = ProtoField.bytes("hangar_posta.etiket", "TAG (GCM)")
+fp.ilk     = ProtoField.framenum("hangar_posta.ilk", "Ilk goruldugu cerceve")
+fp.tekrar  = ProtoField.none("hangar_posta.tekrar", "Ayni istegin tekrari")
+
+local e_tekrar = ProtoExpert.new("hangar_posta.tekrar.uyari", "Ayni posta kutusu istegi tekrar gonderildi (replay)",
+                                 expert.group.SECURITY, expert.severity.WARN)
+local e_posta_boy = ProtoExpert.new("hangar_posta.boy.bad", "Posta kutusu cercevesi bicimsiz (boy / VER / DIR)",
+                                    expert.group.MALFORMED, expert.severity.WARN)
+posta.experts = { e_tekrar, e_posta_boy }
+
+local m_fc     = Field.new("modbus.func_code")
+local m_ref    = Field.new("modbus.reference_num")
+local m_regnum = Field.new("modbus.regnum16")
+local m_regval = Field.new("modbus.regval_uint16")
+
+local POSTA_HR, POSTA_IN = 1000, 2000
+local POSTA_ASGARI, POSTA_AZAMI = 6 + 1 + 16, 6 + 118 + 16
+local gorulen = {}          -- istek baytlari (hex) -> ilk cerceve numarasi
+
+function posta.init()
+    gorulen = {}
+end
+
+-- regs[1] = boy, regs[2..] = paketli baytlar; tam degilse nil
+local function posta_baytlari(regs)
+    local n = regs[1]
+    if n == nil or (#regs - 1) * 2 < n then
+        return nil, n
+    end
+    local ba = ByteArray.new()
+    ba:set_size(n)
+    for i = 0, n - 1 do
+        local w = regs[2 + math.floor(i / 2)]
+        ba:set_index(i, (i % 2 == 0) and rshift(w, 8) or band(w, 0xFF))
+    end
+    return ba, n
+end
+
+function posta.dissector(tvb, pinfo, tree)
+    local fc = { m_fc() }
+    if #fc == 0 then
+        return
+    end
+    local ref = { m_ref() }
+    local regnum = { m_regnum() }
+    local degerler = { m_regval() }
+    local yon_beklenen
+    if fc[1].value == 16 and #ref > 0 and ref[1].value == POSTA_HR and #degerler > 1 then
+        yon_beklenen = 1
+    elseif fc[1].value == 4 and #regnum > 0 and regnum[1].value == POSTA_IN and #degerler > 1 then
+        yon_beklenen = 2
+    else
+        return
+    end
+    local regs = {}
+    for i, v in ipairs(degerler) do
+        regs[i] = v.value
+    end
+    local ba, n = posta_baytlari(regs)
+    local agac = tree:add(posta, string.format("HANGAR-3 posta kutusu (F7), %s", POSTA_YON[yon_beklenen]))
+    if n == 0 then
+        agac:append_text(": bos (henuz yanit yok)")
+        return
+    end
+    if ba == nil then
+        agac:append_text(string.format(": boy %d, okunan register yetmiyor (kismi okuma)", n or 0))
+        return
+    end
+    local t = ba:tvb("Posta kutusu cercevesi")
+    agac:add(fp.boy, t(0, n), n):set_generated()
+    if n < POSTA_ASGARI or n > POSTA_AZAMI or t(0, 1):uint() ~= 0x01 or t(1, 1):uint() ~= yon_beklenen then
+        agac:add_proto_expert_info(e_posta_boy)
+        return
+    end
+    agac:add(fp.ver, t(0, 1))
+    agac:add(fp.yon, t(1, 1))
+    agac:add(fp.ctr, t(2, 4))
+    agac:add(fp.sifreli, t(6, n - 6 - 16))
+    agac:add(fp.etiket, t(n - 16, 16))
+    local ctr = t(2, 4):uint()
+    local bilgi = string.format(" [posta %s CTR %d]", yon_beklenen == 1 and "istek" or "yanit", ctr)
+
+    if yon_beklenen == 1 then
+        local anahtar = tostring(ba)
+        if not pinfo.visited and gorulen[anahtar] == nil then
+            gorulen[anahtar] = pinfo.number
+        end
+        local ilk = gorulen[anahtar]
+        if ilk ~= nil and ilk ~= pinfo.number then
+            agac:add(fp.ilk, ilk):set_generated()
+            local ta = agac:add(fp.tekrar, t(0, n))
+            ta:set_generated()
+            ta:add_proto_expert_info(e_tekrar, string.format("Ayni istek ilk olarak %d. cercevede (CTR %d)", ilk, ctr))
+            bilgi = bilgi .. " [TEKRAR]"
+        end
+    end
+    pinfo.cols.info:append(bilgi)
+end
+
+register_postdissector(posta, true)
 
 local udp_portlari = DissectorTable.get("udp.port")
 for _, port in ipairs({ 5001, 5002, 5003 }) do
