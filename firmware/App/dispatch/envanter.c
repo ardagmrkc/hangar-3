@@ -23,6 +23,18 @@ static uint16_t rampa_sahibi[HRT_RAMPA_SAYISI];
 static uint16_t son_id;
 static uint32_t rng;
 
+/* F8: tutarlilik denetiminin kimlik -> yuva karma tablosu (acik adresleme,
+ * dogrusal yoklama). Kimligin iki kez gecmedigi ve raf / rampa sahiplerinin
+ * yasayan bir urunu gosterdigi urun sayisinin karesiyle degil dogrusal
+ * surede denetlenir: 100 urunde ~4950 kimlik karsilastirmasi ve raf basina
+ * 100 urunluk tarama yerine her urun ve her raf icin birkac yoklama.
+ * Yalnizca Inventory kilidi altinda kullanilir. */
+#define KIMLIK_KOVA     128U    /* 2'nin kuvveti */
+_Static_assert(KIMLIK_KOVA > ENV_URUN_AZAMI, "karma tablosunda bos kova kalmali");
+_Static_assert(ENV_URUN_AZAMI <= 0xFFU, "yuva uint8_t");
+static uint16_t kova_id[KIMLIK_KOVA];       /* 0: bos */
+static uint8_t  kova_yuva[KIMLIK_KOVA];
+
 /* Dokumanda urun listesi yok; F4 secimi (README "F4: urunler"). */
 static const sku_t skular[ENV_SKU_SAYISI] =
 {
@@ -188,13 +200,73 @@ static uint32_t kapidaki(dugum_t kapi)
     return n;
 }
 
+/* Fibonacci karmasi: ardisik kimlikler kovalara dagilir. */
+static uint32_t kova_bas(uint16_t id)
+{
+    return ((((uint32_t)id * 40503U) & 0xFFFFU) >> 9U) & (KIMLIK_KOVA - 1U);
+}
+
+/* 1: eklendi; 0: kimlik zaten var (ya da 0). */
+static uint32_t kova_ekle(uint16_t id, uint8_t yuva)
+{
+    uint32_t k = kova_bas(id);
+    uint32_t n;
+    uint32_t sonuc = 2U;
+
+    for (n = 0U; (n < KIMLIK_KOVA) && (sonuc == 2U) && (id != 0U); n++)
+    {
+        if (kova_id[k] == 0U)
+        {
+            kova_id[k] = id;
+            kova_yuva[k] = yuva;
+            sonuc = 1U;
+        }
+        else if (kova_id[k] == id)
+        {
+            sonuc = 0U;
+        }
+        else
+        {
+            k = (k + 1U) & (KIMLIK_KOVA - 1U);
+        }
+    }
+    return (sonuc == 1U) ? 1U : 0U;
+}
+
+/* bul() gibi (ilk eklenen = en kucuk yuva); yoksa ENV_URUN_AZAMI. */
+static uint32_t kova_bul(uint16_t id)
+{
+    uint32_t k = kova_bas(id);
+    uint32_t n;
+    uint32_t sonuc = ENV_URUN_AZAMI;
+    uint32_t bitti = (id == 0U) ? 1U : 0U;
+
+    for (n = 0U; (n < KIMLIK_KOVA) && (bitti == 0U); n++)
+    {
+        if (kova_id[k] == 0U)
+        {
+            bitti = 1U;
+        }
+        else if (kova_id[k] == id)
+        {
+            sonuc = kova_yuva[k];
+            bitti = 1U;
+        }
+        else
+        {
+            k = (k + 1U) & (KIMLIK_KOVA - 1U);
+        }
+    }
+    return sonuc;
+}
+
 static uint32_t tutarlilik(void)
 {
     uint32_t ok = 1U;
     uint32_t aktif = 0U;
     uint32_t i;
-    uint32_t j;
 
+    (void)memset(kova_id, 0, sizeof(kova_id));
     for (i = 0U; i < ENV_URUN_AZAMI; i++)
     {
         urun_t const *u = &urunler[i];
@@ -204,12 +276,9 @@ static uint32_t tutarlilik(void)
             continue;
         }
         aktif++;
-        for (j = i + 1U; j < ENV_URUN_AZAMI; j++)
+        if (kova_ekle(u->id, (uint8_t)i) == 0U)
         {
-            if (urunler[j].id == u->id)
-            {
-                ok = 0U;
-            }
+            ok = 0U;                /* ayni kimlik iki urunde */
         }
         if (u->sku >= ENV_SKU_SAYISI)
         {
@@ -287,7 +356,7 @@ static uint32_t tutarlilik(void)
     {
         if (raf_sahibi[i] != 0U)
         {
-            uint32_t const k = bul(raf_sahibi[i]);
+            uint32_t const k = kova_bul(raf_sahibi[i]);
             dugum_t const d = harita_raf((uint8_t)i);
 
             if ((k == ENV_URUN_AZAMI) ||
@@ -302,7 +371,7 @@ static uint32_t tutarlilik(void)
     {
         if (rampa_sahibi[i] != 0U)
         {
-            uint32_t const k = bul(rampa_sahibi[i]);
+            uint32_t const k = kova_bul(rampa_sahibi[i]);
 
             if ((k == ENV_URUN_AZAMI) || (urunler[k].rampa != i))
             {

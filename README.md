@@ -2046,7 +2046,8 @@ ayrılması) ileriye kaldı.
 
 1. **Dispatcher:** 51828 işin 34590'ında bütçeyi aştı (C_max 755 µs, bütçe 400). Kod hızlandırıldı
    ve bütçe ölçümle 650 µs'e güncellendi; aşağıya bakın.
-2. **ModbusSrv:** isteklerin ~%8'inde aştı (C_max 285 µs, bütçe 250).
+2. **ModbusSrv:** isteklerin ~%8'inde aştı (C_max 285 µs, bütçe 250). Tutarlılık denetimi doğrusal
+   hale getirildi, 5 dakikalık koşuda aşım 0; aşağıya bakın.
 3. **Robot:** seyrek 142 µs tepesi (5 dakikalık, butonsuz koşuda 59 µs). Hangi yoldan geldiği henüz
    bilinmiyor; E-STOP butonuyla ilgili olabilir, doğrulanmadı.
 4. **IP-task:** 661 aşım (C_max 87 µs, bütçe 60).
@@ -2097,6 +2098,33 @@ Dokümanın kendi modelinde (`rta.py --dokuman` tablosu, yalnız Dispatcher C = 
 Bütün görevler yine son tarihlerini karşılıyor (Dispatcher D = 20 000 µs). Kartta ölçülen en
 uzun yanıt süresi 3,7 ms ve kaçırma sıfır. Bütçe şu dosyalarda güncellendi: `wcet_cekirdek.c`
 (aşım sayacı), `tools/rta.py`, `gui/Hangar.Core/Tani.cs`, `docs/icd.md`.
+
+### ModbusSrv: tutarlılık denetimi doğrusal (16.12.2026)
+
+ModbusSrv her istekte register görüntüsünü tazeler; bunun içindeki `env_kopyala` envanterin
+tutarlılık denetimini Inventory kilidi tutulurken yapar. PC'de bir tazelemenin parçaları (çevrim,
+ortalama): `env_kopyala` ~5500, denetimsiz kopya ~380, `regmap_f4_kodla` ~550, geri kalanı 100'ün
+altında. Denetimin iki parçası ürün sayısının karesiyle büyüyordu: her kimliğin diğer bütün
+kimliklerle karşılaştırılması (100 üründe ~4950) ve 128 rafın her biri için 100 ürünün taranması.
+
+Denetim artık başta kimlikten yuvaya bir karma tablosu kurar (128 kova, açık adresleme, 384 bayt,
+DTCM) ve iki kimlik kontrolünü bu tablodan birkaç yoklamayla yapar. Kurallar aynıdır; denetim
+kaldırılmadı, Modbus'taki "envanter tutarlı" alanı aynı anlamı taşır. Eski ve yeni denetim,
+simülasyon sırasında rastgele bozulan envanter durumlarında (kopya kimlik, olmayan raf / rampa
+sahibi, silinen ürün, yanlış durum) karşılaştırıldı: 3 tohumda 1,44 milyon denemede fark 0, bunların
+~%41'i tutarsızdı ve ikisi de yakaladı. PC'de `env_kopyala` 5500 → 1800 çevrim.
+
+Kartta 5 dakikalık WCS (WCET derlemesi, 16 robot):
+
+| | ModbusSrv C_max | Bütçe aşımı (30008 istekte) |
+|---|---:|---:|
+| Önce | 289–311 µs | 3267–4360 |
+| Doğrusal denetim | **244 µs** | **0** |
+
+Tahmin 220–260 µs ve 1500'ün altında aşımdı; ölçüm içinde kaldı. Pay dar (bütçe 250 µs): 30
+dakikalık koşuda seyrek aşım olabilir. Aynı koşuda Dispatcher 508 µs (bütçe 650, aşım 0), kaçırma 0.
+Bütçeyi aşmaya devam edenler: Robot 2,5 milyon işte 87 (C_max 132 µs, bütçe 40), IP-task 134
+(81 µs, bütçe 60).
 
 ## Bellek haritası ve MPU
 
