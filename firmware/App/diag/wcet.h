@@ -31,6 +31,17 @@ void wcet_kaydet(TaskHandle_t h, uint8_t slot);
 void wcet_is_basla(uint8_t slot);
 void wcet_is_bitir(uint8_t slot);
 
+/* Calisan gorevin suren isi (tani): C (dongu), DWT ani, kesinti ve bekleme
+ * sayisi; tek kritik bolumde okunur. */
+typedef struct
+{
+    uint32_t c;
+    uint32_t t;
+    uint32_t kesinti;
+    uint32_t bloke;
+} wcet_anlik_t;
+void wcet_anlik(wcet_anlik_t *a);
+
 #define WCET_IS_BASLA(slot)     wcet_is_basla(slot)
 #define WCET_IS_BITIR(slot)     wcet_is_bitir(slot)
 

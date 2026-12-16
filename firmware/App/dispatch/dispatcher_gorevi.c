@@ -22,6 +22,9 @@
 #include "wdg.h"
 #include "enjeksiyon.h"
 #include "wcet.h"
+#include "dsp_profil.h"
+
+#include <string.h>
 
 #define KOMUT_YUK_BOYU      4U      /* komut, sku, km (16 bit) */
 #define YIGIN_OLCUM_TURU    20U     /* her 1 s'de bir yigin dip olcumu */
@@ -37,6 +40,150 @@ static StaticQueue_t komut_kuyrugu_tcb;
 static __no_init uint8_t komut_kuyrugu_alani[DSP_KOMUT_KUYRUK_DERINLIGI * sizeof(bus_mesaj_t)] @ ".axi_sram";
 static QueueHandle_t komut_kuyrugu;
 
+#if defined(HNG_DSP_PROFIL)
+/* F8 tani (dsp_profil.h). Alan sirasi tools/dsp_profil.py ile ayni; surum
+ * degisince ikisi birlikte degisir. Sureler dongu (CPU saati). */
+#define DSP_PROFIL_IMZA     0x50505344UL    /* "DSPP" */
+#define DSP_PROFIL_SURUM    1U
+
+typedef struct
+{
+    uint32_t imza;
+    uint32_t surum;
+    uint32_t mhz;
+    uint32_t is_sayisi;
+    uint32_t tur_sayisi;
+    uint32_t asim_sayisi;           /* C > butce (wcet_siniflar) */
+    uint32_t kesintisiz_is;         /* hic kesilmeyen is */
+    uint32_t kesintisiz_c_max;
+    uint32_t top_kesinti;           /* butun islerde */
+    uint32_t asim_kesinti;          /* asan islerde */
+    uint32_t enk_c;                 /* en uzun isin C'si */
+    uint32_t enk_duvar;
+    uint32_t enk_tur;               /* 1: tur, 0: komut */
+    uint32_t enk_kesinti;
+    uint32_t enk_bloke;
+    uint32_t rezerv;
+    uint32_t enk_ec[DSP_E_SAYISI];  /* en uzun is: evre C */
+    uint32_t enk_ew[DSP_E_SAYISI];  /* en uzun is: evre duvar suresi */
+    uint32_t enk_ek[DSP_E_SAYISI];  /* en uzun is: evrede kesinti */
+    uint32_t max_ec[DSP_E_SAYISI];  /* her evrenin en uzunu (butun isler) */
+    uint32_t asim_ec[DSP_E_SAYISI]; /* asan islerde evre C toplami */
+    uint32_t tur_ec[DSP_E_SAYISI];  /* turlarda evre C toplami */
+} dsp_profil_t;
+
+dsp_profil_t g_dsp_profil;          /* DTCM (.bss): ST-LINK ile okunur */
+
+static uint32_t     prf_ec[DSP_E_SAYISI];
+static uint32_t     prf_ew[DSP_E_SAYISI];
+static uint32_t     prf_ek[DSP_E_SAYISI];
+static wcet_anlik_t prf_onceki;
+static uint8_t      prf_aktif;
+static uint8_t      prf_tur;
+
+void dsp_profil_evre(uint32_t evre)
+{
+    wcet_anlik_t a;
+
+    if ((prf_aktif != 0U) && (evre < DSP_E_SAYISI))
+    {
+        wcet_anlik(&a);
+        prf_ec[evre] += a.c - prf_onceki.c;
+        prf_ew[evre] += a.t - prf_onceki.t;
+        prf_ek[evre] += a.kesinti - prf_onceki.kesinti;
+        prf_onceki = a;
+    }
+}
+
+static void profil_basla(void)
+{
+    (void)memset(prf_ec, 0, sizeof(prf_ec));
+    (void)memset(prf_ew, 0, sizeof(prf_ew));
+    (void)memset(prf_ek, 0, sizeof(prf_ek));
+    wcet_anlik(&prf_onceki);
+    prf_ec[DSP_E_BAS] = prf_onceki.c;   /* basla'daki cache bosaltma */
+    prf_tur = 0U;
+    prf_aktif = 1U;
+}
+
+static void profil_bitir(void)
+{
+    dsp_profil_t *const p = &g_dsp_profil;
+    uint32_t duvar = 0U;
+    uint32_t e;
+
+    if (prf_aktif == 0U)
+    {
+        return;
+    }
+    dsp_profil_evre(DSP_E_SON);
+    prf_aktif = 0U;
+    if (p->imza != DSP_PROFIL_IMZA)
+    {
+        (void)memset(p, 0, sizeof(*p));
+        p->imza = DSP_PROFIL_IMZA;
+        p->surum = DSP_PROFIL_SURUM;
+        p->mhz = configCPU_CLOCK_HZ / 1000000U;
+    }
+    for (e = 0U; e < DSP_E_SAYISI; e++)
+    {
+        duvar += prf_ew[e];
+        if (prf_ec[e] > p->max_ec[e])
+        {
+            p->max_ec[e] = prf_ec[e];
+        }
+        if (prf_tur != 0U)
+        {
+            p->tur_ec[e] += prf_ec[e];
+        }
+    }
+    p->is_sayisi++;
+    p->tur_sayisi += prf_tur;
+    p->top_kesinti += prf_onceki.kesinti;
+    if (prf_onceki.kesinti == 0U)
+    {
+        p->kesintisiz_is++;
+        if (prf_onceki.c > p->kesintisiz_c_max)
+        {
+            p->kesintisiz_c_max = prf_onceki.c;
+        }
+    }
+    if (prf_onceki.c > (wcet_siniflar[WCET_DISPATCHER].butce_us * p->mhz))
+    {
+        p->asim_sayisi++;
+        p->asim_kesinti += prf_onceki.kesinti;
+        for (e = 0U; e < DSP_E_SAYISI; e++)
+        {
+            p->asim_ec[e] += prf_ec[e];
+        }
+    }
+    if (prf_onceki.c > p->enk_c)
+    {
+        p->enk_c = prf_onceki.c;
+        p->enk_duvar = duvar;
+        p->enk_tur = prf_tur;
+        p->enk_kesinti = prf_onceki.kesinti;
+        p->enk_bloke = prf_onceki.bloke;
+        (void)memcpy(p->enk_ec, prf_ec, sizeof(prf_ec));
+        (void)memcpy(p->enk_ew, prf_ew, sizeof(prf_ew));
+        (void)memcpy(p->enk_ek, prf_ek, sizeof(prf_ek));
+    }
+}
+
+/* Sayaclar sifirlaninca (rta.py --sifirla) profil de bastan: imza bozulur. */
+void dsp_profil_sifirla(void)
+{
+    g_dsp_profil.imza = 0U;
+}
+#define PROFIL_BASLA()      profil_basla()
+#define PROFIL_BITIR()      profil_bitir()
+#define PROFIL_TUR()        (prf_tur = 1U)
+#else
+#define PROFIL_BASLA()      ((void)0)
+#define PROFIL_BITIR()      ((void)0)
+#define PROFIL_TUR()        ((void)0)
+#endif
+
 /* Filonun anlik kopyasi (16 x 44 bayt): yiginda degil. */
 static robot_t robotlar[HNG_AZAMI_ROBOT];
 
@@ -50,6 +197,7 @@ static void komut_isle(const bus_mesaj_t *m)
     if ((m->tip == HNG_TIP_ORDER_NEW) && (m->yuk_boyu >= KOMUT_YUK_BOYU))
     {
         (void)dispatcher_komut(bus_oku8(m, 0U), bus_oku8(m, 1U), bus_oku16(m, 2U), simdi_ms());
+        DSP_EVRE(DSP_E_KOMUT);
         g_dsp_gorev.komut++;
     }
 }
@@ -71,6 +219,8 @@ static void tur_at(void)
         hb[k] = filo_hb_yasi(k);    /* F6: 300 ms'yi asan robot olu sayilir */
     }
     dispatcher_hb_yaslari(hb);
+    PROFIL_TUR();
+    DSP_EVRE(DSP_E_ONCESI);
     dispatcher_adim(robotlar, adet, simdi_ms());
     sure = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - bas);
     if (sure > g_dsp_gorev.en_uzun_tur_ms)
@@ -98,9 +248,11 @@ static void dispatcher_gorevi(void *parametre)
 
         wdg_checkin(WDG_DISPATCHER);
         kilit_bekleme_denetimi();
+        PROFIL_BITIR();
         WCET_IS_BITIR(WCET_DISPATCHER);
         alindi = (xQueueReceive(komut_kuyrugu, &m, bekleme) == pdPASS) ? 1U : 0U;
         WCET_IS_BASLA(WCET_DISPATCHER);
+        PROFIL_BASLA();
 
         if (filo_durakta_mi(FILO_DURAK_DISPATCHER) != 0U)
         {

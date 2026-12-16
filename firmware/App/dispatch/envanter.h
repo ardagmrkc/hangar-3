@@ -134,6 +134,14 @@ uint16_t env_giris_ekle(uint8_t sku, uint8_t bozuk);
 /* Anlik kopya (urunler + ozet). Ikisinden biri NULL olabilir. */
 uint32_t env_kopyala(urun_t urunler[ENV_URUN_AZAMI], env_ozet_t *ozet);
 
+/* F8: env_kopyala gibi, ama ozet->tutarli hesaplanmaz (ENV_TUTARLI_YOK).
+ * Tutarlilik denetimi urun sayisinin karesiyle buyur (100 urun: ~4950
+ * kimlik karsilastirmasi) ve Inventory kilidi tutulurken calisir; Dispatcher
+ * turda 2-3 kez kopya alir ve bu alani okumaz. Denetim Modbus'un okudugu
+ * env_kopyala'da ve env_tutarli'da kalir. */
+#define ENV_TUTARLI_YOK     0xFFU
+uint32_t env_kopyala_hizli(urun_t urunler[ENV_URUN_AZAMI], env_ozet_t *ozet);
+
 /* Tek urun; 1: bulundu. */
 uint32_t env_urun(uint16_t id, urun_t *u);
 

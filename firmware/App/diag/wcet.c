@@ -136,6 +136,19 @@ static uint8_t calisan_slot(void)
     return slot_no((uint32_t)uxTaskGetTaskNumber(xTaskGetCurrentTaskHandle()));
 }
 
+void wcet_anlik(wcet_anlik_t *a)
+{
+    taskENTER_CRITICAL();
+    {
+        uint8_t const slot = calisan_slot();
+
+        a->t = simdi();
+        a->c = wcet_c_is_c(slot, a->t);
+        wcet_c_is_sayac(slot, &a->kesinti, &a->bloke);
+    }
+    taskEXIT_CRITICAL();
+}
+
 uint32_t bfs_olcum_basla(void)
 {
     uint32_t c;

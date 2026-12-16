@@ -23,7 +23,7 @@ const wcet_sinif_tanimi_t wcet_siniflar[WCET_SINIF_SAYISI] =
     /* WCET_MODBUS     */ {  250U,   10000U, 0U },
     /* WCET_BUSROUTER  */ {   50U,   10000U, 0U },
     /* WCET_NETTX      */ {  700U,    2000U, 0U },
-    /* WCET_DISPATCHER */ {  400U,   20000U, 0U },
+    /* WCET_DISPATCHER */ {  650U,   20000U, 0U },  /* dokumanda 400; olcumle (README F8) */
     /* WCET_ROBOT      */ {   40U,    2000U, 0U },
     /* WCET_WDGMGR     */ {   20U,  100000U, 0U },
     /* WCET_LOGGER     */ {  500U,  100000U, 0U },
@@ -58,6 +58,13 @@ uint8_t wcet_slot_sinifi(uint8_t slot)
         s = WCET_SINIF_SAYISI;
     }
     return s;
+}
+
+static uint16_t topla16(uint16_t a, uint16_t b)
+{
+    uint32_t const t = (uint32_t)a + b;
+
+    return (t > DOYAN16) ? (uint16_t)DOYAN16 : (uint16_t)t;
 }
 
 static wcet_slot_t *slot_al(uint8_t slot)
@@ -127,6 +134,8 @@ void wcet_c_iceri(uint8_t slot, uint32_t t)
         {
             s->is_aktif = 1U;
             s->c = 0U;
+            s->is_kesinti = 0U;
+            s->is_bloke = 0U;
             if (s->serbest_var == 0U)
             {
                 s->serbest = t;
@@ -187,6 +196,14 @@ void wcet_c_disari(uint8_t slot, uint32_t t, uint32_t bloke)
         if (s->is_aktif != 0U)
         {
             s->c += t - s->iceri;
+            if (bloke != 0U)
+            {
+                s->is_bloke = topla16(s->is_bloke, 1U);
+            }
+            else
+            {
+                s->is_kesinti = topla16(s->is_kesinti, 1U);
+            }
             if ((oto_mu(slot) != 0U) && (bloke != 0U))
             {
                 (void)is_kapat(slot, s, t, NULL);
@@ -203,6 +220,8 @@ void wcet_c_basla(uint8_t slot, uint32_t t)
     {
         s->is_aktif = 1U;
         s->c = 0U;
+        s->is_kesinti = 0U;
+        s->is_bloke = 0U;
         s->iceri = t;           /* gorev su an calisiyor */
         s->calisiyor = 1U;
         if (s->serbest_var == 0U)
@@ -245,6 +264,27 @@ uint32_t wcet_c_is_c(uint8_t slot, uint32_t t)
     return c;
 }
 
+void wcet_c_is_sayac(uint8_t slot, uint32_t *kesinti, uint32_t *bloke)
+{
+    wcet_slot_t const *const s = slot_al(slot);
+    uint32_t k = 0U;
+    uint32_t b = 0U;
+
+    if ((s != NULL) && (s->is_aktif != 0U))
+    {
+        k = s->is_kesinti;
+        b = s->is_bloke;
+    }
+    if (kesinti != NULL)
+    {
+        *kesinti = k;
+    }
+    if (bloke != NULL)
+    {
+        *bloke = b;
+    }
+}
+
 void wcet_c_bfs(uint32_t dongu)
 {
     bfs_cagri++;
@@ -262,13 +302,6 @@ void wcet_c_is_bfs(uint32_t n)
     {
         is_bfs_max = k;
     }
-}
-
-static uint16_t topla16(uint16_t a, uint16_t b)
-{
-    uint32_t const t = (uint32_t)a + b;
-
-    return (t > DOYAN16) ? (uint16_t)DOYAN16 : (uint16_t)t;
 }
 
 void wcet_c_ozet(wcet_ozet_t *o)

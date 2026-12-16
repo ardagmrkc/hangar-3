@@ -80,6 +80,8 @@ typedef struct
     uint32_t is_sayisi;
     uint16_t kacirma;       /* doyar */
     uint16_t asim;          /* doyar */
+    uint16_t is_kesinti;    /* suren iste ust oncelikliye birakma (doyar) */
+    uint16_t is_bloke;      /* suren iste beklemeye gecme (doyar)        */
 } wcet_slot_t;
 
 /* Bitmis bir is (log icin). */
@@ -157,6 +159,9 @@ uint32_t wcet_c_bitir(uint8_t slot, uint32_t t, wcet_is_t *is);
 /* Suren isin su ana kadarki calisma suresi (dongu); is yoksa 0. Gorevin
  * kendi icindeki bir bolumu (BFS) olcmek icin iki okuma farki alinir. */
 uint32_t wcet_c_is_c(uint8_t slot, uint32_t t);
+
+/* Suren iste gorevin kac kez kesildigi / beklemeye gectigi (tani). */
+void wcet_c_is_sayac(uint8_t slot, uint32_t *kesinti, uint32_t *bloke);
 
 /* Bir BFS (dongu, gorevin kendi calismasi) ve bir isteki BFS sayisi. */
 void wcet_c_bfs(uint32_t dongu);

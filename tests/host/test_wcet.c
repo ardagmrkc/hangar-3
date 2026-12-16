@@ -259,6 +259,36 @@ static void test_bfs_olcumu(void)
     TEST_ASSERT_EQUAL_UINT16(0U, o.plan.is_bfs_max);
 }
 
+/* Suren iste kesinti (ust oncelikli girdi) ve bekleme ayri sayilir; yeni is
+ * sayaclari sifirlar, is yokken 0. */
+static void test_is_sayaclari(void)
+{
+    uint8_t const s = WCET_DISPATCHER;
+    uint32_t k = 9U;
+    uint32_t b = 9U;
+
+    wcet_c_baslat(1U);
+    wcet_c_kaydet(s);
+    wcet_c_is_sayac(s, &k, &b);
+    TEST_ASSERT_EQUAL_UINT32(0U, k);
+    TEST_ASSERT_EQUAL_UINT32(0U, b);
+    wcet_c_basla(s, 100U);
+    wcet_c_disari(s, 110U, 0U);         /* kesildi */
+    wcet_c_iceri(s, 120U);
+    wcet_c_disari(s, 130U, 0U);         /* kesildi */
+    wcet_c_iceri(s, 140U);
+    wcet_c_disari(s, 150U, 1U);         /* kilit bekledi */
+    wcet_c_iceri(s, 160U);
+    wcet_c_is_sayac(s, &k, &b);
+    TEST_ASSERT_EQUAL_UINT32(2U, k);
+    TEST_ASSERT_EQUAL_UINT32(1U, b);
+    TEST_ASSERT_EQUAL_UINT32(40U, wcet_c_is_c(s, 170U));   /* 10+10+10+10 */
+    (void)wcet_c_bitir(s, 170U, NULL);
+    wcet_c_basla(s, 200U);
+    wcet_c_is_sayac(s, &k, NULL);
+    TEST_ASSERT_EQUAL_UINT32(0U, k);
+}
+
 /* Zamanlama tablosu (1700-1819): satir s = 5s; 65 + 2s is sayisi; 91 + s
  * yigin; 108-119 yol planlama. */
 static void test_tablo_kodlama(void)
@@ -341,6 +371,7 @@ int main(void)
     RUN_TEST(test_kayitsiz_slot_ve_sifirlama);
     RUN_TEST(test_sayac_tasmasi);
     RUN_TEST(test_bfs_olcumu);
+    RUN_TEST(test_is_sayaclari);
     RUN_TEST(test_tablo_kodlama);
     return UNITY_END();
 }

@@ -452,7 +452,7 @@ uint16_t env_giris_ekle(uint8_t sku, uint8_t bozuk)
     return id;
 }
 
-uint32_t env_kopyala(urun_t hedef[ENV_URUN_AZAMI], env_ozet_t *ozet)
+static uint32_t kopyala(urun_t hedef[ENV_URUN_AZAMI], env_ozet_t *ozet, uint32_t denetle)
 {
     uint32_t tamam = 0U;
 
@@ -505,13 +505,23 @@ uint32_t env_kopyala(urun_t hedef[ENV_URUN_AZAMI], env_ozet_t *ozet)
                 }
             }
             ozet->k_dolu = (uint8_t)k_yuku();
-            ozet->tutarli = (uint8_t)tutarlilik();
+            ozet->tutarli = (denetle != 0U) ? (uint8_t)tutarlilik() : (uint8_t)ENV_TUTARLI_YOK;
             ozet->sayac = g_env;
         }
         kilit_birak(KILIT_ENVANTER);
         tamam = 1U;
     }
     return tamam;
+}
+
+uint32_t env_kopyala(urun_t hedef[ENV_URUN_AZAMI], env_ozet_t *ozet)
+{
+    return kopyala(hedef, ozet, 1U);
+}
+
+uint32_t env_kopyala_hizli(urun_t hedef[ENV_URUN_AZAMI], env_ozet_t *ozet)
+{
+    return kopyala(hedef, ozet, 0U);
 }
 
 uint32_t env_urun(uint16_t id, urun_t *u)

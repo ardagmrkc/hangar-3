@@ -82,7 +82,7 @@ SINIFLAR = [
     ("ModbusSrv", 6, 40, 10000, 10000, 250, 1024),
     ("BusRouter", 5, 5, 2000, 10000, 50, 384),
     ("NetTx", 9, 20, 2000, 2000, 700, 1024),
-    ("Dispatcher", 4, 40, 5000, 20000, 400, 768),
+    ("Dispatcher", 4, 40, 5000, 20000, 650, 768),     # dokumanda 400; F8 olcumuyle
     ("Robot", 10, 20, 2000, 2000, 40, 384),
     ("WdgMgr", 3, 5, 100000, 100000, 20, 256),
     ("Logger", 2, 5, 100000, 100000, 500, 512),
@@ -270,7 +270,8 @@ def rapor(t, dosya=None):
             f.write(f"- Toplam iş: {toplam_is}\n")
             f.write(f"- Yol planlama: {plan_metni(t['plan'])}\n\n")
             f.write("C_bütçe = ⌈1,2 × C_ölçülen_max⌉ (RTA'da +3 µs bağlam değişimi); "
-                    "C_dok dokümandaki bütçe. Süreler µs.\n\n")
+                    "C_dok dokümandaki bütçe (Dispatcher: dokümanda 400, F8 ölçümüyle 650). "
+                    "Süreler µs.\n\n")
             f.write("| Görev | C_ölçülen_max | C_bütçe | C_dok | R_ölçülen_max | R_RTA | D "
                     "| İş | Kaçırma | Aşım | Stack payı |\n")
             f.write("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")

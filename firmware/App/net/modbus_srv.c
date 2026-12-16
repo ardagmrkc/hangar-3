@@ -79,6 +79,7 @@
 #include "anahtar.h"
 #include "net_tx.h"
 #include "wcet.h"
+#include "dsp_profil.h"
 
 #include <string.h>
 
@@ -352,6 +353,7 @@ static void sys_komut_isle(void)
         break;
     case SYS_KOMUT_ZAMANLAMA_SIFIRLA:
         wcet_sifirla();             /* F8: WCS kosusundan once */
+        DSP_PROFIL_SIFIRLA();
         break;
     case SYS_KOMUT_ROBOT_ARIZA:
         /* F6: robot bir sonraki 50 ms adiminda uygular (robot_gorevi.c) */

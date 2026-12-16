@@ -22,6 +22,7 @@
 #include "bus_router.h"
 #include "modlar.h"
 #include "log_kayit.h"
+#include "dsp_profil.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -56,6 +57,7 @@ static const robot_t *tur_robot;                /* turun robot kopyasi */
 static uint8_t      tur_adet;
 static uint8_t      k_sku[ENV_SKU_SAYISI];      /* tablada yeri ayrili siparis urunu */
 static uint8_t      k_bu_tur;                   /* bu turda ayrilan tabla yeri */
+static uint8_t      k_birakildi;                /* bu turda Dispatcher tabla yeri birakti */
 static uint8_t      giris_acil;                 /* bit g: kapi g doluyor, oradan rafa isler once */
 static uint8_t      uyarilacak[HNG_AZAMI_ROBOT];    /* isini birakmasi istenen robotlar */
 static uint8_t      uyari_adet;
@@ -400,11 +402,30 @@ static uint32_t depolar_izinli(const is_t *j, const robot_t *r)
 
 /* ---- Siparisler --------------------------------------------------------- */
 
+/* F8: tabla (kontrol istasyonu) yeri birakma; turun ozetindeki k_dolu artik
+ * fazla sayar, tabla_dolu bu tur ozete guvenmez. */
+static void k_birak(uint16_t urun)
+{
+    env_k_birak(urun);
+    k_birakildi = 1U;
+}
+
+/* F8: tabla kesin dolu mu (turun ozeti + bu turda ayrilanlar). env_k_ayir
+ * kilidi alip 100 urunu iki kez tarar ve tabla doluysa bos doner; Dispatcher
+ * bunu turda siparis basina deniyordu. Tur icinde tablayi Dispatcher'dan
+ * baska yalnizca robotlar bosaltir (urunu alinca): o zaman bu kontrol "dolu"
+ * der, ayirma bir sonraki tura (50 ms) kalir. Dispatcher yer biraktiysa
+ * ozete guvenilmez, env_k_ayir denenir. */
+static uint32_t tabla_dolu(void)
+{
+    return ((k_birakildi == 0U) && (((uint32_t)env.k_dolu + k_bu_tur) >= ENV_K_KAPASITE)) ? 1U : 0U;
+}
+
 static void siparis_basarisiz(siparis_t *s, uint8_t neden, uint32_t simdi)
 {
     if (s->urun_id != 0U)
     {
-        env_k_birak(s->urun_id);
+        k_birak(s->urun_id);
         env_siparis_birak(s->urun_id);
     }
     s->durum = SIP_BASARISIZ;
@@ -560,6 +581,7 @@ static void siparis_isle(is_tablosu_t *t, siparis_t *s, uint32_t simdi)
     agac_karar_t k;
     is_t *j = NULL;
     urun_t u;
+    uint16_t u_id = 0U;         /* u'nun okundugu urun (0: okunmadi) */
     uint32_t devam = 1U;
 
     (void)memset(&g, 0, sizeof(g));
@@ -593,7 +615,7 @@ static void siparis_isle(is_tablosu_t *t, siparis_t *s, uint32_t simdi)
             if ((is_bekliyor(j) != 0U) && (harita_tur(j->kaynak) == HRT_RAF) &&
                 (env_urun(s->urun_id, &u) != 0U) && ((u.bayrak & ENV_B_BOZUK_BILINEN) != 0U))
             {
-                env_k_birak(s->urun_id);
+                k_birak(s->urun_id);
                 env_siparis_birak(s->urun_id);
                 is_sil(j);
                 s->is_id = 0U;
@@ -606,12 +628,18 @@ static void siparis_isle(is_tablosu_t *t, siparis_t *s, uint32_t simdi)
 
     if ((devam != 0U) && (g.adim == SIP_ADIM_SEC))
     {
-        if ((s->urun_id != 0U) &&
-            ((env_urun(s->urun_id, &u) == 0U) || ((u.bayrak & ENV_B_BOZUK_BILINEN) != 0U)))
+        if (s->urun_id != 0U)
         {
-            env_k_birak(s->urun_id);
-            env_siparis_birak(s->urun_id);
-            s->urun_id = 0U;
+            if ((env_urun(s->urun_id, &u) != 0U) && ((u.bayrak & ENV_B_BOZUK_BILINEN) == 0U))
+            {
+                u_id = s->urun_id;      /* u guncel: asagida yeniden okunmaz */
+            }
+            else
+            {
+                k_birak(s->urun_id);
+                env_siparis_birak(s->urun_id);
+                s->urun_id = 0U;
+            }
         }
         if (s->urun_id == 0U)
         {
@@ -624,7 +652,7 @@ static void siparis_isle(is_tablosu_t *t, siparis_t *s, uint32_t simdi)
             /* Kapidaki urun henuz rafa tasinmadi: siparis dogrudan alir. */
             s->urun_id = env_siparis_icin_sec(s->sku, s->id);
         }
-        if ((s->urun_id != 0U) && (env_urun(s->urun_id, &u) != 0U))
+        if ((s->urun_id != 0U) && ((s->urun_id == u_id) || (env_urun(s->urun_id, &u) != 0U)))
         {
             if (s->durum == SIP_STOK_BEKLIYOR)
             {
@@ -637,7 +665,7 @@ static void siparis_isle(is_tablosu_t *t, siparis_t *s, uint32_t simdi)
             {
                 g.k_yer_var = 1U;           /* onceki turda ayrilmis */
             }
-            else if ((g.paketli == 0U) && (k_yeri_verilebilir(s->sku) != 0U))
+            else if ((g.paketli == 0U) && (k_yeri_verilebilir(s->sku) != 0U) && (tabla_dolu() == 0U))
             {
                 g.k_yer_var = (uint8_t)env_k_ayir(s->urun_id);
                 if ((g.k_yer_var != 0U) && (s->sku < ENV_SKU_SAYISI))
@@ -1018,9 +1046,27 @@ static int32_t robot_puani(const is_t *j, const robot_t *r)
     return puan;
 }
 
-static uint32_t robot_sec(const is_tablosu_t *t, const is_t *j,
-                          const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet,
-                          uint16_t secilenler)
+/* F8: suren isi olan robotlar (bit k: robot 0x10 + k). atamalar turun
+ * basinda bir kez hesaplar; robot_sec her robot icin is tablosunu yeniden
+ * taramaz (bekleyen is x robot x 64 is yerine 64). Tur icinde atanan robot
+ * secilenler'e yazilir, bu yuzden maske tur boyunca guncel kalir. */
+static uint16_t mesgul_maskesi(const is_tablosu_t *t)
+{
+    uint16_t m = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < IS_AZAMI; i++)
+    {
+        if (is_suruyor(&t->isler[i]) != 0U)
+        {
+            m |= robot_biti(t->isler[i].sahip);
+        }
+    }
+    return m;
+}
+
+static uint32_t robot_sec(const is_t *j, const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet,
+                          uint16_t secilenler, uint16_t mesgul)
 {
     uint32_t en_iyi = HNG_AZAMI_ROBOT;
     int32_t en_iyi_puan = 0x7FFFFFFF;
@@ -1032,9 +1078,8 @@ static uint32_t robot_sec(const is_tablosu_t *t, const is_t *j,
         uint16_t const bit = robot_biti(r->id);
         int32_t puan;
 
-        if ((r->id == 0U) || ((secilenler & bit) != 0U) || ((j->red_maskesi & bit) != 0U) ||
-            (r->job_id != 0U) || (r->state == HNG_RDURUM_CHARGING) ||
-            (robot_mesgul(t, r->id) != 0U))
+        if ((r->id == 0U) || (bit == 0U) || (((secilenler | mesgul) & bit) != 0U) ||
+            ((j->red_maskesi & bit) != 0U) || (r->job_id != 0U) || (r->state == HNG_RDURUM_CHARGING))
         {
             continue;
         }
@@ -1556,6 +1601,7 @@ static void atamalar(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROBOT], u
     uint8_t sira_ind[IS_AZAMI];
     uint32_t bekleyen = 0U;
     uint16_t secilenler = 0U;
+    uint16_t const mesgul = mesgul_maskesi(t);
     uint32_t transfer = 0U;
     uint32_t i;
 
@@ -1594,7 +1640,7 @@ static void atamalar(is_tablosu_t *t, const robot_t robotlar[HNG_AZAMI_ROBOT], u
         {
             continue;
         }
-        k = robot_sec(t, j, robotlar, adet, secilenler);
+        k = robot_sec(j, robotlar, adet, secilenler, mesgul);
         if (k < HNG_AZAMI_ROBOT)
         {
             j->durum = IS_ASSIGNED;
@@ -1931,6 +1977,7 @@ void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint
     }
 
     t = is_tablosu_kilitle();
+    DSP_EVRE(DSP_E_KILIT);
     if (t != NULL)
     {
         uint32_t i;
@@ -1942,9 +1989,10 @@ void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint
         tur_robot = robotlar;
         tur_adet = n;
         ozet.otomatik_stok = otomatik;
-        (void)env_kopyala(urunler, &env);
+        (void)env_kopyala_hizli(urunler, &env);
         (void)memset(k_sku, 0, sizeof(k_sku));
         k_bu_tur = 0U;
+        k_birakildi = 0U;
         giris_acil = dolan_kapilar();
         for (i = 0U; i < ENV_URUN_AZAMI; i++)
         {
@@ -1954,12 +2002,15 @@ void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint
                 k_sku[urunler[i].sku]++;
             }
         }
+        DSP_EVRE(DSP_E_HAZIRLIK);
 
         if (ariza_devri(t, robotlar, n, simdi_ms) != 0U)
         {
-            (void)env_kopyala(urunler, &env);
+            (void)env_kopyala_hizli(urunler, &env);
         }
+        DSP_EVRE(DSP_E_ARIZA);
         bagimsiz_isler(t, simdi_ms);
+        DSP_EVRE(DSP_E_BAGIMSIZ);
 
         /* Aktif siparisler gelis sirasiyla (kimlik artan): tabla yeri ve
          * stok once eski siparise. */
@@ -1986,20 +2037,27 @@ void dispatcher_adim(const robot_t robotlar[HNG_AZAMI_ROBOT], uint8_t adet, uint
             siparis_isle(t, &t->siparisler[sira_ind[i]], simdi_ms);
             aktif_siparis++;
         }
+        DSP_EVRE(DSP_E_SIPARIS);
 
         /* Siparisler bu turda urun ayirdi: envanter isleri tazelenmis
          * kopyaya bakar (siparise ayrilan urune yerlestirme isi acilmasin). */
-        (void)env_kopyala(urunler, &env);
+        (void)env_kopyala_hizli(urunler, &env);
+        DSP_EVRE(DSP_E_KOPYA);
         envanter_isleri(t, simdi_ms);
         otomatik_giris(t, simdi_ms);
+        DSP_EVRE(DSP_E_ENVANTER);
         devriye_isleri(t, robotlar, n, simdi_ms);
         yaslandir(t, simdi_ms);
+        DSP_EVRE(DSP_E_DEVRIYE);
         atamalar(t, robotlar, n, simdi_ms);
+        DSP_EVRE(DSP_E_ATAMA);
         is_takibi(t, simdi_ms);
+        DSP_EVRE(DSP_E_TAKIP);
         ozet.aktif_siparis = aktif_siparis;
         ozet.otomatik_stok = otomatik;
         is_tablosu_birak();
         gonder();
+        DSP_EVRE(DSP_E_GONDER);
     }
 }
 

@@ -374,14 +374,15 @@ ve 500–599 artık boştur (exception 02).
 | 4 | ModbusSrv | 6 | 250 | 10000 | 1024 | `FreeRTOS_select` dönüşü |
 | 5 | BusRouter | 5 | 50 | 10000 | 384 | `xQueueReceive` dönüşü |
 | 6 | NetTx | 9 | 700 | 2000 | 1024 | `vTaskDelay` dönüşü (500 Hz telemetri: D = T = 2 ms) |
-| 7 | Dispatcher | 4 | 400 | 20000 | 768 | `xQueueReceive` dönüşü |
+| 7 | Dispatcher | 4 | 650 | 20000 | 768 | `xQueueReceive` dönüşü |
 | 8 | Robot (16'nın en kötüsü) | 10 | 40 | 2000 | 384 | `xQueueReceive` dönüşü (mesaj ya da 2 ms adım) |
 | 9 | WdgMgr | 3 | 20 | 100000 | 256 | `vTaskDelayUntil` dönüşü |
 | 10 | Logger | 2 | 500 | 100000 | 512 | `vTaskDelayUntil` dönüşü |
 | 11 | Monitor | 1 | 300 | 1000000 | 256 | `vTaskDelayUntil` dönüşü |
 | 12 | Planlayıcı | 8 | 600 | 2000 | 256 | `xTaskDelayUntil` dönüşü (F8: 2 ms çerçeve, en çok 4 arama) |
 
-C_bütçe ve D tasarım dokümanındandır (s. 26–27); robot ve NetTx, F8 öncesi hızlanmayla
+C_bütçe ve D tasarım dokümanındandır (s. 26–27); Dispatcher'ın bütçesi dokümanda 400 µs'tir,
+F8'de ölçümle 650 µs'e güncellendi (README "Dispatcher bütçesinin güncellenmesi"). Robot ve NetTx, F8 öncesi hızlanmayla
 2 ms'de bir uyandığı için D = 2 ms. Öncelikler F8'de deadline-monotonic sıraya dizildi
 (kısa D üstte; eşit D'de Robot > NetTx > Planlayıcı). Simülatörde DWT ve FreeRTOS yoktur: tablo hep 0 okunur.
 RTA ve rapor: `tools/rta.py`, WCS koşusu: `tools/wcs.py` (README "F8").

@@ -199,7 +199,7 @@ public static class ZamanlamaSiniflari
         new("ModbusSrv", 6, 250, 10000, 1024),
         new("BusRouter", 5, 50, 10000, 384),
         new("NetTx", 9, 700, 2000, 1024),
-        new("Dispatcher", 4, 400, 20000, 768),
+        new("Dispatcher", 4, 650, 20000, 768),     // dokumanda 400; F8 olcumuyle
         new("Robot (16)", 10, 40, 2000, 384),
         new("WdgMgr", 3, 20, 100000, 256),
         new("Logger", 2, 500, 100000, 512),

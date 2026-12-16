@@ -2,7 +2,8 @@
  * rampaya ve kamyona yolculugu, bozuk urunun bulunup iadeye gitmesi
  * (bozuk urun teslim edilemez), kapasiteler (kontrol tablasi 4, uc giris
  * kapisi x 30, rampa 2), agir/tehlikeli urunun raf siniri, kargo esigi ve "Envanter
- * tutarli" kurali (F4 kabul kapisi). */
+ * tutarli" kurali (F4 kabul kapisi); F8: env_kopyala_hizli env_kopyala ile ayni
+ * (tutarlilik denetimi haric). */
 #include "unity.h"
 #include "envanter.h"
 #include "kilit.h"
@@ -28,11 +29,21 @@ void tearDown(void)
     TEST_ASSERT_EQUAL_UINT32(0U, g_kilit.sira_ihlali);
 }
 
-/* Tutarlilik ve sayac dengesi: gelen = aktif + sevk + iade. */
+/* Tutarlilik ve sayac dengesi: gelen = aktif + sevk + iade. F8: hizli kopya
+ * (Dispatcher turu) ayni urunleri ve ayni ozeti verir; yalnizca tutarlilik
+ * denetlenmez (ENV_TUTARLI_YOK). */
 static void tutarli_mi(void)
 {
+    static urun_t hizli[ENV_URUN_AZAMI];
+    env_ozet_t oz_hizli;
+
     TEST_ASSERT_EQUAL_UINT32(1U, env_kopyala(urunler, &oz));
     TEST_ASSERT_EQUAL_UINT8(1U, oz.tutarli);
+    TEST_ASSERT_EQUAL_UINT32(1U, env_kopyala_hizli(hizli, &oz_hizli));
+    TEST_ASSERT_EQUAL_UINT8(ENV_TUTARLI_YOK, oz_hizli.tutarli);
+    TEST_ASSERT_EQUAL_MEMORY(urunler, hizli, sizeof(hizli));
+    oz_hizli.tutarli = oz.tutarli;
+    TEST_ASSERT_EQUAL_MEMORY(&oz, &oz_hizli, sizeof(oz));
     TEST_ASSERT_EQUAL_UINT32(1U, env_tutarli());
     TEST_ASSERT_EQUAL_UINT32(oz.sayac.gelen,
                              (uint32_t)oz.aktif + oz.sayac.sevk_arda + oz.sayac.sevk_baska + oz.sayac.iade);

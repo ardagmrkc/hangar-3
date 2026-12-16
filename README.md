@@ -2043,11 +2043,59 @@ ayrılması) ileriye kaldı.
 
 **İleride düzeltilecekler** (kaçırmaya yol açmadı, ama bütçe aşımı):
 
-1. **Dispatcher:** 51828 işin 34590'ında bütçeyi aştı (C_max 755 µs, bütçe 400).
+1. **Dispatcher:** 51828 işin 34590'ında bütçeyi aştı (C_max 755 µs, bütçe 400). Kod hızlandırıldı
+   ve bütçe ölçümle 650 µs'e güncellendi; aşağıya bakın.
 2. **ModbusSrv:** isteklerin ~%8'inde aştı (C_max 285 µs, bütçe 250).
 3. **Robot:** seyrek 142 µs tepesi (5 dakikalık, butonsuz koşuda 59 µs). Hangi yoldan geldiği henüz
    bilinmiyor; E-STOP butonuyla ilgili olabilir, doğrulanmadı.
 4. **IP-task:** 661 aşım (C_max 87 µs, bütçe 60).
+
+### Dispatcher bütçesinin güncellenmesi (16.12.2026)
+
+**400 µs nereden geliyordu?** Tasarım dokümanının RTA tablosundaki (s. 26–27) C = 403 µs, yani
+400 µs bütçe + 3 µs bağlam değişimi. Bu değer kod yazılmadan konmuş bir **başlangıç bütçesidir**;
+doküman nasıl hesaplandığını vermez ve "ölçülen WCET geldiğinde aynı betik yeniden çalıştırılır"
+der. Dokümanın kabul ölçütü bütçe değil, sıfır kaçırma ve R_ölçülen ≤ R_RTA ≤ D'dir.
+
+**Önce kod hızlandırıldı** (davranış aynı: host testlerindeki davranış parmak izleri değişmedi):
+
+- Dispatcher'ın turda aldığı üç envanter kopyası artık tutarlılık denetimi yapmıyor
+  (`env_kopyala_hizli`). Denetim ürün sayısının karesiyle büyür (100 ürün: ~4950 karşılaştırma),
+  Inventory kilidi tutulurken çalışır ve Dispatcher sonucunu okumaz; Modbus'un okuduğu
+  `env_kopyala`'da kalır.
+- Robot seçimi, her robot için iş tablosunu yeniden taramak yerine turun başında bir kez hesaplanan
+  "meşgul robot" maskesine bakıyor.
+- Kontrol tablası (4 yer) doluyken `env_k_ayir` hiç çağrılmıyor; aynı ürün `siparis_isle` içinde iki
+  kez okunmuyor. Tur başına Inventory kilidi ortalama 30,4'ten 13,6'ya indi.
+
+Kartta 5 dakikalık WCS (WCET derlemesi, 16 robot):
+
+| Değişiklik | Dispatcher C_max | Bütçe aşımı (8591 işte) |
+|---|---:|---:|
+| Önce | 788 µs | 5971 |
+| Kod ITCM'e (denendi, geri alındı) | 854 µs | 5979 |
+| Kopyada denetim yok + meşgul maskesi | 537 µs | 274 |
+| + tabla ön kontrolü (kilit yarıya) | 541 µs | 330 |
+
+**Neden 400'ün altına inmedi?** Kilit sayısını yarıya indirmek C_max'ı değiştirmedi; PC'de turu
+kısaltan değişiklikler kartta orantılı kazanç vermiyor. Dispatcher en düşük öncelikli
+görevlerden biri olduğu için en uzun işi duvar saatinde ~3,7 ms'ye yayılıyor; WCET derlemesinde araya
+giren her üst öncelikli iş cache'i boşalttığından Dispatcher her kesintiden sonra soğuk önbellekle
+devam ediyor olabilir. Bu bir **varsayımdır, doğrulanmadı**. Doğrulamak için WCET derlemesine
+Dispatcher evre profili eklendi (`firmware/App/dispatch/dsp_profil.h`, okuma: `tools/dsp_profil.py`;
+her evre için kendi çalışma süresi, duvar saati ve kesinti sayısı).
+
+**Yeni bütçe 650 µs** = ⌈1,2 × 541⌉, `rta.py`'nin ölçülen C_max'a koyduğu %20 payla aynı kural.
+Dokümanın kendi modelinde (`rta.py --dokuman` tablosu, yalnız Dispatcher C = 653 µs):
+
+| | Dispatcher R | U | Kırılma çarpanı |
+|---|---:|---:|---:|
+| Doküman (C = 403 µs) | 1683 µs | %30,5 | 3,39 (Logger) |
+| Güncel (C = 653 µs) | 1933 µs | %35,5 | 2,89 (Logger) |
+
+Bütün görevler yine son tarihlerini karşılıyor (Dispatcher D = 20 000 µs). Kartta ölçülen en
+uzun yanıt süresi 3,7 ms ve kaçırma sıfır. Bütçe şu dosyalarda güncellendi: `wcet_cekirdek.c`
+(aşım sayacı), `tools/rta.py`, `gui/Hangar.Core/Tani.cs`, `docs/icd.md`.
 
 ## Bellek haritası ve MPU
 
